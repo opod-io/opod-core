@@ -215,13 +215,43 @@ func (p *pool) canGrant(cfg *classConfig, class int) bool {
 		return true // an ungoverned worker serves: no bound to keep (the pre-ADR-091 rule)
 	}
 	share := cfg.shareCap(class, p.cap.slots)
-	if p.inUse < p.cap.slots && p.byClass[class] < share {
+	if p.inUse < p.cap.slots && (p.byClass[class] < share || p.mayBorrow(class, p.inUse)) {
 		return true // the common case, without walking the grants
 	}
 	// Stranded requests only ever free slots, so they are counted only when
 	// the plain count says no.
 	gone, goneBy := p.stranded()
-	return p.inUse-gone < p.cap.slots && p.byClass[class]-goneBy[class] < share
+	inUse := p.inUse - gone
+	return inUse < p.cap.slots && (p.byClass[class]-goneBy[class] < share || p.mayBorrow(class, inUse))
+}
+
+// mayBorrow says whether class may take a slot past its share (PLAN T34.12,
+// ADR-091 as amended 2026-11-29): a share reserves headroom for the classes
+// above, and while none of them waits that headroom is idle — a sheddable
+// batch on an idle endpoint ran at a quarter of the cards. It may, so long as
+// no higher class is waiting and one slot per worker stays free for them, so
+// a chat that arrives finds a slot at once instead of waiting for a batch
+// request to end. Nothing running is ever preempted: a waiting higher class
+// takes the next slot freed, because dispatch grants the highest class first.
+// The top class has no class above it and keeps no reserve. Called with the
+// gate's lock held.
+func (p *pool) mayBorrow(class, inUse int) bool {
+	return inUse < p.borrowCap(class, p.cap)
+}
+
+// borrowCap is how many slots in all class may fill by borrowing: every slot
+// for the top class, the slots less one per worker for the others, and 0
+// while a higher class waits. Called with the gate's lock held.
+func (p *pool) borrowCap(class int, cv capView) int {
+	if class == classCritical {
+		return cv.slots
+	}
+	for c := classCritical; c < class; c++ {
+		if p.held[c] > 0 {
+			return 0
+		}
+	}
+	return cv.slots - max(1, len(cv.holders))
 }
 
 // take counts one granted request; node reads where the router sent it.
@@ -534,17 +564,25 @@ func (s *Server) busyReason(cv capView, model string) string {
 }
 
 // admissionCap is how many requests the caller's class may hold at once for
-// model right now — the share canGrant enforces — for the
-// X-Opod-Admission-Cap header (feature "admission_cap_header"). False while
-// admission is unbounded (an ungoverned worker serves) or nothing can serve:
-// there is no number to follow then.
+// model right now — what canGrant enforces — for the X-Opod-Admission-Cap
+// header (feature "admission_cap_header"): its share, or, while no higher
+// class waits, what it may borrow (T34.12). A batch runner sizes its in-flight
+// count from it, so a cap that said only the share kept the batch at a
+// quarter of an idle endpoint. False while admission is unbounded (an
+// ungoverned worker serves) or nothing can serve: there is no number then.
 func (s *Server) admissionCap(ctx context.Context, model string) (int, bool) {
 	cv := s.capacityFor(ctx, model)
 	if !cv.servable() || !cv.bounded() {
 		return 0, false
 	}
 	cfg := s.admission.config()
-	return cfg.shareCap(cfg.classOf(admissionIdentFrom(ctx)), cv.slots), true
+	class := cfg.classOf(admissionIdentFrom(ctx))
+	capN := cfg.shareCap(class, cv.slots)
+	g := &s.admission.gate
+	g.mu.Lock()
+	b := g.pool(model).borrowCap(class, cv)
+	g.mu.Unlock()
+	return max(capN, b), true
 }
 
 // capacityChanged tells the gate that who-can-serve may have changed, in

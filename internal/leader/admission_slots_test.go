@@ -171,53 +171,45 @@ func TestSlotGateCompletionReleasesOneCriticalFirst(t *testing.T) {
 	release()
 }
 
-// The sheddable class cannot exceed its share while slots stay free, so a
-// critical arrival finds a slot at once instead of waiting for a sheddable
-// answer to finish (ADR-091 §2). Its default share is a quarter: one of four
-// slots (measured on the design-partner cell, 2026-10-07: half cost critical
-// p95 TTFT +114 % beside a batch, a quarter −4 %).
-func TestSlotGateSheddableShareKeepsHeadroom(t *testing.T) {
+// A class past its share borrows idle slots while no higher class waits,
+// and leaves one slot per worker free for the classes above (ADR-091 as
+// amended, PLAN T34.12): on one worker with 4 slots, sheddable (share 1) runs
+// 3 at once — not 1 — and a critical request arriving finds the fourth free.
+// A slot freed while a critical request waits goes to it, never to the held
+// sheddable; nothing running is preempted.
+func TestSlotGateSheddableBorrowsIdleSlotsAndLeavesAReserve(t *testing.T) {
 	srv := slottedLeader(t, 4, PolicyAdmission{HoldMs: 5000, Classes: []PolicyAdmissionClass{
 		{Name: "critical", HoldMs: 5000}, {Name: "sheddable", HoldMs: 5000},
 	}})
 	s1 := admitNow(t, srv, classSheddable, "batch")
-	out := make(chan admitted, 1)
-	admitAs(srv, context.Background(), "second sheddable", classSheddable, "batch", out)
+	s2 := admitNow(t, srv, classSheddable, "batch")
+	s3 := admitNow(t, srv, classSheddable, "batch") // past its share of 1: nothing higher waits
+	shed := make(chan admitted, 1)
+	admitAs(srv, context.Background(), "fourth sheddable", classSheddable, "batch", shed)
 	waitHeld(t, srv, 1)
-	none(t, out, "sheddable is at its share (1 of 4) with three slots free")
-	c1 := admitNow(t, srv, classCritical, "p")
-	c2 := admitNow(t, srv, classCritical, "p")
-	c3 := admitNow(t, srv, classCritical, "p")
+	none(t, shed, "one slot per worker stays free for the classes above")
+	c1 := admitNow(t, srv, classCritical, "p") // the reserved slot, at once
 	if n := inUse(srv); n != 4 {
-		t.Fatalf("one sheddable and three critical in flight, have %d", n)
+		t.Fatalf("three sheddable and one critical in flight, have %d", n)
 	}
-	c1()
-	none(t, out, "a critical completion frees a slot sheddable may not take at its share")
+	crit := make(chan admitted, 1)
+	admitAs(srv, context.Background(), "second critical", classCritical, "p", crit)
+	waitHeld(t, srv, 2)
 	s1()
-	if a := next(t, out); a.why != "" {
-		t.Fatalf("a sheddable completion lets the held sheddable go, got %q", a.why)
+	if a := next(t, crit); a.why != "" {
+		t.Fatalf("the freed slot goes to the waiting critical request, got %q", a.why)
+	} else {
+		none(t, shed, "a sheddable request may not borrow while a critical one waited")
+		a.release()
+	}
+	s2() // nothing higher waits now: the held sheddable borrows again
+	if a := next(t, shed); a.why != "" {
+		t.Fatalf("with no higher class waiting the held sheddable goes, got %q", a.why)
 	} else {
 		a.release()
 	}
-	c2()
-	c3()
-
-	// An explicit share overrides the default.
-	srv.applyPolicySnapshot(&PolicySnapshot{Revision: "s2", Admission: PolicyAdmission{HoldMs: 5000, Classes: []PolicyAdmissionClass{
-		{Name: "sheddable", HoldMs: 5000, MaxShare: 0.5},
-	}}})
-	first := admitNow(t, srv, classSheddable, "batch")
-	second := admitNow(t, srv, classSheddable, "batch")
-	admitAs(srv, context.Background(), "third sheddable", classSheddable, "batch", out)
-	waitHeld(t, srv, 1)
-	none(t, out, "a share of 0.5 of 4 slots is two")
-	first()
-	if a := next(t, out); a.why != "" {
-		t.Fatalf("served when one of its two slots frees, got %q", a.why)
-	} else {
-		a.release()
-	}
-	second()
+	s3()
+	c1()
 }
 
 // Deficit round robin keeps working under saturation: with one slot, a flow

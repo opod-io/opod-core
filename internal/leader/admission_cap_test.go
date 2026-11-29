@@ -32,8 +32,9 @@ func capChat(t *testing.T, ts *httptest.Server, class string) (int, string, stri
 	return resp.StatusCode, resp.Header.Get(adminapi.HeaderAdmissionCap), resp.Header.Get(adminapi.HeaderAdmission)
 }
 
-// An admitted answer states the caller's class cap — the share canGrant
-// enforces — and the number follows the slots a heartbeat reports.
+// An admitted answer states the caller's class cap — what canGrant enforces:
+// on an idle endpoint a class below the top borrows every slot but one per
+// worker (T34.12) — and the number follows the slots a heartbeat reports.
 func TestAdmissionCapHeaderFollowsClassAndSlots(t *testing.T) {
 	srv := slottedLeader(t, 8, PolicyAdmission{HoldMs: 5000, Classes: []PolicyAdmissionClass{
 		{Name: "critical"}, {Name: "standard"}, {Name: "sheddable"},
@@ -45,7 +46,7 @@ func TestAdmissionCapHeaderFollowsClassAndSlots(t *testing.T) {
 		class, want string
 	}{
 		{"", "8"},          // standard: share 1 of 8
-		{"sheddable", "2"}, // the default share 0.25 of 8
+		{"sheddable", "7"}, // its share is 2 of 8, and nothing higher waits: 8 less one for the one worker
 	} {
 		_, got, shed := capChat(t, ts, tc.class)
 		if got != tc.want || shed != "" {
@@ -55,8 +56,8 @@ func TestAdmissionCapHeaderFollowsClassAndSlots(t *testing.T) {
 
 	beat(t, srv, "w1", 16)
 	srv.capacityChanged()
-	if _, got, _ := capChat(t, ts, "sheddable"); got != "4" {
-		t.Fatalf("16 slots: a sheddable caller's cap is 4, got %q", got)
+	if _, got, _ := capChat(t, ts, "sheddable"); got != "15" {
+		t.Fatalf("16 slots, nothing higher waiting: a sheddable caller's cap is 15, got %q", got)
 	}
 }
 

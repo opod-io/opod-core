@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **A class borrows idle slots and gives them back (T34.12, amends ADR-091).** A class's `maxShare` kept `sheddable` at a
+  quarter of the slots even on an idle endpoint, so a batch ran at a quarter of the cards. A class may now go past its
+  share while no higher class waits, leaving one slot per worker free for the classes above; a higher-class request
+  takes the next freed slot, and nothing running is preempted. `X-Opod-Admission-Cap` reports the borrowable cap, so
+  `opod batch --concurrency auto` follows it.
 - **`opod node ls` fits long names; `opod model ps` says where to look (T24.97).** On a real leader, node ids and pod
   hostnames ran past the fixed column widths and every column after them slid; the table now sizes each column to its
   widest value. `model ps` on an engine that does not report residency names `opod node ls`, `node show` and `model ls`.
