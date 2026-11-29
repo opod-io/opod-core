@@ -19,6 +19,7 @@ package agent
 //	TensorRT-LLM: tp (--tp_size), max_num_seqs (--max_batch_size, always set), max_model_len
 //	           (--max_seq_len), kv_cache_free_gpu_memory_fraction, kv_cache_dtype (merged into the
 //	           --config file as kv_cache_config.dtype: no flag exists), extra (raw args)
+//	vLLM: perf_profile (default | latency | throughput → --performance-mode interactivity | throughput, T33.10)
 //	vLLM/SGLang: prefill_chunk_tokens (256–65536: vLLM --max-num-batched-tokens, SGLang --chunked-prefill-size, T33.4)
 //	vLLM/SGLang: scheduling (priority → vLLM --scheduling-policy priority, SGLang --enable-priority-scheduling
 //	           --schedule-low-priority-values-first; the leader sets each request's priority from its class, T33.3)
@@ -162,6 +163,18 @@ func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 	// token rate of the streams already running.
 	if n, ok := f.posInt("prefill_chunk_tokens", 256, 65536); ok && !f.extraHasPrefix("--max-num-batched-tokens") {
 		args = append(args, "--max-num-batched-tokens", strconv.Itoa(n))
+	}
+	// perf_profile (T33.10): vLLM's own curated --performance-mode. latency →
+	// interactivity (fine-grained CUDA graphs, latency kernels), throughput →
+	// throughput (larger graphs; its doubling of max_num_seqs applies only when
+	// the plan leaves that unset, and the slots the gate counts are set).
+	if v, _ := f.get("perf_profile"); !f.extraHasPrefix("--performance-mode") {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "latency":
+			args = append(args, "--performance-mode", "interactivity")
+		case "throughput":
+			args = append(args, "--performance-mode", "throughput")
+		}
 	}
 	// --max-num-seqs is ALWAYS on the line (ADR-091): it is the slot count the
 	// worker reports and the leader governs dispatch by, so the engine and the

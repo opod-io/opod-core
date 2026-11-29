@@ -7,6 +7,9 @@ the last section.
 
 ## Unreleased
 
+- **`perf_profile` on vLLM workers (T33.10).** `default | latency | throughput` → vLLM v0.33.0's own
+  `--performance-mode` (`interactivity` / `throughput`): a fixed, engine-curated set, no free-form compile config.
+  Throughput mode doubles `max_num_seqs` only when it is unset; the slots opod's gate counts are always set.
 - **A reasoning model's thinking goes to `reasoning_content` (T33.2).** The catalog names a `reasoning_parser` per
   engine (DeepSeek-R1 8B, Qwen3 8B/14B/30B — now marked `reasoning` — Qwen3.6 27B, gpt-oss, GLM-4.5/4.6, Kimi K2.6,
   DeepSeek V4 Flash; names read from vLLM v0.33.0 and SGLang v0.5.21), and vLLM and SGLang workers and gangs start with

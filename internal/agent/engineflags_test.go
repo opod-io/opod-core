@@ -275,3 +275,20 @@ func TestPrefillChunkIsEachEnginesBudget(t *testing.T) {
 		t.Errorf("an extra that carries the flag wins: %q", v2)
 	}
 }
+
+// T33.10: perf_profile is vLLM's --performance-mode; default adds nothing and
+// an extra that names the mode wins.
+func TestPerfProfileIsVLLMsPerformanceMode(t *testing.T) {
+	for v, want := range map[string]string{"latency": "'--performance-mode' 'interactivity'", "throughput": "'--performance-mode' 'throughput'"} {
+		if _, got := (EngineFlags{"perf_profile": v}).VLLMShellOverrides(); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", v, got)
+		}
+	}
+	for _, f := range []EngineFlags{{"perf_profile": "default"}, {"perf_profile": "throughput", "extra": "--performance-mode balanced"}} {
+		if _, got := f.VLLMShellOverrides(); strings.Count(got, "performance-mode") > 0 && f["extra"] == "" {
+			t.Errorf("%v: %q", f, got)
+		} else if f["extra"] != "" && strings.Count(got, "performance-mode") != 1 {
+			t.Errorf("extra wins: %q", got)
+		}
+	}
+}
