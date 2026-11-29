@@ -122,7 +122,8 @@ func (o *Orchestrator) createShardedSGLang(ctx context.Context, entry models.Ent
 				NodeRank:  rank,
 				TP:        split.TP,
 				PP:        split.PP,
-				ToolArgs:  agent.ToolParserArgs("sglang", models.ToolParser(&entry, "sglang"), par.Flags["extra"]),
+				ToolArgs: append(agent.ToolParserArgs("sglang", models.ToolParser(&entry, "sglang"), par.Flags["extra"]),
+					agent.ReasoningParserArgs("sglang", models.ReasoningParser(&entry, "sglang"), par.Flags["reasoning"], par.Flags["extra"])...),
 				Overrides: overrides, Extra: extra, KVEvents: kvArgs,
 			})},
 			// No HealthPort: SGLang binds its HTTP port only after the weights are
@@ -186,7 +187,7 @@ type sglangGang struct {
 	NodeRank  int
 	TP        int
 	PP        int
-	ToolArgs  []string // the model's tool-call parser flags (agent.ToolParserArgs); none = no parser known
+	ToolArgs  []string // the model's tool-call and reasoning parser flags (agent.ToolParserArgs, ReasoningParserArgs); none = no parser known
 	// Overrides and Extra are the gang's flags by the rule a worker's take
 	// (agent.EngineFlags.SGLangShellOverrides): the memory share as a shell
 	// assignment, and context length, KV cache type and extra as arguments.

@@ -327,6 +327,7 @@ func cmdJoin(args []string) {
 	// engine then starts with none, as it always did.
 	if entries, err := loadCatalog(cfg); err == nil {
 		srv.ToolParser = func(id, engine string) string { return models.ToolParser(models.FindByID(entries, id), engine) }
+		srv.ReasoningParser = func(id, engine string) string { return models.ReasoningParser(models.FindByID(entries, id), engine) }
 	} else {
 		warn("catalog unreadable (%v) — vLLM and SGLang start with no tool-call parser", err)
 	}

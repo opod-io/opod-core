@@ -94,6 +94,10 @@ type Server struct {
 	// (toolparser.go, PLAN T19.25). The worker wires it from its catalog; nil
 	// = no catalog, and vLLM and SGLang start with no parser, as before.
 	ToolParser func(modelID, engine string) string
+	// ReasoningParser names the reasoning parser engine needs for the model
+	// with catalog id modelID, or "" (reasoning.go, PLAN T33.2). Wired from the
+	// catalog like ToolParser; nil = no parser.
+	ReasoningParser func(modelID, engine string) string
 
 	// adapterSet is what this worker holds as LoRA variants (adapters.go).
 	adaptersOnce sync.Once
@@ -1008,6 +1012,9 @@ func (s *Server) vllmCmdline(model, servedName, host string, port int) (string, 
 	if ta := s.toolParserArgs("vllm", servedName); ta != "" {
 		flagArgs = strings.TrimSpace(flagArgs + " " + ta)
 	}
+	if ra := s.reasoningParserArgs("vllm", servedName); ra != "" {
+		flagArgs = strings.TrimSpace(flagArgs + " " + ra)
+	}
 	// MemFractionShell is CONCATENATED, never part of the format: it contains an
 	// awk `printf "%.2f"`, which Sprintf would read as a verb of its own and
 	// shift every argument after it.
@@ -1176,6 +1183,9 @@ func (s *Server) sglangCmdline(model, servedName, host string, port int) (string
 	flagOverrides, flagArgs := s.EngineFlags.sglangShellOverrides()
 	if ta := s.toolParserArgs("sglang", servedName); ta != "" {
 		flagArgs = strings.TrimSpace(flagArgs + " " + ta)
+	}
+	if ra := s.reasoningParserArgs("sglang", servedName); ra != "" {
+		flagArgs = strings.TrimSpace(flagArgs + " " + ra)
 	}
 	// No budget, no fraction: SGLang then sizes its pool from the card itself
 	// (SGLangMemFractionFlag).

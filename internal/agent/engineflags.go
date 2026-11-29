@@ -452,6 +452,11 @@ func (f EngineFlags) llamaArgs() []string {
 	if n, ok := f.posInt("log_verbosity", 0, 5); ok {
 		args = append(args, "-lv", strconv.Itoa(n))
 	}
+	// reasoning (T33.2): llama.cpp extracts thinking into reasoning_content on
+	// its own (--reasoning-format auto); "off" keeps it in content.
+	if v, _ := f.get("reasoning"); strings.EqualFold(strings.TrimSpace(v), "off") && !f.extraHasPrefix("--reasoning-format") {
+		args = append(args, "--reasoning-format", "none")
+	}
 	// prefill_chunk_tokens (T33.4): llama.cpp's micro-batch, -ub; the logical
 	// batch -b must be at least as large, so it is raised only when it would
 	// be smaller (2048 is the build's default). 256–512: the control plane sizes

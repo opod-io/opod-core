@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **A reasoning model's thinking goes to `reasoning_content` (T33.2).** The catalog names a `reasoning_parser` per
+  engine (DeepSeek-R1 8B, Qwen3 8B/14B/30B — now marked `reasoning` — Qwen3.6 27B, gpt-oss, GLM-4.5/4.6, Kimi K2.6,
+  DeepSeek V4 Flash; names read from vLLM v0.33.0 and SGLang v0.5.21), and vLLM and SGLang workers and gangs start with
+  `--reasoning-parser <name>`. Worker flag `reasoning: off` keeps the thinking in `content` (llama.cpp:
+  `--reasoning-format none`). An `extra` that names a parser wins.
 - **`prefill_chunk_tokens`, the prefill budget per step, as one engine flag (T33.4).** vLLM
   `--max-num-batched-tokens` and SGLang `--chunked-prefill-size` (256–65536), llama.cpp's micro-batch `-ub`
   (256–512 — the control plane sizes llama.cpp's attention mask at the default 512). Larger favours throughput and a

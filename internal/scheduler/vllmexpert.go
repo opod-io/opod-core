@@ -141,6 +141,9 @@ func (o *Orchestrator) createShardedVLLMExpert(ctx context.Context, entry models
 	if ta := agent.ToolParserArgs("vllm", models.ToolParser(&entry, "vllm"), par.Flags["extra"]); len(ta) > 0 {
 		extra = strings.TrimSpace(extra + quoteArgs(ta)) // the model's tool-call parser (PLAN T19.25)
 	}
+	if ra := agent.ReasoningParserArgs("vllm", models.ReasoningParser(&entry, "vllm"), par.Flags["reasoning"], par.Flags["extra"]); len(ra) > 0 {
+		extra = strings.TrimSpace(extra + quoteArgs(ra)) // the model's reasoning parser (PLAN T33.2)
+	}
 
 	var created []store.Shard
 	for rank, w := range workers {

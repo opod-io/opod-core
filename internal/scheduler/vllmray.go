@@ -178,7 +178,8 @@ func (o *Orchestrator) createShardedVLLMRay(ctx context.Context, entry models.En
 	vllmCmd := vllmGangCommand(vllmGang{
 		Model: model, ServedAs: entry.ID, Host: headHost, Port: vllmPort,
 		TP: gpusPerNode, PP: pp, Eager: eager,
-		ToolArgs:  agent.ToolParserArgs("vllm", models.ToolParser(&entry, "vllm"), par.Flags["extra"]),
+		ToolArgs: append(agent.ToolParserArgs("vllm", models.ToolParser(&entry, "vllm"), par.Flags["extra"]),
+			agent.ReasoningParserArgs("vllm", models.ReasoningParser(&entry, "vllm"), par.Flags["reasoning"], par.Flags["extra"])...),
 		Overrides: overrides, Extra: extra, KVEvents: kvArgs,
 	})
 	vllmSpec := agent.ProcessSpec{
@@ -264,8 +265,9 @@ type vllmGang struct {
 	TP       int  // devices per node — vLLM's tensor group
 	PP       int  // pipeline stages, one per part
 	Eager    bool // skip CUDA-graph capture (cross-machine TP)
-	// ToolArgs turn on the model's tool-call parser (agent.ToolParserArgs,
-	// PLAN T19.25); none = the catalog names no parser for it.
+	// ToolArgs turn on the model's tool-call and reasoning parsers
+	// (agent.ToolParserArgs, PLAN T19.25; agent.ReasoningParserArgs, T33.2);
+	// none = the catalog names no parser for it.
 	ToolArgs []string
 	// Overrides and Extra are the gang's flags by the rule a worker's take
 	// (agent.EngineFlags.VLLMShellOverrides): max_model_len, kv_cache_dtype,

@@ -72,6 +72,13 @@ type Entry struct {
 	// none; engines that parse tool calls on their own (llama.cpp, Ollama)
 	// need no key.
 	ToolParser map[string]string `yaml:"tool_parser,omitempty" json:"tool_parser,omitempty"`
+	// ReasoningParser names, per engine id, the parser that moves this
+	// model's thinking out of `content` into `reasoning_content` ({vllm:
+	// deepseek_r1, sglang: deepseek-r1}); vLLM and SGLang stream the think
+	// tags inside the answer unless started with one (PLAN T33.2). Only
+	// meaningful on a model with the `reasoning` capability; llama.cpp
+	// extracts thinking on its own and needs no key.
+	ReasoningParser map[string]string `yaml:"reasoning_parser,omitempty" json:"reasoning_parser,omitempty"`
 
 	License    string `yaml:"license,omitempty"     json:"license,omitempty"`
 	LicenseURL string `yaml:"license_url,omitempty" json:"license_url,omitempty"`

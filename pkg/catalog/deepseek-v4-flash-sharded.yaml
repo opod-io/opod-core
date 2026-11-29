@@ -22,6 +22,9 @@ size_bytes: 150000000000
 quant: q4_k_m
 context_window: 163840
 capabilities: [chat, code, reasoning, tools]
+reasoning_parser:   # T33.2: moves the thinking into reasoning_content (names read from vLLM v0.33.0 / SGLang v0.5.21)
+  vllm: deepseek_v4
+  sglang: deepseek-v4
 recommended_engines: [llamacpp]
 hardware:
   min_ram_gb: 160

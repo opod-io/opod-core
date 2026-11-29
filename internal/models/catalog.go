@@ -209,6 +209,15 @@ func ToolParser(e *Entry, engine string) string {
 	return e.ToolParser[engine]
 }
 
+// ReasoningParser is the reasoning parser engine needs for e, or "" when the
+// entry is not a reasoning model or names none for that engine (T33.2).
+func ReasoningParser(e *Entry, engine string) string {
+	if e == nil || !slices.Contains(e.Capabilities, "reasoning") {
+		return ""
+	}
+	return e.ReasoningParser[engine]
+}
+
 // EngineNativeName maps a catalog Entry to the model name a given engine pulls
 // by: the Ollama tag for ollama, the HF repo (or local GGUF path) for
 // vllm/mlx/tt/llamacpp. Falls back to the entry ID when the source has no name
