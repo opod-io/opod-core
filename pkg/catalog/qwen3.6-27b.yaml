@@ -7,9 +7,6 @@ size_bytes: 17000000000
 quant: q4_k_m
 context_window: 262144
 capabilities: [chat, code, tools, reasoning]
-reasoning_parser:   # T33.2: moves the thinking into reasoning_content (names read from vLLM v0.33.0 / SGLang v0.5.21)
-  vllm: qwen3
-  sglang: qwen3
 recommended_engines: [ollama, vllm, mlx, llamacpp]
 hardware:
   min_ram_gb: 24

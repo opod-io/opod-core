@@ -11,8 +11,8 @@ the last section.
   `--performance-mode` (`interactivity` / `throughput`): a fixed, engine-curated set, no free-form compile config.
   Throughput mode doubles `max_num_seqs` only when it is unset; the slots opod's gate counts are always set.
 - **A reasoning model's thinking goes to `reasoning_content` (T33.2).** The catalog names a `reasoning_parser` per
-  engine (DeepSeek-R1 8B, Qwen3 8B/14B/30B — now marked `reasoning` — Qwen3.6 27B, gpt-oss, GLM-4.5/4.6, Kimi K2.6,
-  DeepSeek V4 Flash; names read from vLLM v0.33.0 and SGLang v0.5.21), and vLLM and SGLang workers and gangs start with
+  engine (DeepSeek-R1 8B, Qwen3 8B/14B/30B — now marked `reasoning` — gpt-oss 20B/120B, GLM-4.5 Air; names read
+  from vLLM v0.33.0 and SGLang v0.5.21; other reasoning entries name none until their parser is confirmed per model), and vLLM and SGLang workers and gangs start with
   `--reasoning-parser <name>`. Worker flag `reasoning: off` keeps the thinking in `content` (llama.cpp:
   `--reasoning-format none`). An `extra` that names a parser wins.
 - **`prefill_chunk_tokens`, the prefill budget per step, as one engine flag (T33.4).** vLLM
