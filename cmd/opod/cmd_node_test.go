@@ -169,3 +169,20 @@ func TestNodeLsShowsTheLiveState(t *testing.T) {
 		}
 	}
 }
+
+// T24.97: on a real leader node ids and pod hostnames are long; every column
+// still starts at the same offset on every line.
+func TestTheNodeTableFitsLongNames(t *testing.T) {
+	var b strings.Builder
+	writeNodeTable(&b, []nodeRow{
+		{ID: "local", Hostname: "h", Platform: "linux/amd64", Address: "127.0.0.1:8080", State: "ready", LastHB: "t1"},
+		{ID: "n_57dc7ddc_0_node-c", Hostname: "opodcp-ep-chat-dc7ddc-w-node-c-0-767f9bbffc-h6gl5", Platform: "linux/amd64", Address: "10.42.3.168:8081", State: "ready", LastHB: "t2"},
+	})
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	col := strings.Index(lines[0], "OS/ARCH")
+	for _, l := range lines[1:] {
+		if strings.Index(l, "linux/amd64") != col {
+			t.Fatalf("OS/ARCH at %d, want %d:\n%s", strings.Index(l, "linux/amd64"), col, b.String())
+		}
+	}
+}

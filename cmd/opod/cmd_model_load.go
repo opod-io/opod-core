@@ -229,7 +229,8 @@ func modelPs(asJSON bool) {
 		die("model ps: read the leader's memory answer: %v", err)
 	}
 	if !st.Supported {
-		fmt.Println(dim("(engine cannot report residency — memory view requires Ollama)"))
+		fmt.Println(dim("(this leader's engine does not report which models are loaded in memory — only Ollama does. " +
+			"What each worker serves: `opod node ls`, then `opod node show <id>`; what the router knows: `opod model ls`)"))
 		return
 	}
 	gb := func(b int64) string { return fmt.Sprintf("%.1f GB", float64(b)/1e9) }

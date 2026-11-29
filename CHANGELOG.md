@@ -7,6 +7,9 @@ the last section.
 
 ## Unreleased
 
+- **`opod node ls` fits long names; `opod model ps` says where to look (T24.97).** On a real leader, node ids and pod
+  hostnames ran past the fixed column widths and every column after them slid; the table now sizes each column to its
+  widest value. `model ps` on an engine that does not report residency names `opod node ls`, `node show` and `model ls`.
 - **A failed engine request names its connection (T34.16).** "server closed idle connection" (one batch line in 400 on
   the design-partner cell) now reads "… (connection 127.0.0.1:N: reused true, idle 1.9s before this request)", so the
   next one tells a pooled connection the engine closed from a fresh one. Every engine client carries it; nothing is

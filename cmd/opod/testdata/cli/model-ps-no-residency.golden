@@ -1,5 +1,5 @@
 $ opod model ps
 --- exit 0
 --- stdout
-(engine cannot report residency — memory view requires Ollama)
+(this leader's engine does not report which models are loaded in memory — only Ollama does. What each worker serves: `opod node ls`, then `opod node show <id>`; what the router knows: `opod model ls`)
 --- stderr

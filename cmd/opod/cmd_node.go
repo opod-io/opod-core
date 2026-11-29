@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/opod-io/opod-core/internal/config"
@@ -105,10 +107,19 @@ func nodeLs(asJSON bool) {
 		fmt.Println("(no nodes registered yet — issue a join token: `opod token create --node`)")
 		return
 	}
-	fmt.Printf("%-14s %-20s %-12s %-22s %-10s %s\n", "ID", "HOSTNAME", "OS/ARCH", "ADDRESS", "STATE", "LAST HB")
-	for _, r := range nodeRows(cfg, nodes, live, time.Now()) {
-		fmt.Printf("%-14s %-20s %-12s %-22s %-10s %s\n", r.ID, r.Hostname, r.Platform, r.Address, r.State, r.LastHB)
+	writeNodeTable(os.Stdout, nodeRows(cfg, nodes, live, time.Now()))
+}
+
+// writeNodeTable prints the rows with each column as wide as its widest value:
+// fixed widths broke on a real leader, where node ids and pod hostnames run
+// past 40 characters and every column after them slid (PLAN T24.97).
+func writeNodeTable(out io.Writer, rows []nodeRow) {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "ID\tHOSTNAME\tOS/ARCH\tADDRESS\tSTATE\tLAST HB")
+	for _, r := range rows {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Hostname, r.Platform, r.Address, r.State, r.LastHB)
 	}
+	_ = w.Flush()
 }
 
 // nodeRow is one line of `opod node ls`.
