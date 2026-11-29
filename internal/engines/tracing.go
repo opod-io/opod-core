@@ -2,7 +2,10 @@ package engines
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptrace"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -104,7 +107,8 @@ var w3c = propagation.TraceContext{}
 // TraceTransport wraps base (nil = http.DefaultTransport) so a request whose
 // context carries a valid span context leaves with that context's traceparent
 // (and tracestate). A request without one — a health probe, a metrics scrape —
-// goes out untouched, with no copy made.
+// goes out with its headers untouched. Every request also notes the connection
+// it took, so a failed round trip names it (T34.16).
 func TraceTransport(base http.RoundTripper) *TracedTransport {
 	if base == nil {
 		base = http.DefaultTransport
@@ -118,18 +122,34 @@ type TracedTransport struct{ Base http.RoundTripper }
 
 // RoundTrip satisfies http.RoundTripper.
 func (t *TracedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !trace.SpanContextFromContext(req.Context()).IsValid() {
-		return t.Base.RoundTrip(req)
+	var got httptrace.GotConnInfo
+	var have bool
+	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(i httptrace.GotConnInfo) { got, have = i, true },
+	})
+	// A RoundTripper must not modify the request it was given: copy it (and,
+	// for a traced request, its header map) and change the copy.
+	out := req.WithContext(ctx)
+	if trace.SpanContextFromContext(req.Context()).IsValid() {
+		out.Header = req.Header.Clone()
+		if out.Header == nil {
+			out.Header = http.Header{}
+		}
+		w3c.Inject(req.Context(), propagation.HeaderCarrier(out.Header))
 	}
-	// A RoundTripper must not modify the request it was given: copy it with
-	// its own header map, then inject into the copy.
-	out := *req
-	out.Header = req.Header.Clone()
-	if out.Header == nil {
-		out.Header = http.Header{}
+	resp, err := t.Base.RoundTrip(out)
+	if err != nil && have {
+		// Which connection a failed request used — a fresh one or one from the
+		// pool, and how long that one sat idle (PLAN T34.16: one batch line in
+		// 400 failed with "server closed idle connection" although the idle
+		// timeout is below every engine's keep-alive). Nothing on success.
+		local := ""
+		if got.Conn != nil {
+			local = got.Conn.LocalAddr().String()
+		}
+		err = fmt.Errorf("%w (connection %s: reused %t, idle %s before this request)", err, local, got.Reused, got.IdleTime.Round(time.Millisecond))
 	}
-	w3c.Inject(req.Context(), propagation.HeaderCarrier(out.Header))
-	return t.Base.RoundTrip(&out)
+	return resp, err
 }
 
 // CloseIdleConnections passes through to the wrapped transport. Without it

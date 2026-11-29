@@ -7,6 +7,10 @@ the last section.
 
 ## Unreleased
 
+- **A failed engine request names its connection (T34.16).** "server closed idle connection" (one batch line in 400 on
+  the design-partner cell) now reads "… (connection 127.0.0.1:N: reused true, idle 1.9s before this request)", so the
+  next one tells a pooled connection the engine closed from a fresh one. Every engine client carries it; nothing is
+  logged on success.
 - **The thinking reaches the caller (T33.2).** The engine's reasoning parser sends it as `delta.reasoning` (vLLM
   v0.33) or `delta.reasoning_content` (SGLang); the worker and the leader parsed only content and tool calls, so a
   reasoning model answered with the thinking dropped — on the design-partner cell Qwen3-8B returned "51" with 367

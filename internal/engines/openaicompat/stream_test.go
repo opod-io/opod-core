@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
@@ -271,5 +273,20 @@ data: [DONE]
 	}
 	if thinking.String() != "think more" || text.String() != "51" {
 		t.Fatalf("reasoning %q, text %q", thinking.String(), text.String())
+	}
+}
+
+// T34.16: a round trip that fails says which connection it used — fresh or
+// pooled, and how long it had been idle.
+func TestAFailedRoundTripNamesItsConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, _ := w.(http.Hijacker)
+		c, _, _ := hj.Hijack()
+		_ = c.Close() // the server closes the connection without answering
+	}))
+	defer srv.Close()
+	_, err := streamingHTTPClient().Post(srv.URL, "application/json", strings.NewReader("{}"))
+	if err == nil || !strings.Contains(err.Error(), "reused false") || !strings.Contains(err.Error(), "idle 0s") {
+		t.Fatalf("err = %v", err)
 	}
 }
