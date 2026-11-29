@@ -94,6 +94,9 @@ type Server struct {
 	// ADR-109); loadRefreshMs is the policy's interval (0 = the default).
 	pull          *loadPuller
 	loadRefreshMs atomic.Int64
+	// enginePriority is routing.engineScheduling "priority" (T33.3): each
+	// admitted request carries its class as the engine's `priority`.
+	enginePriority atomic.Bool
 	// session is routing.session; turns counts each session's recent
 	// requests (session.go, ADR-109).
 	session sessionPolicy

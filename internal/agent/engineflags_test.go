@@ -232,3 +232,21 @@ func TestLlamaLogVerbosityIsTheEnginesLv(t *testing.T) {
 		t.Errorf("no flag, no -lv: %q", got)
 	}
 }
+
+// T33.3: scheduling priority is each engine's own switch; SGLang is also told
+// lower values run first, the leader's map; no flag, no switch.
+func TestPrioritySchedulingIsEachEnginesSwitch(t *testing.T) {
+	_, v := EngineFlags{"scheduling": "priority"}.VLLMShellOverrides()
+	if !strings.Contains(v, "'--scheduling-policy' 'priority'") {
+		t.Errorf("vLLM: %q", v)
+	}
+	_, s := EngineFlags{"scheduling": "priority"}.SGLangShellOverrides()
+	if !strings.Contains(s, "'--enable-priority-scheduling'") || !strings.Contains(s, "'--schedule-low-priority-values-first'") {
+		t.Errorf("SGLang: %q", s)
+	}
+	_, v0 := EngineFlags{}.VLLMShellOverrides()
+	_, s0 := EngineFlags{"scheduling": "fcfs"}.SGLangShellOverrides()
+	if strings.Contains(v0, "scheduling-policy") || strings.Contains(s0, "priority-scheduling") {
+		t.Errorf("no priority asked, none rendered: %q / %q", v0, s0)
+	}
+}

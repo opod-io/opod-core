@@ -500,6 +500,7 @@ func contractFeatures() map[string]bool {
 		// first and retries the second (PLAN T34.1). Without this key a client
 		// has no cap to follow and must treat every 503 as an answer.
 		"admission_cap_header": true,
+		"engine_priority":      true, // routing.engineScheduling priority: the class reaches the engine (T33.3)
 	}
 }
 

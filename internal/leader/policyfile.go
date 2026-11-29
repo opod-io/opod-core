@@ -158,6 +158,8 @@ func (s *Server) applyPolicySnapshot(doc *PolicySnapshot) {
 		s.router.SetTokenWeight(r.TokenWeight, s.prefix.blockSizeOf)
 		s.router.SetSlowFactor(r.SlowFactor) // per-worker latency outliers (T28.12)
 		s.applySessionPolicy(r.Session)
+		// Engine priority (T33.3): set per request from its class below.
+		s.enginePriority.Store(strings.EqualFold(strings.TrimSpace(r.EngineScheduling), adminapi.EngineSchedulingPriority))
 		if strings.EqualFold(strings.TrimSpace(r.PrefixBlockTier), adminapi.PrefixBlockTierCPULower) {
 			s.router.SetPrefixBlockCPU(s.prefix.leadingAny)
 		} else {

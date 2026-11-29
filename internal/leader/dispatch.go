@@ -96,6 +96,9 @@ func (s *Server) routeOneOpenAI(w http.ResponseWriter, r *http.Request, model st
 	// its last byte: the handler returns only then. That return is the
 	// completion that frees the slot for the next waiter.
 	defer release()
+	if s.enginePriority.Load() {
+		body = setPriority(body, enginePriorityOf(s.admission.config().classOf(admissionIdentFrom(ctx))))
+	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	s.openaiH.ChatCompletions(w, r)
 	s.countSession(r.Context(), time.Now())
@@ -106,6 +109,30 @@ func (s *Server) routeOneOpenAI(w http.ResponseWriter, r *http.Request, model st
 // 400 otherwise — the same writer the handlers use (api.BodyReadError), so
 // the surface answers one way whichever reader hit the cap first (T15.3).
 func writeBodyReadError(w http.ResponseWriter, err error) { api.BodyReadError(w, err) }
+
+// enginePriorityOf is the engine `priority` a class runs at under
+// routing.engineScheduling "priority" (T33.3): lower runs first in vLLM and in
+// SGLang started with --schedule-low-priority-values-first. standard is 0 —
+// vLLM refuses a non-zero priority when its scheduler is fcfs, so the default
+// class never fails on a worker started without the flag.
+func enginePriorityOf(class int) int { return class - classStandard }
+
+// setPriority writes the request's engine priority, over anything the caller
+// sent: a caller lowers its class with X-Opod-Class, never raises it, and a
+// priority field of its own would raise it past the gate. A body that is not a
+// JSON object goes unchanged.
+func setPriority(body []byte, p int) []byte {
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return body
+	}
+	obj["priority"] = p
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return body
+	}
+	return out
+}
 
 func peekModel(body []byte) string {
 	var m struct {

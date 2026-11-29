@@ -18,6 +18,8 @@ package agent
 //	TensorRT-LLM: tp (--tp_size), max_num_seqs (--max_batch_size, always set), max_model_len
 //	           (--max_seq_len), kv_cache_free_gpu_memory_fraction, kv_cache_dtype (merged into the
 //	           --config file as kv_cache_config.dtype: no flag exists), extra (raw args)
+//	vLLM/SGLang: scheduling (priority → vLLM --scheduling-policy priority, SGLang --enable-priority-scheduling
+//	           --schedule-low-priority-values-first; the leader sets each request's priority from its class, T33.3)
 //	vLLM/SGLang: pp_layer_partition (VLLM_/SGLANG_PP_LAYER_PARTITION: layers per pipeline stage —
 //	           the only way either engine holds a model across cards of different sizes)
 //	vLLM:      kv_tier_fs (an absolute directory: a disk tier below the host
@@ -147,6 +149,12 @@ func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 	if v, ok := f.get("kv_cache_dtype"); ok && isToken(v) {
 		args = append(args, "--kv-cache-dtype", v)
 	}
+	// scheduling: priority — the engine orders admitted requests by the
+	// `priority` the leader sets from each request's class (T33.3,
+	// routing.engineScheduling); lower runs first.
+	if f.priorityScheduling() && !f.extraHasPrefix("--scheduling-policy") {
+		args = append(args, "--scheduling-policy", "priority")
+	}
 	// --max-num-seqs is ALWAYS on the line (ADR-091): it is the slot count the
 	// worker reports and the leader governs dispatch by, so the engine and the
 	// leader must agree on it by construction. vLLM's own default depends on
@@ -241,6 +249,13 @@ func isTierDir(s string) bool {
 		}
 	}
 	return true
+}
+
+// priorityScheduling is the plan's `scheduling: priority` (T33.3); anything
+// else, the empty string included, is the engine's first-come order.
+func (f EngineFlags) priorityScheduling() bool {
+	v, _ := f.get("scheduling")
+	return strings.EqualFold(strings.TrimSpace(v), "priority")
 }
 
 // extraValue is the value of a flag in the plan's raw `extra` ("--flag v" or
@@ -586,6 +601,11 @@ func (f EngineFlags) sglangShellOverrides() (overrides string, extraArgs string)
 	// no way to take it from a plan (PLAN T23.10).
 	if v, ok := f.get("kv_cache_dtype"); ok && isToken(v) {
 		args = append(args, "--kv-cache-dtype", v)
+	}
+	// scheduling: priority (T33.3). SGLang schedules HIGHER values first unless
+	// told otherwise; the leader's map is lower-first, as vLLM's is.
+	if f.priorityScheduling() && !f.extraHasPrefix("--enable-priority-scheduling") {
+		args = append(args, "--enable-priority-scheduling", "--schedule-low-priority-values-first")
 	}
 	// SGLang's switch for prompt_tokens_details.cached_tokens, the usage
 	// record's cached tokens (T32.47); off by default upstream.

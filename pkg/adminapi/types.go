@@ -637,6 +637,16 @@ type PolicyRouting struct {
 	// /loadz names the worker under slow_workers, and the event stream
 	// records worker.slow and worker.slow_cleared. 0 = off.
 	SlowFactor float64 `json:"slowFactor,omitempty"`
+	// EngineScheduling (feature "engine_priority", PLAN T33.3) is how the
+	// engine orders the requests it has admitted: "fcfs" (or empty, the
+	// default) in arrival order, or "priority" — the leader then sets each
+	// request's engine `priority` from its admission class (critical -1,
+	// standard 0, sheddable 1; lower runs first), so a batch prefill already
+	// inside the engine does not stall an interactive request. The workers
+	// must run the engine's priority scheduler (worker flag scheduling:
+	// priority); standard maps to 0, so an engine without it still takes a
+	// standard request.
+	EngineScheduling string `json:"engineScheduling,omitempty"`
 	// Session (feature "session_routing", ADR-109, PLAN T28.3) is how a
 	// conversation keeps its worker. A request names its conversation with the
 	// X-Opod-Session header, else the OpenAI `user` field; one with neither is
@@ -668,6 +678,12 @@ const (
 	CacheIsolationNone = "none"
 	CacheIsolationTeam = "team"
 	CacheIsolationKey  = "key"
+)
+
+// PolicyRouting.EngineScheduling values. The empty string is EngineSchedulingFCFS.
+const (
+	EngineSchedulingFCFS     = "fcfs"
+	EngineSchedulingPriority = "priority"
 )
 
 // RevisionWeight is one plan revision's share of an endpoint's traffic

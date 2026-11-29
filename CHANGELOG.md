@@ -7,6 +7,13 @@ the last section.
 
 ## Unreleased
 
+- **A request's class reaches the engine's scheduler (T33.3; feature `engine_priority`).** Classes ordered requests
+  in the leader only; inside the engine a batch prefill and a chat were first come, first served. With the policy's
+  `routing.engineScheduling: priority` the leader sets each admitted request's `priority` from its class — critical −1,
+  standard 0, sheddable 1, lower runs first — over any value the caller sent. A worker with the engine flag
+  `scheduling: priority` starts vLLM with `--scheduling-policy priority` and SGLang with `--enable-priority-scheduling
+  --schedule-low-priority-values-first` (read from the pinned images, vLLM v0.33.0 and SGLang v0.5.21). Standard is 0
+  because vLLM refuses a non-zero priority when its scheduler is first come, first served.
 - **`log_verbosity`, a llama.cpp engine flag (T34.5).** Rendered as llama-server's `-lv` (0–5; anything else is
   dropped). At 4 the library prints its buffer sizes and `sched_reserve: … sched copies = N`, which says whether a gang
   pipelines — lines the default level 3 drops. It writes about four times the lines per request (28 against 7,
