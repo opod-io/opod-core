@@ -12,12 +12,14 @@ package agent
 //	llama.cpp: ctx (-c), ngl (--n-gpu-layers), parallel (-np), kv_cache_type (-ctk/-ctv),
 //	           kv_unified (true → --kv-unified, false → --no-kv-unified),
 //	           tensor_split (--tensor-split: uneven shares per device),
-//	           log_verbosity (-lv 0–5: 4 prints the library's buffer and pipelining lines), extra (raw args)
+//	           log_verbosity (-lv 0–5: 4 prints the library's buffer and pipelining lines),
+//	           prefill_chunk_tokens (-ub 256–512, the micro-batch), extra (raw args)
 //	SGLang:    tp, mem_fraction_static, max_model_len (--context-length), max_running_requests,
 //	           kv_cache_dtype (--kv-cache-dtype), extra (raw args)
 //	TensorRT-LLM: tp (--tp_size), max_num_seqs (--max_batch_size, always set), max_model_len
 //	           (--max_seq_len), kv_cache_free_gpu_memory_fraction, kv_cache_dtype (merged into the
 //	           --config file as kv_cache_config.dtype: no flag exists), extra (raw args)
+//	vLLM/SGLang: prefill_chunk_tokens (256–65536: vLLM --max-num-batched-tokens, SGLang --chunked-prefill-size, T33.4)
 //	vLLM/SGLang: scheduling (priority → vLLM --scheduling-policy priority, SGLang --enable-priority-scheduling
 //	           --schedule-low-priority-values-first; the leader sets each request's priority from its class, T33.3)
 //	vLLM/SGLang: pp_layer_partition (VLLM_/SGLANG_PP_LAYER_PARTITION: layers per pipeline stage —
@@ -154,6 +156,12 @@ func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 	// routing.engineScheduling); lower runs first.
 	if f.priorityScheduling() && !f.extraHasPrefix("--scheduling-policy") {
 		args = append(args, "--scheduling-policy", "priority")
+	}
+	// prefill_chunk_tokens: how many prompt tokens ride one engine step (T33.4)
+	// — larger favours throughput and a long prompt's TTFT, smaller protects the
+	// token rate of the streams already running.
+	if n, ok := f.posInt("prefill_chunk_tokens", 256, 65536); ok && !f.extraHasPrefix("--max-num-batched-tokens") {
+		args = append(args, "--max-num-batched-tokens", strconv.Itoa(n))
 	}
 	// --max-num-seqs is ALWAYS on the line (ADR-091): it is the slot count the
 	// worker reports and the leader governs dispatch by, so the engine and the
@@ -444,6 +452,14 @@ func (f EngineFlags) llamaArgs() []string {
 	if n, ok := f.posInt("log_verbosity", 0, 5); ok {
 		args = append(args, "-lv", strconv.Itoa(n))
 	}
+	// prefill_chunk_tokens (T33.4): llama.cpp's micro-batch, -ub; the logical
+	// batch -b must be at least as large, so it is raised only when it would
+	// be smaller (2048 is the build's default). 256–512: the control plane sizes
+	// the attention mask at the default 512, so a larger micro-batch would grow
+	// a buffer the ledger did not count.
+	if n, ok := f.posInt("prefill_chunk_tokens", 256, 512); ok && !f.extraHasPrefix("-ub") && !f.extraHasPrefix("--ubatch-size") {
+		args = append(args, "-ub", strconv.Itoa(n))
+	}
 	args = append(args, f.llamaSpecArgs()...)
 	if v, ok := f.get("extra"); ok {
 		args = append(args, splitExtra(v)...)
@@ -606,6 +622,9 @@ func (f EngineFlags) sglangShellOverrides() (overrides string, extraArgs string)
 	// told otherwise; the leader's map is lower-first, as vLLM's is.
 	if f.priorityScheduling() && !f.extraHasPrefix("--enable-priority-scheduling") {
 		args = append(args, "--enable-priority-scheduling", "--schedule-low-priority-values-first")
+	}
+	if n, ok := f.posInt("prefill_chunk_tokens", 256, 65536); ok && !f.extraHasPrefix("--chunked-prefill-size") {
+		args = append(args, "--chunked-prefill-size", strconv.Itoa(n)) // T33.4
 	}
 	// SGLang's switch for prompt_tokens_details.cached_tokens, the usage
 	// record's cached tokens (T32.47); off by default upstream.

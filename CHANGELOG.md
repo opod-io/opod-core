@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **`prefill_chunk_tokens`, the prefill budget per step, as one engine flag (T33.4).** vLLM
+  `--max-num-batched-tokens` and SGLang `--chunked-prefill-size` (256–65536), llama.cpp's micro-batch `-ub`
+  (256–512 — the control plane sizes llama.cpp's attention mask at the default 512). Larger favours throughput and a
+  long prompt's time to first token; smaller protects the token rate of the streams already running. An `extra` that
+  carries the engine's own flag wins.
 - **A request's class reaches the engine's scheduler (T33.3; feature `engine_priority`).** Classes ordered requests
   in the leader only; inside the engine a batch prefill and a chat were first come, first served. With the policy's
   `routing.engineScheduling: priority` the leader sets each admitted request's `priority` from its class — critical −1,

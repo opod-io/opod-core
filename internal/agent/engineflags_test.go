@@ -250,3 +250,28 @@ func TestPrioritySchedulingIsEachEnginesSwitch(t *testing.T) {
 		t.Errorf("no priority asked, none rendered: %q / %q", v0, s0)
 	}
 }
+
+// T33.4: prefill_chunk_tokens is each engine's prefill budget; llama.cpp's is
+// its micro-batch and stays at or under the 512 the ledger sizes the mask by.
+func TestPrefillChunkIsEachEnginesBudget(t *testing.T) {
+	_, v := EngineFlags{"prefill_chunk_tokens": "4096"}.VLLMShellOverrides()
+	if !strings.Contains(v, "'--max-num-batched-tokens' '4096'") {
+		t.Errorf("vLLM: %q", v)
+	}
+	_, s := EngineFlags{"prefill_chunk_tokens": "4096"}.SGLangShellOverrides()
+	if !strings.Contains(s, "'--chunked-prefill-size' '4096'") {
+		t.Errorf("SGLang: %q", s)
+	}
+	if got := strings.Join(EngineFlags{"prefill_chunk_tokens": "256"}.LlamaServerArgs(), " "); !strings.Contains(got, "-ub 256") {
+		t.Errorf("llama.cpp: %q", got)
+	}
+	for _, bad := range []string{"4096", "100", "x"} {
+		if got := strings.Join(EngineFlags{"prefill_chunk_tokens": bad}.LlamaServerArgs(), " "); strings.Contains(got, "-ub") {
+			t.Errorf("llama.cpp %s is out of range: %q", bad, got)
+		}
+	}
+	_, v2 := EngineFlags{"prefill_chunk_tokens": "4096", "extra": "--max-num-batched-tokens 8192"}.VLLMShellOverrides()
+	if strings.Count(v2, "max-num-batched-tokens") != 1 {
+		t.Errorf("an extra that carries the flag wins: %q", v2)
+	}
+}
