@@ -248,3 +248,28 @@ func TestAnInBandErrorEventEndsTheStreamAsAnError(t *testing.T) {
 		t.Fatalf("the content beside a null error is kept: %q", text)
 	}
 }
+
+// T33.2: the engine's reasoning parser sends the thinking as delta.reasoning
+// (vLLM v0.33) or delta.reasoning_content (SGLang); both arrive as Reasoning
+// and never as answer text.
+func TestConsumeStreamCarriesTheReasoning(t *testing.T) {
+	sse := `data: {"choices":[{"delta":{"reasoning":"think "}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":"more"}}]}
+
+data: {"choices":[{"delta":{"content":"51"}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`
+	var thinking, text strings.Builder
+	for _, ev := range collect(context.Background(), sse, false) {
+		thinking.WriteString(ev.Reasoning)
+		text.WriteString(ev.Delta)
+	}
+	if thinking.String() != "think more" || text.String() != "51" {
+		t.Fatalf("reasoning %q, text %q", thinking.String(), text.String())
+	}
+}

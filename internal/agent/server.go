@@ -638,7 +638,7 @@ func kvLoadGuard(in <-chan engines.StreamEvent) <-chan engines.StreamEvent {
 				}
 				return
 			}
-			if ev.Delta != "" || engines.HasJSON(ev.ToolCalls) {
+			if ev.Delta != "" || ev.Reasoning != "" || engines.HasJSON(ev.ToolCalls) {
 				produced = true
 			}
 			out <- ev
@@ -759,6 +759,14 @@ func writeSSE(w http.ResponseWriter, r *http.Request, stream <-chan engines.Stre
 				flusher.Flush()
 			}
 			return
+		}
+		if ev.Reasoning != "" {
+			// The reasoning parser's output (T33.2), as reasoning_content —
+			// the leader reads either name.
+			sendChunk(map[string]any{
+				"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"reasoning_content": ev.Reasoning}}},
+			})
 		}
 		if engines.HasJSON(ev.ToolCalls) {
 			// Forwarded as the engine sent them — the leader merges or relays
@@ -1518,7 +1526,7 @@ func writeAggregate(w http.ResponseWriter, stream <-chan engines.StreamEvent, mo
 		}()
 	}()
 
-	var text strings.Builder
+	var text, thinking strings.Builder // thinking: the reasoning parser's output (T33.2)
 	var tools engines.ToolCallAccumulator
 	var logprobs engines.LogprobsAccumulator
 	var usage *engines.Usage
@@ -1538,6 +1546,7 @@ func writeAggregate(w http.ResponseWriter, stream <-chan engines.StreamEvent, mo
 		tools.Add(ev.ToolCalls)
 		logprobs.Add(ev.Logprobs)
 		text.WriteString(ev.Delta)
+		thinking.WriteString(ev.Reasoning)
 	}
 	// A call with finish_reason "stop" is a call every client ignores, so an
 	// engine that sent no reason of its own gets the one its content implies
@@ -1555,7 +1564,7 @@ func writeAggregate(w http.ResponseWriter, stream <-chan engines.StreamEvent, mo
 		"model":   model,
 		"choices": []map[string]any{{
 			"index":         0,
-			"message":       assistantMessage(text.String(), &tools),
+			"message":       assistantMessage(text.String(), thinking.String(), &tools),
 			"finish_reason": reason,
 		}},
 	}
@@ -1641,8 +1650,11 @@ func (s *Server) sleepCall(w http.ResponseWriter, r *http.Request, sleep bool) {
 // `tool_calls` only when the model actually made one. The key is left out
 // otherwise rather than sent empty, because a client that sees the key
 // reasonably assumes there is a call in it (T10.8).
-func assistantMessage(content string, tools *engines.ToolCallAccumulator) map[string]any {
+func assistantMessage(content, reasoning string, tools *engines.ToolCallAccumulator) map[string]any {
 	msg := map[string]any{"role": "assistant", "content": content}
+	if reasoning != "" {
+		msg["reasoning_content"] = reasoning // T33.2
+	}
 	if calls := tools.Calls(); len(calls) > 0 {
 		msg["tool_calls"] = calls
 	}

@@ -234,6 +234,10 @@ type chatMessage struct {
 	// the API means (T10.8).
 	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// ReasoningContent is a reasoning model's thinking on an ANSWER, as the
+	// engine's reasoning parser split it out (T33.2) — the name most clients
+	// read (DeepSeek's, SGLang's). Never sent to an engine.
+	ReasoningContent string `json:"reasoning_content,omitempty"`
 }
 
 type chatResponse struct {
@@ -501,6 +505,18 @@ func (h *Handler) streamResponse(w http.ResponseWriter, r *http.Request,
 			h.recordUsageTTFT(r.Context(), OpChat, modelOut, ev.Usage, time.Since(start), ttft, "ok")
 			return
 		}
+		if ev.Reasoning != "" {
+			// The thinking, relayed as it comes (T33.2); it is output, so the
+			// first of it stops the TTFT clock like a token of the answer.
+			sendChunk(w, flusher, chatChunk{
+				ID: id, Object: "chat.completion.chunk", Created: created, Model: modelOut,
+				Choices: []chatChunkChoice{{Index: 0, Delta: map[string]any{"reasoning_content": ev.Reasoning}}},
+			})
+			delivered++
+			if ttft == 0 {
+				ttft = time.Since(start)
+			}
+		}
 		if engines.HasJSON(ev.ToolCalls) {
 			// Relayed as the engine sent them: the OpenAI wire says a
 			// streaming caller merges the fragments themselves, and merging
@@ -599,6 +615,7 @@ func (h *Handler) aggregateResponse(w http.ResponseWriter, r *http.Request, stre
 	var text strings.Builder
 	var tools engines.ToolCallAccumulator
 	var logprobs engines.LogprobsAccumulator
+	var thinking strings.Builder // the reasoning parser's output (T33.2)
 	var u *engines.Usage
 	reason := "stop"
 	done := false
@@ -619,6 +636,7 @@ func (h *Handler) aggregateResponse(w http.ResponseWriter, r *http.Request, stre
 		tools.Add(ev.ToolCalls)
 		logprobs.Add(ev.Logprobs)
 		text.WriteString(ev.Delta)
+		thinking.WriteString(ev.Reasoning)
 	}
 	// Every client branches on `tool_calls` to decide whether to run a
 	// function, so an answer that HAS calls and says "stop" is a call nobody
@@ -641,7 +659,7 @@ func (h *Handler) aggregateResponse(w http.ResponseWriter, r *http.Request, stre
 		ID: id, Object: "chat.completion", Created: created, Model: modelOut,
 		Choices: []chatChoice{{
 			Index:        0,
-			Message:      chatMessage{Role: "assistant", Content: jsonString(text.String()), ToolCalls: callsJSON(&tools)},
+			Message:      chatMessage{Role: "assistant", Content: jsonString(text.String()), ToolCalls: callsJSON(&tools), ReasoningContent: thinking.String()},
 			Logprobs:     logprobs.JSON(),
 			FinishReason: reason,
 		}},

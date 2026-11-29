@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **The thinking reaches the caller (T33.2).** The engine's reasoning parser sends it as `delta.reasoning` (vLLM
+  v0.33) or `delta.reasoning_content` (SGLang); the worker and the leader parsed only content and tool calls, so a
+  reasoning model answered with the thinking dropped — on the design-partner cell Qwen3-8B returned "51" with 367
+  completion tokens and no reasoning. Both now carry it, and the gateway answers `reasoning_content` in the whole answer
+  and in the stream.
 - **`perf_profile` on vLLM workers (T33.10).** `default | latency | throughput` → vLLM v0.33.0's own
   `--performance-mode` (`interactivity` / `throughput`): a fixed, engine-curated set, no free-form compile config.
   Throughput mode doubles `max_num_seqs` only when it is unset; the slots opod's gate counts are always set.

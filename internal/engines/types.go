@@ -164,6 +164,12 @@ type StreamEvent struct {
 	// asked for one answer). Empty on an ordinary content event.
 	ToolCalls json.RawMessage
 
+	// Reasoning is one chunk's thinking, split out of the answer by the
+	// engine's reasoning parser (PLAN T33.2): vLLM sends it as
+	// `delta.reasoning`, SGLang as `delta.reasoning_content`. Empty on an
+	// ordinary content event. The gateway relays it as `reasoning_content`.
+	Reasoning string
+
 	// Logprobs is one chunk's `choices[0].logprobs` object, verbatim — present
 	// only when the caller asked for logprobs (T17.1). A streaming consumer
 	// relays it on the chunk; an aggregating one merges it

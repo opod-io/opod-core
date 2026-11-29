@@ -94,3 +94,40 @@ func TestAggregateResponseReportsABreakAfterTheFirstEvent(t *testing.T) {
 		t.Fatalf("want 502 carrying the break, got %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// T33.2: a reasoning model's thinking reaches the caller as
+// reasoning_content, in the whole answer and in the stream, and never in content.
+func TestReasoningReachesTheCallerAsReasoningContent(t *testing.T) {
+	h := &Handler{Store: usageTestStore(t), Default: "m"}
+	mk := func() <-chan engines.StreamEvent {
+		ch := make(chan engines.StreamEvent, 4)
+		ch <- engines.StreamEvent{Reasoning: "17 times 3 "}
+		ch <- engines.StreamEvent{Reasoning: "is 51."}
+		ch <- engines.StreamEvent{Delta: "51"}
+		ch <- engines.StreamEvent{Done: true, Reason: "stop"}
+		close(ch)
+		return ch
+	}
+	rec := httptest.NewRecorder()
+	h.aggregateResponse(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), mk(), "chatcmpl-1", 1, "m", time.Now())
+	var resp struct {
+		Choices []struct {
+			Message struct {
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Choices) != 1 {
+		t.Fatalf("%v\n%s", err, rec.Body.String())
+	}
+	if m := resp.Choices[0].Message; m.Content != "51" || m.ReasoningContent != "17 times 3 is 51." {
+		t.Fatalf("message %+v", m)
+	}
+	rec = httptest.NewRecorder()
+	h.streamResponse(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), mk(), "chatcmpl-2", 1, "m", time.Now())
+	body := rec.Body.String()
+	if !strings.Contains(body, `"reasoning_content":"17 times 3 "`) || !strings.Contains(body, `"content":"51"`) {
+		t.Fatalf("stream:\n%s", body)
+	}
+}

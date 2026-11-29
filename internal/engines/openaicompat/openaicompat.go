@@ -521,6 +521,10 @@ func consumeStream(ctx context.Context, body io.ReadCloser, out chan<- engines.S
 					// Forwarded whole: the fragments are merged by whoever
 					// needs one answer, never here (T10.8, engines.ToolCallAccumulator).
 					ToolCalls json.RawMessage `json:"tool_calls"`
+					// The engine's reasoning parser's output (T33.2):
+					// vLLM v0.33 names it reasoning, SGLang reasoning_content.
+					Reasoning        string `json:"reasoning"`
+					ReasoningContent string `json:"reasoning_content"`
 				} `json:"delta"`
 				FinishReason *string `json:"finish_reason"`
 			} `json:"choices"`
@@ -548,6 +552,11 @@ func consumeStream(ctx context.Context, body io.ReadCloser, out chan<- engines.S
 			lp := ch.Logprobs
 			if !engines.HasJSON(lp) {
 				lp = nil
+			}
+			if r := ch.Delta.Reasoning + ch.Delta.ReasoningContent; r != "" {
+				if !send(engines.StreamEvent{Reasoning: r}) {
+					return
+				}
 			}
 			if ch.Delta.Content != "" || lp != nil {
 				if !send(engines.StreamEvent{Delta: ch.Delta.Content, Logprobs: lp}) {
