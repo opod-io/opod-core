@@ -391,3 +391,45 @@ func TestARebuildingLeadersListRemovesNothing(t *testing.T) {
 		t.Fatalf("once rebuilt, a worker the leader no longer lists must leave: %d workers, forgot %v", n, forgot)
 	}
 }
+
+// T28.16: Kick refreshes the list now, not at the next tick; kicks within a
+// second merge into one refresh.
+func TestAKickRefreshesTheMirrorAtOnce(t *testing.T) {
+	var syncs atomic.Int64
+	leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/admin/v1/shards" {
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		syncs.Add(1)
+		fmt.Fprint(w, `[]`)
+	}))
+	defer leader.Close()
+	st, err := store.OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m := NewMirror(leader.URL, "tok", st)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go m.Run(ctx, time.Hour)
+	wait := func(n int64) {
+		for i := 0; i < 100 && syncs.Load() < n; i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	wait(1) // Run's first refresh
+	time.Sleep(kickEvery + 50*time.Millisecond)
+	m.Kick()
+	wait(2)
+	if syncs.Load() != 2 {
+		t.Fatalf("a kick did not refresh: %d syncs", syncs.Load())
+	}
+	m.Kick()
+	m.Kick()
+	time.Sleep(300 * time.Millisecond)
+	if syncs.Load() != 2 {
+		t.Fatalf("kicks within a second must merge: %d syncs", syncs.Load())
+	}
+}

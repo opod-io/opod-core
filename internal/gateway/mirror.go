@@ -80,6 +80,8 @@ type leaderNode struct {
 // Mirror keeps a gateway's local (in-memory) store looking like the leader's
 // worker registry.
 type Mirror struct {
+	// kick asks Run for a refresh now (Kick, T28.16).
+	kick      chan struct{}
 	leaderURL string
 	token     string
 	http      *http.Client
@@ -106,7 +108,8 @@ type Mirror struct {
 // copy of somebody else's registry.
 func NewMirror(leaderURL, token string, st store.Store) *Mirror {
 	return &Mirror{leaderURL: leaderURL, token: token, st: st,
-		http: &http.Client{Timeout: 10 * time.Second}, now: time.Now, known: map[string]bool{}}
+		http: &http.Client{Timeout: 10 * time.Second}, now: time.Now, known: map[string]bool{},
+		kick: make(chan struct{}, 1)}
 }
 
 // Fresh reports whether the mirrored list is inside RegistryTTL, and how old it
@@ -359,12 +362,33 @@ func (m *Mirror) Run(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	_ = m.Sync(ctx)
+	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_ = m.Sync(ctx)
+		case <-m.kick:
+			// At most one early refresh a second, whatever the number of kicks.
+			if time.Since(last) < kickEvery {
+				continue
+			}
 		}
+		_ = m.Sync(ctx)
+		last = time.Now()
+	}
+}
+
+// kickEvery bounds the early refreshes Kick asks for.
+const kickEvery = time.Second
+
+// Kick asks Run to refresh the list now rather than at the next tick (T28.16):
+// a door that could not reach a worker at the address it holds is most likely
+// holding a moved worker's old address. Never blocks; kicks while one is
+// pending merge.
+func (m *Mirror) Kick() {
+	select {
+	case m.kick <- struct{}{}:
+	default:
 	}
 }

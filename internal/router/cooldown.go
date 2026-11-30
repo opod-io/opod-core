@@ -39,6 +39,22 @@ func (r *Router) setAside(nodeID string) {
 	if r.log != nil {
 		r.log.Info("router set a worker aside: it answered nothing", "node", nodeID, "for", setAsideFor)
 	}
+	if fn := r.onSetAside.Load(); fn != nil {
+		(*fn)(nodeID)
+	}
+}
+
+// SetOnSetAside installs what runs when a worker is set aside because it
+// answered nothing (PLAN T28.16): a front door refreshes its mirrored worker
+// list at once — a worker that cannot be reached at the address the door
+// holds has most likely moved, and the next scheduled refresh is up to 10 s
+// away. Runs on the request's goroutine, so it must not block.
+func (r *Router) SetOnSetAside(fn func(nodeID string)) {
+	if fn == nil {
+		r.onSetAside.Store(nil)
+		return
+	}
+	r.onSetAside.Store(&fn)
 }
 
 // inCooldown reads the penalty box, which the configured breaker and setAside

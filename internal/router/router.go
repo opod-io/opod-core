@@ -75,6 +75,8 @@ type FallbackResolver func(modelID string) FallbackChains
 type Router struct {
 	// gangTurn breaks a tie between equally loaded gangs by taking turns.
 	gangTurn atomic.Uint64
+	// onSetAside, when set, hears each worker set aside (SetOnSetAside, T28.16).
+	onSetAside atomic.Pointer[func(nodeID string)]
 
 	local     engines.Engine
 	store     store.Store

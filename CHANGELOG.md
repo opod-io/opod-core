@@ -7,6 +7,10 @@ the last section.
 
 ## Unreleased
 
+- **A front door refreshes its worker list as soon as a worker cannot be reached (T28.16).** A door re-reads the
+  leader's list every 10 s; after a worker roll it sent requests to a worker's old address and answered 503 while the
+  leader served (design-partner cell: twice in the 30 s after the leader was back). The router now tells the door when
+  it sets a worker aside, and the door refreshes at once (at most once a second).
 - **A class borrows idle slots and gives them back (T34.12, amends ADR-091).** A class's `maxShare` kept `sheddable` at a
   quarter of the slots even on an idle endpoint, so a batch ran at a quarter of the cards. A class may now go past its
   share while no higher class waits, leaving one slot per worker free for the classes above; a higher-class request

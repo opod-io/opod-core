@@ -92,3 +92,21 @@ func TestTheOnlyWorkerSetAsideIsStillAsked(t *testing.T) {
 		t.Fatal("a worker that answered again must leave the box")
 	}
 }
+
+// T28.16: setting a worker aside tells the hook — a front door refreshes its
+// mirrored worker list at once.
+func TestSettingAWorkerAsideTellsTheHook(t *testing.T) {
+	down := newPlainWorker(t, http.StatusBadGateway, "application/json", workerEngineDown)
+	healthy := newSSEWorker(t, delta("hello from w1"), "data: [DONE]\n\n")
+	r := workersOf(t, engines.MustNew("vllm", down.srv.URL, ""), healthy)
+	var heard []string
+	r.SetOnSetAside(func(id string) { heard = append(heard, id) })
+	stream, err := r.Chat(context.Background(), engines.ChatRequest{Model: "m", Stream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = drainAnswer(t, stream)
+	if len(heard) != 1 || heard[0] != "w0" {
+		t.Fatalf("heard %v, want [w0]", heard)
+	}
+}

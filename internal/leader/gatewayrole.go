@@ -136,6 +136,11 @@ func (s *Server) StartGatewayRole(ctx context.Context) error {
 		// registry is what a door cannot serve without.
 		s.log.Warn("gateway could not read the spend snapshot yet — enforcing nothing until it can", "leader", leaderURL, "err", err)
 	}
+	// A worker this door could not reach has most likely moved: refresh the
+	// mirrored list at once instead of at the next tick (T28.16 — after a roll
+	// a door sent requests to a worker's old address for up to 10 s while
+	// the leader served).
+	s.router.SetOnSetAside(func(string) { s.front.mirror.Kick() })
 	go s.front.mirror.Run(ctx, mirrorEvery)
 	go s.front.push.Run(ctx, pushEvery, 500)
 	go s.front.spend.Run(ctx)
