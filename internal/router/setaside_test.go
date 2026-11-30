@@ -110,3 +110,21 @@ func TestSettingAWorkerAsideTellsTheHook(t *testing.T) {
 		t.Fatalf("heard %v, want [w0]", heard)
 	}
 }
+
+// T28.16: a worker re-created under its pinned node id at a new address gets a
+// new client — the cached one dials the address it was built for — and the
+// client it replaces is released; the same address reuses the client.
+func TestAWorkerBackAtANewAddressGetsANewClient(t *testing.T) {
+	r := &Router{remotes: map[string]engines.Engine{}}
+	a := r.getOrCreateRemote("n_0_node-c", "10.42.3.189:8081", "tok", "vllm")
+	if r.getOrCreateRemote("n_0_node-c", "10.42.3.189:8081", "tok", "vllm") != a {
+		t.Fatal("the same address must reuse the client")
+	}
+	b := r.getOrCreateRemote("n_0_node-c", "10.42.3.190:8081", "tok", "vllm")
+	if b == a {
+		t.Fatal("a new address must get a new client: the old one dials a dead pod")
+	}
+	if r.remoteAt["n_0_node-c"] != "http://10.42.3.190:8081" {
+		t.Fatalf("recorded %q", r.remoteAt["n_0_node-c"])
+	}
+}

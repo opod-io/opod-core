@@ -291,19 +291,36 @@ func (r *Router) shardCoordinator(ctx context.Context, modelID string) (engines.
 
 	key := gangKey(modelID, best.gang)
 	NoteGang(ctx, modelID, best.gang, best.coord.NodeID) // the attempt span names the head worker, not the key (T32.42); the route token names the gang (T28.8)
+	endpoint := "http://" + best.coord.Address
 	r.mu.RLock()
 	eng, cached := r.remotes[key]
+	at, recorded := r.remoteAt[key]
 	r.mu.RUnlock()
-	if cached {
+	if cached && (!recorded || at == endpoint) {
 		return eng, key, true
 	}
 	// Engine-neutral gangs (R4): the coordinator row says which driver
-	// fronts it (a vLLM Ray gang, or the llama.cpp RPC default).
-	eng = engines.MustNew(CoordinatorEngine(best.coord), "http://"+best.coord.Address, "")
+	// fronts it (a vLLM Ray gang, or the llama.cpp RPC default). A
+	// coordinator that moved gets a new client (T28.16).
+	eng = engines.MustNew(CoordinatorEngine(best.coord), endpoint, "")
 	r.mu.Lock()
-	r.remotes[key] = eng
+	r.storeRemoteLocked(key, endpoint, eng)
 	r.mu.Unlock()
 	return eng, key, true
+}
+
+// storeRemoteLocked caches eng for key as built for endpoint, releasing the
+// client it replaces (one built for an address the worker has left). Called
+// with r.mu held for writing.
+func (r *Router) storeRemoteLocked(key, endpoint string, eng engines.Engine) {
+	if old, ok := r.remotes[key]; ok && old != eng {
+		releaseEngine(old)
+	}
+	r.remotes[key] = eng
+	if r.remoteAt == nil {
+		r.remoteAt = map[string]string{}
+	}
+	r.remoteAt[key] = endpoint
 }
 
 // gangKey is the pseudo node id a gang's requests are accounted under. It keeps
@@ -425,6 +442,7 @@ func (r *Router) ForgetRemote(nodeID string) {
 		releaseEngine(eng)
 		delete(r.remotes, nodeID)
 	}
+	delete(r.remoteAt, nodeID)
 	r.mu.Unlock()
 }
 
@@ -442,6 +460,7 @@ func (r *Router) InvalidateNode(nodeID string) {
 		releaseEngine(eng)
 	}
 	delete(r.remotes, nodeID)
+	delete(r.remoteAt, nodeID)
 	delete(r.caps, nodeID)
 	delete(r.staleWarned, nodeID)
 	delete(r.cooldowns, nodeID)
@@ -493,14 +512,20 @@ func (r *Router) modelOnNode(ctx context.Context, nodeID, modelID string) (bool,
 // (constructing a driver is a small struct alloc, no I/O) so write-lock for
 // the duration is fine.
 func (r *Router) getOrCreateRemote(nodeID, address, token, engine string) engines.Engine {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if eng, ok := r.remotes[nodeID]; ok {
-		return eng
-	}
 	endpoint := address
 	if !startsWithScheme(endpoint) {
 		endpoint = "http://" + endpoint
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// The cached client is for this node AT this address: a worker
+	// re-created under its pinned id comes back elsewhere (T28.16).
+	if eng, ok := r.remotes[nodeID]; ok {
+		// Every client this router builds records its address; one with no
+		// record was placed by a test and is used as given.
+		if at, recorded := r.remoteAt[nodeID]; !recorded || at == endpoint {
+			return eng
+		}
 	}
 	// Remote opod workers speak the OpenAI wire; the vllm driver is that client.
 	// A worker is not a plain OpenAI server, though: it authenticates the leader
@@ -525,7 +550,7 @@ func (r *Router) getOrCreateRemote(nodeID, address, token, engine string) engine
 	if l, ok := eng.(engines.Labeled); ok {
 		l.LabelAs(engine)
 	}
-	r.remotes[nodeID] = eng
+	r.storeRemoteLocked(nodeID, endpoint, eng)
 	return eng
 }
 

@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **A worker back at a new address gets a new client (T28.16).** The router cached each worker's client under its node
+  id alone; a worker re-created under its pinned id at a new pod address kept being dialled at the dead one. The leader
+  escaped it by forgetting the node on re-register, but a front door never sees that, and on the design-partner cell a
+  door answered 503 ("worker … unreachable at <old address>") for more than 150 s after a roll. The cache now records
+  the address each client was built for and rebuilds when it changes — for workers and for gang coordinators.
 - **A front door refreshes its worker list as soon as a worker cannot be reached (T28.16).** A door re-reads the
   leader's list every 10 s; after a worker roll it sent requests to a worker's old address and answered 503 while the
   leader served (design-partner cell: twice in the 30 s after the leader was back). The router now tells the door when

@@ -159,11 +159,17 @@ type Router struct {
 	inflightDim map[string]int            // node_id + "|" + model → live request count (drain waits)
 	sent        map[string][]time.Time    // node_id → when its recent requests were sent (load.go: sent since the sample)
 	remotes     map[string]engines.Engine // node_id → cached remote engine
-	cooldowns   map[string]time.Time      // node_id → time the node leaves the penalty box
-	failures    map[string]int            // node_id → consecutive recent failures
-	stickiness  map[string]stickyEntry    // user_id|model → pinned node + expiry
-	staleWarned map[string]bool           // node_id → its current stale episode was logged once
-	caps        map[string]nodeCaps       // node_id → its capabilities blob parsed once (nodecaps.go)
+	// remoteAt is the address each cached engine was built for (T28.16): a
+	// worker re-created under its pinned node id comes back at a new pod
+	// address, and a client keyed by the id alone dialled the dead one for
+	// good — a front door, which never sees the leader's re-register, did for
+	// minutes after a roll. Created on first use.
+	remoteAt    map[string]string
+	cooldowns   map[string]time.Time   // node_id → time the node leaves the penalty box
+	failures    map[string]int         // node_id → consecutive recent failures
+	stickiness  map[string]stickyEntry // user_id|model → pinned node + expiry
+	staleWarned map[string]bool        // node_id → its current stale episode was logged once
+	caps        map[string]nodeCaps    // node_id → its capabilities blob parsed once (nodecaps.go)
 
 	// stickyInserts counts rememberSticky calls so the map can be swept
 	// of expired entries opportunistically (every stickySweepEvery-th
