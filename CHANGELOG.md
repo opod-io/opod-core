@@ -9,7 +9,8 @@ the last section.
 
 - **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (the
   control plane writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
-  key vLLM v0.33's Transformers reads), SGLang `--json-model-override-args` (both `rope_scaling` and `rope_parameters`),
+  key vLLM v0.33's Transformers reads, and `max_position_embeddings` at the scaled window — for yarn vLLM takes it as
+  already scaled), SGLang `--json-model-override-args` (both `rope_scaling` and `rope_parameters`, and the same window),
   llama.cpp `--rope-scaling yarn --rope-scale F --yarn-orig-ctx N`. An `extra` with the engine's own flag wins.
 - **llama.cpp keeps a long prompt's cache across a restart (T33.9).** Worker flag `slot_cache: on` starts llama-server
   with `--slot-save-path` under the models volume (`slots/<model>/`); on the way out — after the goodbye, before the

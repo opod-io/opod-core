@@ -298,10 +298,10 @@ func TestPerfProfileIsVLLMsPerformanceMode(t *testing.T) {
 func TestContextScaleIsYaRNOnEachEngine(t *testing.T) {
 	f := EngineFlags{"context_scale": "2", "context_native": "32768"}
 	want := `{"rope_type":"yarn","factor":2,"original_max_position_embeddings":32768}`
-	if _, v := f.VLLMShellOverrides(); !strings.Contains(v, `'--hf-overrides' '{"rope_parameters":`+want+`}'`) {
+	if _, v := f.VLLMShellOverrides(); !strings.Contains(v, `'--hf-overrides' '{"rope_parameters":`+want+`,"max_position_embeddings":65536}'`) {
 		t.Errorf("vLLM: %s", v)
 	}
-	if _, s := f.SGLangShellOverrides(); !strings.Contains(s, `"rope_scaling":`+want) || !strings.Contains(s, `"rope_parameters":`+want) {
+	if _, s := f.SGLangShellOverrides(); !strings.Contains(s, `"rope_scaling":`+want) || !strings.Contains(s, `"rope_parameters":`+want) || !strings.Contains(s, `"max_position_embeddings":65536`) {
 		t.Errorf("SGLang: %s", s)
 	}
 	if got := strings.Join(f.LlamaServerArgs(), " "); !strings.Contains(got, "--rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 32768") {

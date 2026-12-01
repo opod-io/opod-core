@@ -269,7 +269,7 @@ All pull from `ghcr.io/opod-io/` without a login. Set `OPOD_ENGINE` to match the
 | vLLM | `tp`, `gpu_memory_utilization` (0.05–0.95), `max_model_len`, `max_num_seqs`, `kv_cache_dtype`, `pp_layer_partition`, `extra` (raw args) |
 | SGLang | `tp`, `mem_fraction_static`, `max_model_len`, `max_running_requests`, `kv_cache_dtype`, `pp_layer_partition`, `extra` |
 | llama.cpp | `ctx`, `ngl`, `parallel`, `kv_cache_type`, `kv_unified`, `tensor_split`, `log_verbosity`, `extra` |
-| vLLM, SGLang, llama.cpp | `context_scale` + `context_native` (YaRN past the native window: vLLM `--hf-overrides {"rope_parameters":…}`, SGLang `--json-model-override-args` with `rope_scaling` and `rope_parameters`, llama.cpp `--rope-scaling yarn --rope-scale F --yarn-orig-ctx N`; the control plane writes `context_native`) |
+| vLLM, SGLang, llama.cpp | `context_scale` + `context_native` (YaRN past the native window: vLLM `--hf-overrides {"rope_parameters":…,"max_position_embeddings":N×F}`, SGLang `--json-model-override-args` with `rope_scaling` and `rope_parameters`, llama.cpp `--rope-scaling yarn --rope-scale F --yarn-orig-ctx N`; the control plane writes `context_native`) |
 | llama.cpp | `slot_cache` (`on`: `--slot-save-path` under the models volume, one folder per model; the worker saves every slot that holds a prompt on the way out and restores them once the engine answers again) |
 | vLLM | `perf_profile` (`default`; `latency` → `--performance-mode interactivity`; `throughput` → `--performance-mode throughput`) |
 | vLLM, SGLang, llama.cpp | `reasoning` (`auto` default: vLLM/SGLang `--reasoning-parser` from the catalog's `reasoning_parser`; llama.cpp extracts on its own. `off`: no parser; llama.cpp `--reasoning-format none`) |

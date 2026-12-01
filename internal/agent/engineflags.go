@@ -166,8 +166,11 @@ func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 	}
 	// context_scale + context_native (T33.7): YaRN past the native window, in
 	// the key vLLM v0.33's Transformers reads (rope_parameters).
+	// max_position_embeddings is the SCALED window: for yarn vLLM (and
+	// Transformers' YaRN) take it as already scaled and do not apply the
+	// factor again (vllm/config/model.py, v0.33.0).
 	if r := f.ropeYarn(); r != "" && !f.extraHasPrefix("--hf-overrides") {
-		args = append(args, "--hf-overrides", `{"rope_parameters":`+r+`}`)
+		args = append(args, "--hf-overrides", `{"rope_parameters":`+r+`,"max_position_embeddings":`+strconv.Itoa(f.scaledWindow())+`}`)
 	}
 	// perf_profile (T33.10): vLLM's own curated --performance-mode. latency →
 	// interactivity (fine-grained CUDA graphs, latency kernels), throughput →
@@ -656,7 +659,7 @@ func (f EngineFlags) sglangShellOverrides() (overrides string, extraArgs string)
 	// T33.7: both spellings — which one SGLang's Transformers reads depends on
 	// its version, and the other is ignored.
 	if r := f.ropeYarn(); r != "" && !f.extraHasPrefix("--json-model-override-args") {
-		args = append(args, "--json-model-override-args", `{"rope_scaling":`+r+`,"rope_parameters":`+r+`}`)
+		args = append(args, "--json-model-override-args", `{"rope_scaling":`+r+`,"rope_parameters":`+r+`,"max_position_embeddings":`+strconv.Itoa(f.scaledWindow())+`}`)
 	}
 	// SGLang's switch for prompt_tokens_details.cached_tokens, the usage
 	// record's cached tokens (T32.47); off by default upstream.
@@ -839,6 +842,15 @@ func (f EngineFlags) contextScale() (float64, int, bool) {
 	}
 	native, ok := f.posInt("context_native", 1, 1<<24)
 	return sc, native, ok
+}
+
+// scaledWindow is native × factor, 0 when contextScale is unset.
+func (f EngineFlags) scaledWindow() int {
+	sc, native, ok := f.contextScale()
+	if !ok {
+		return 0
+	}
+	return int(float64(native) * sc)
 }
 
 // ropeYarn is the rope parameters object for contextScale, "" when unset.
