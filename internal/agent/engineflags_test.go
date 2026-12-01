@@ -292,3 +292,25 @@ func TestPerfProfileIsVLLMsPerformanceMode(t *testing.T) {
 		}
 	}
 }
+
+// T33.7: context_scale with the control plane's context_native is YaRN on every
+// engine; without the native window, nothing; an extra that names the flag wins.
+func TestContextScaleIsYaRNOnEachEngine(t *testing.T) {
+	f := EngineFlags{"context_scale": "2", "context_native": "32768"}
+	want := `{"rope_type":"yarn","factor":2,"original_max_position_embeddings":32768}`
+	if _, v := f.VLLMShellOverrides(); !strings.Contains(v, `'--hf-overrides' '{"rope_parameters":`+want+`}'`) {
+		t.Errorf("vLLM: %s", v)
+	}
+	if _, s := f.SGLangShellOverrides(); !strings.Contains(s, `"rope_scaling":`+want) || !strings.Contains(s, `"rope_parameters":`+want) {
+		t.Errorf("SGLang: %s", s)
+	}
+	if got := strings.Join(f.LlamaServerArgs(), " "); !strings.Contains(got, "--rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 32768") {
+		t.Errorf("llama.cpp: %s", got)
+	}
+	if _, v := (EngineFlags{"context_scale": "2"}).VLLMShellOverrides(); strings.Contains(v, "hf-overrides") {
+		t.Errorf("no native window, no override: %s", v)
+	}
+	if _, v := (EngineFlags{"context_scale": "2", "context_native": "32768", "extra": "--hf-overrides {}"}).VLLMShellOverrides(); strings.Count(v, "hf-overrides") != 1 {
+		t.Errorf("extra wins: %s", v)
+	}
+}

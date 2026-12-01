@@ -164,6 +164,11 @@ func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 	if n, ok := f.posInt("prefill_chunk_tokens", 256, 65536); ok && !f.extraHasPrefix("--max-num-batched-tokens") {
 		args = append(args, "--max-num-batched-tokens", strconv.Itoa(n))
 	}
+	// context_scale + context_native (T33.7): YaRN past the native window, in
+	// the key vLLM v0.33's Transformers reads (rope_parameters).
+	if r := f.ropeYarn(); r != "" && !f.extraHasPrefix("--hf-overrides") {
+		args = append(args, "--hf-overrides", `{"rope_parameters":`+r+`}`)
+	}
 	// perf_profile (T33.10): vLLM's own curated --performance-mode. latency →
 	// interactivity (fine-grained CUDA graphs, latency kernels), throughput →
 	// throughput (larger graphs; its doubling of max_num_seqs applies only when
@@ -465,6 +470,10 @@ func (f EngineFlags) llamaArgs() []string {
 	if n, ok := f.posInt("log_verbosity", 0, 5); ok {
 		args = append(args, "-lv", strconv.Itoa(n))
 	}
+	// context_scale (T33.7): llama.cpp's own YaRN flags.
+	if sc, native, ok := f.contextScale(); ok && !f.extraHasPrefix("--rope-scaling") {
+		args = append(args, "--rope-scaling", "yarn", "--rope-scale", strconv.FormatFloat(sc, 'f', -1, 64), "--yarn-orig-ctx", strconv.Itoa(native))
+	}
 	// reasoning (T33.2): llama.cpp extracts thinking into reasoning_content on
 	// its own (--reasoning-format auto); "off" keeps it in content.
 	if v, _ := f.get("reasoning"); strings.EqualFold(strings.TrimSpace(v), "off") && !f.extraHasPrefix("--reasoning-format") {
@@ -644,6 +653,11 @@ func (f EngineFlags) sglangShellOverrides() (overrides string, extraArgs string)
 	if n, ok := f.posInt("prefill_chunk_tokens", 256, 65536); ok && !f.extraHasPrefix("--chunked-prefill-size") {
 		args = append(args, "--chunked-prefill-size", strconv.Itoa(n)) // T33.4
 	}
+	// T33.7: both spellings — which one SGLang's Transformers reads depends on
+	// its version, and the other is ignored.
+	if r := f.ropeYarn(); r != "" && !f.extraHasPrefix("--json-model-override-args") {
+		args = append(args, "--json-model-override-args", `{"rope_scaling":`+r+`,"rope_parameters":`+r+`}`)
+	}
 	// SGLang's switch for prompt_tokens_details.cached_tokens, the usage
 	// record's cached tokens (T32.47); off by default upstream.
 	if !f.extraHasPrefix("--enable-cache-report") {
@@ -812,4 +826,26 @@ func (f EngineFlags) LaunchSlots(engine string) int {
 		return n
 	}
 	return 0
+}
+
+// contextScale is the plan's YaRN factor and the native window it scales from
+// (T33.7): the control plane writes context_native beside context_scale. ok
+// false unless both are present and sane.
+func (f EngineFlags) contextScale() (float64, int, bool) {
+	v, _ := f.get("context_scale")
+	sc, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil || sc <= 1 || sc > 8 {
+		return 0, 0, false
+	}
+	native, ok := f.posInt("context_native", 1, 1<<24)
+	return sc, native, ok
+}
+
+// ropeYarn is the rope parameters object for contextScale, "" when unset.
+func (f EngineFlags) ropeYarn() string {
+	sc, native, ok := f.contextScale()
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf(`{"rope_type":"yarn","factor":%s,"original_max_position_embeddings":%d}`, strconv.FormatFloat(sc, 'f', -1, 64), native)
 }

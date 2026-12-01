@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (the
+  control plane writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
+  key vLLM v0.33's Transformers reads), SGLang `--json-model-override-args` (both `rope_scaling` and `rope_parameters`),
+  llama.cpp `--rope-scaling yarn --rope-scale F --yarn-orig-ctx N`. An `extra` with the engine's own flag wins.
+- **llama.cpp keeps a long prompt's cache across a restart (T33.9).** Worker flag `slot_cache: on` starts llama-server
+  with `--slot-save-path` under the models volume (`slots/<model>/`); on the way out — after the goodbye, before the
+  engine stops, within 15 s — the worker saves every slot that holds a prompt, and on the next start it restores them
+  once the engine answers. Best-effort both ways.
 - **A worker back at a new address gets a new client (T28.16).** The router cached each worker's client under its node
   id alone; a worker re-created under its pinned id at a new pod address kept being dialled at the dead one. The leader
   escaped it by forgetting the node on re-register, but a front door never sees that, and on the design-partner cell a
