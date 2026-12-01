@@ -79,6 +79,8 @@ type Server struct {
 	// last launched (EngineFlags.LaunchSlots); 0 = none launched, or the line
 	// named none. The heartbeat reports it when the engine cannot say itself.
 	launchedSlots atomic.Int64
+	// slotCache is the running llama-server's slot cache (slotcache.go, T33.9); nil = off.
+	slotCache atomic.Pointer[slotCacheState]
 	// toolsRefused is why the engine this worker last launched cannot serve a
 	// request that offers tools (a string; "" or unset = it can, or this
 	// worker launched nothing). noteToolParser sets it; toolparser.go.
@@ -1256,6 +1258,21 @@ func (s *Server) launchLlamaServer(nativeName, repo, file, path, alias string) e
 	flags := s.EngineFlags
 	args = append(args, flags.llamaArgs()...)                     // plan flags: ctx, ngl, parallel, kv cache type, extra
 	args = append(args, flags.llamaOffloadArgs(s.Accelerated)...) // offload to the card this worker reserved, unless the plan pinned ngl
+	// slot_cache (T33.9): a save path on the models volume, one per model; the
+	// saved slots come back once the engine answers, and SaveSlots writes them
+	// on the way out.
+	s.slotCache.Store(nil)
+	if flags.slotCacheOn() && s.ModelsDir != "" && !flags.extraHasPrefix("--slot-save-path") {
+		dir := slotCacheDir(s.ModelsDir, alias)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			s.logf("slot cache: %v — started without it", err)
+		} else {
+			args = append(args, "--slot-save-path", dir)
+			sc := &slotCacheState{dir: dir, base: "http://" + net.JoinHostPort(host, strconv.Itoa(port))}
+			s.slotCache.Store(sc)
+			go s.restoreSlots(context.Background(), sc)
+		}
+	}
 	s.launchedSlots.Store(int64(flags.LaunchSlots("llamacpp")))
 	// The engine's pool is unreadable without its layout (PLAN T23.2); a line
 	// whose layout cannot be read leaves the driver untold, and it states none.

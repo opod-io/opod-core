@@ -407,6 +407,9 @@ func cmdJoin(args []string) {
 	}()
 
 	wg.Wait()
+	// The llama.cpp slot cache is written while the engine still runs: after
+	// the goodbye, before the engines stop (T33.9).
+	srv.SaveSlots(ctx)
 	if fatal != nil {
 		// A stop the worker chose is a failure, never "shutdown complete" and
 		// exit 0. die skips the deferred StopAll, so the engines stop here.
