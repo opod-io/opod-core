@@ -39,14 +39,16 @@ package agent
 //	           of objects cannot ride `extra`, which keeps plain tokens only.
 //	           Nothing in the engine deletes from the directory; whoever names
 //	           it bounds it (`opod cache kv-prune`).
-//	vLLM/SGLang/llama.cpp: spec_method (ngram | draft), spec_tokens (1–16, default 4) and
-//	           spec_draft (the draft model: a snapshot directory or a repo id for vLLM and SGLang,
-//	           a GGUF file for llama.cpp) — speculative decoding (ADR-120, PLAN T29.19). The
-//	           launch renders each engine's own spelling: vLLM one --speculative-config JSON
-//	           (method ngram or draft_model), SGLang --speculative-algorithm NGRAM or STANDALONE,
-//	           llama.cpp --spec-type ngram-simple or draft-simple. A draft method with no draft
-//	           renders nothing; an `extra` that already carries the engine's own speculative
-//	           flag wins.
+//	vLLM/SGLang/llama.cpp: spec_method (ngram | draft | eagle3 | mtp), spec_tokens (1–16,
+//	           default 4) and spec_draft (the draft model or the EAGLE-3 head: a snapshot directory
+//	           or a repo id for vLLM and SGLang, a GGUF file for llama.cpp) — speculative decoding
+//	           (ADR-120, PLAN T29.19, T33.1). The launch renders each engine's own spelling: vLLM
+//	           one --speculative-config JSON (method ngram, draft_model, eagle3 or mtp), SGLang
+//	           --speculative-algorithm NGRAM, STANDALONE, EAGLE3 or NEXTN, llama.cpp --spec-type
+//	           ngram-simple or draft-simple (it has no EAGLE-3 or MTP path: nothing is rendered).
+//	           mtp uses the model's own multi-token-prediction layers and takes no draft. A draft
+//	           or eagle3 method with no draft renders nothing; an `extra` that already carries the
+//	           engine's own speculative flag wins.
 //	vLLM/SGLang/TensorRT-LLM: no flag for the tool-call parser — the model's catalog entry names it
 //	           (tool_parser) and the launch adds it; an `extra` that already carries the engine's
 //	           parser flag (--tool-call-parser, TensorRT-LLM --tool_parser) wins and the catalog's is
@@ -304,37 +306,69 @@ func (f EngineFlags) extraValue(name string) string {
 	return out
 }
 
-// The speculative methods a plan may name (ADR-120).
+// The speculative methods a plan may name (ADR-120; eagle3 and mtp T33.1).
 const (
-	SpecNgram = "ngram"
-	SpecDraft = "draft"
+	SpecNgram  = "ngram"
+	SpecDraft  = "draft"
+	SpecEagle3 = "eagle3" // a small head trained for one target model: weights of its own (spec_draft)
+	SpecMTP    = "mtp"    // the model's own multi-token-prediction layers: no weights of its own
 )
+
+// specTakesDraft says whether a method loads weights of its own from spec_draft.
+func specTakesDraft(method string) bool { return method == SpecDraft || method == SpecEagle3 }
 
 // specDefaultTokens is how many tokens a step proposes when the plan names a
 // method and no count.
 const specDefaultTokens = 4
 
 // spec is the plan's speculative decoding, or ok=false when there is none to
-// render: no method, an unknown one, or a draft method without a draft.
+// render: no method, an unknown one, or a draft or eagle3 method without its
+// weights.
 func (f EngineFlags) spec() (method string, tokens int, draft string, ok bool) {
 	method, _ = f.get("spec_method")
 	method = strings.ToLower(strings.TrimSpace(method))
-	if method != SpecNgram && method != SpecDraft {
+	switch method {
+	case SpecNgram, SpecDraft, SpecEagle3, SpecMTP:
+	default:
 		return "", 0, "", false
 	}
 	tokens = specDefaultTokens
 	if n, has := f.posInt("spec_tokens", 1, 16); has {
 		tokens = n
 	}
-	if method == SpecDraft {
-		draft, _ = f.get("spec_draft")
+	draft, _ = f.get("spec_draft")
+	if draft == "" && method == SpecMTP {
+		return method, tokens, "", true // the MTP layers are the served model's own
+	}
+	if specTakesDraft(method) || method == SpecMTP {
 		// A snapshot directory is <repo-slug>@<rev>, so '@' is allowed here
 		// beside the plain-token characters; the launch line quotes it.
 		if !isToken(strings.ReplaceAll(draft, "@", "")) || strings.HasPrefix(draft, "-") {
 			return "", 0, "", false
 		}
+		return method, tokens, draft, true
 	}
-	return method, tokens, draft, true
+	return method, tokens, "", true
+}
+
+// withSelfDraft is f with spec_draft set to the served model's own source
+// when the method is mtp and names none: SGLang reads the MTP layers from a
+// draft path, and fills it from the model path by itself only for a fixed list
+// of architectures (DeepSeek, GLM-4.5 MoE, …; not MiMo — speculative_hook.py,
+// v0.5.21). Naming the model's own checkpoint works for every one of them.
+func (f EngineFlags) withSelfDraft(source string) EngineFlags {
+	if m, _ := f.get("spec_method"); !strings.EqualFold(strings.TrimSpace(m), SpecMTP) {
+		return f
+	}
+	if _, has := f.get("spec_draft"); has {
+		return f
+	}
+	out := make(EngineFlags, len(f)+1)
+	for k, v := range f {
+		out[k] = v
+	}
+	out["spec_draft"] = source
+	return out
 }
 
 // vllmSpecConfig is vLLM's --speculative-config value.
@@ -344,12 +378,21 @@ func (f EngineFlags) vllmSpecConfig() (string, bool) {
 		return "", false
 	}
 	cfg := map[string]any{"num_speculative_tokens": n}
-	if method == SpecNgram {
+	switch method {
+	case SpecNgram:
 		// Look the next tokens up in the prompt: a match of 2–4 tokens
 		// proposes what followed it.
 		cfg["method"], cfg["prompt_lookup_max"], cfg["prompt_lookup_min"] = "ngram", 4, 2
-	} else {
+	case SpecDraft:
 		cfg["method"], cfg["model"] = "draft_model", draft
+	case SpecEagle3:
+		cfg["method"], cfg["model"] = "eagle3", draft
+	case SpecMTP:
+		// No model: vLLM loads the MTP layers from the served model's own
+		// checkpoint (config/speculative.py: model = the target's). A count
+		// above the model's MTP layers must be a multiple of them; the control
+		// plane checks that against the catalog.
+		cfg["method"] = "mtp"
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
@@ -364,14 +407,28 @@ func (f EngineFlags) sglangSpecArgs() []string {
 	if !ok || f.extraHasPrefix("--speculative-algorithm") {
 		return nil
 	}
-	if method == SpecNgram {
-		return []string{"--speculative-algorithm", "NGRAM", "--speculative-num-draft-tokens", strconv.Itoa(n)}
-	}
-	// A plain draft model is SGLang's STANDALONE algorithm: n steps of one
-	// token each (top-k 1), checked as n+1 tokens with the target's own.
-	return []string{"--speculative-algorithm", "STANDALONE", "--speculative-draft-model-path", draft,
-		"--speculative-num-steps", strconv.Itoa(n), "--speculative-eagle-topk", "1",
+	// Every other method drafts a chain: n steps of one token each (top-k 1),
+	// checked as n+1 tokens with the target's own.
+	chain := []string{"--speculative-num-steps", strconv.Itoa(n), "--speculative-eagle-topk", "1",
 		"--speculative-num-draft-tokens", strconv.Itoa(n + 1)}
+	switch method {
+	case SpecNgram:
+		return []string{"--speculative-algorithm", "NGRAM", "--speculative-num-draft-tokens", strconv.Itoa(n)}
+	case SpecDraft:
+		// A plain draft model is SGLang's STANDALONE algorithm.
+		return append([]string{"--speculative-algorithm", "STANDALONE", "--speculative-draft-model-path", draft}, chain...)
+	case SpecEagle3:
+		return append([]string{"--speculative-algorithm", "EAGLE3", "--speculative-draft-model-path", draft}, chain...)
+	case SpecMTP:
+		// NEXTN: the model's own MTP layers; the draft path is the model's
+		// own checkpoint (withSelfDraft).
+		head := []string{"--speculative-algorithm", "NEXTN"}
+		if draft != "" {
+			head = append(head, "--speculative-draft-model-path", draft)
+		}
+		return append(head, chain...)
+	}
+	return nil
 }
 
 // llamaSpecArgs is llama-server's speculative flags.
@@ -380,7 +437,10 @@ func (f EngineFlags) llamaSpecArgs() []string {
 	if !ok || f.extraHasPrefix("--spec-type") || f.extraHasPrefix("--spec-draft-model") || f.extraHasPrefix("--model-draft") || f.extraHasPrefix("-md") {
 		return nil
 	}
-	if method == SpecNgram {
+	switch method {
+	case SpecEagle3, SpecMTP:
+		return nil // llama.cpp has neither; the control plane refuses the plan (E-SPEC-UNSUPPORTED)
+	case SpecNgram:
 		// The lookup length (-n) must not exceed the draft length (-m): with
 		// llama-server's default lookup of 12 a draft of 4 proposes nothing
 		// (read on the design-partner cell, 2026-11-08: 0 draft tokens at

@@ -1190,7 +1190,7 @@ func (s *Server) sglangCmdline(model, servedName, host string, port int) (string
 	if servedName == "" {
 		servedName = model
 	}
-	flagOverrides, flagArgs := s.EngineFlags.sglangShellOverrides()
+	flagOverrides, flagArgs := s.EngineFlags.withSelfDraft(source).sglangShellOverrides()
 	if ta := s.toolParserArgs("sglang", servedName); ta != "" {
 		flagArgs = strings.TrimSpace(flagArgs + " " + ta)
 	}

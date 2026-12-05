@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **Speculative decoding with EAGLE-3 heads and multi-token prediction (T33.1, amends ADR-120).** `spec_method` takes
+  `eagle3` and `mtp` beside `ngram` and `draft`. `eagle3` loads a small head trained for the served model from
+  `spec_draft`, fetched by the worker like a draft: vLLM `--speculative-config {"method":"eagle3","model":…}`, SGLang
+  `--speculative-algorithm EAGLE3 --speculative-draft-model-path …`. `mtp` drafts with the model's own
+  multi-token-prediction layers and takes no weights of its own: vLLM `{"method":"mtp"}`, SGLang
+  `--speculative-algorithm NEXTN` with the model's own checkpoint as the draft path (SGLang fills it by itself only for
+  some architectures). llama.cpp has neither and renders nothing. The catalog's `architecture.mtp_layers` records a
+  checkpoint's MTP layers (`mimo-7b`: 1).
 - **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (the
   control plane writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
   key vLLM v0.33's Transformers reads, and `max_position_embeddings` at the scaled window — for yarn vLLM takes it as

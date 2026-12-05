@@ -150,6 +150,11 @@ type Architecture struct {
 	// 0 = not recorded (small, and not counted).
 	StateLayers int   `yaml:"state_layers,omitempty" json:"state_layers,omitempty"`
 	StateBytes  int64 `yaml:"state_bytes,omitempty"  json:"state_bytes,omitempty"`
+	// MTPLayers is how many multi-token-prediction layers the checkpoint
+	// carries beside its own (config.json num_nextn_predict_layers: DeepSeek-V3,
+	// GLM-4.5, MiMo). An engine's mtp speculative method drafts with them, so
+	// a model with none cannot use it; 0 = none, or not recorded.
+	MTPLayers int `yaml:"mtp_layers,omitempty" json:"mtp_layers,omitempty"`
 }
 
 // Hardware is the entry's stated minimum.

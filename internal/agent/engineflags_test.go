@@ -197,6 +197,15 @@ func TestSpeculativeDecodingIsRenderedPerEngine(t *testing.T) {
 		{"llama ngram", llama(`{"spec_method":"ngram"}`), `--spec-type ngram-simple --spec-ngram-simple-size-n 3 --spec-ngram-simple-size-m 4`},
 		{"llama ngram short", llama(`{"spec_method":"ngram","spec_tokens":"2"}`), `--spec-ngram-simple-size-n 2 --spec-ngram-simple-size-m 2`},
 		{"llama draft", llama(`{"spec_method":"draft","spec_draft":"/data/models/draft.gguf"}`), `--spec-type draft-simple --spec-draft-model /data/models/draft.gguf --spec-draft-n-max 4 --spec-draft-ngl 999`},
+		// T33.1: EAGLE-3 heads and the model's own MTP layers.
+		{"vllm eagle3", vllm(`{"spec_method":"eagle3","spec_tokens":"3","spec_draft":"/data/models/eagle3-head@main"}`), `'--speculative-config' '{"method":"eagle3","model":"/data/models/eagle3-head@main","num_speculative_tokens":3}'`},
+		{"vllm mtp", vllm(`{"spec_method":"mtp","spec_tokens":"1"}`), `'--speculative-config' '{"method":"mtp","num_speculative_tokens":1}'`},
+		{"sglang eagle3", sglang(`{"spec_method":"eagle3","spec_draft":"/data/models/eagle3-head@main"}`), `'--speculative-algorithm' 'EAGLE3' '--speculative-draft-model-path' '/data/models/eagle3-head@main' '--speculative-num-steps' '4' '--speculative-eagle-topk' '1' '--speculative-num-draft-tokens' '5'`},
+		{"sglang mtp", sglang(`{"spec_method":"mtp","spec_tokens":"2"}`), `'--speculative-algorithm' 'NEXTN' '--speculative-num-steps' '2' '--speculative-eagle-topk' '1' '--speculative-num-draft-tokens' '3'`},
+		{"sglang mtp, own checkpoint", func() string {
+			_, a := ParseEngineFlags(`{"spec_method":"mtp"}`).withSelfDraft("/data/models/mimo@abc").sglangShellOverrides()
+			return a
+		}(), `'--speculative-algorithm' 'NEXTN' '--speculative-draft-model-path' '/data/models/mimo@abc' '--speculative-num-steps' '4'`},
 	} {
 		if !strings.Contains(c.got, c.want) {
 			t.Errorf("%s: %q does not carry %q", c.name, c.got, c.want)
@@ -209,8 +218,12 @@ func TestSpeculativeDecodingIsRenderedPerEngine(t *testing.T) {
 		"extra wins (vllm)":   vllm(`{"spec_method":"ngram","extra":"--speculative-config.method=ngram"}`),
 		"extra wins (sglang)": sglang(`{"spec_method":"ngram","extra":"--speculative-algorithm EAGLE"}`),
 		"extra wins (llama)":  llama(`{"spec_method":"ngram","extra":"--spec-type ngram-map-k"}`),
+		"eagle3 with no head": sglang(`{"spec_method":"eagle3"}`),
+		"eagle3 on llama.cpp": llama(`{"spec_method":"eagle3","spec_draft":"/data/models/head"}`),
+		"mtp on llama.cpp":    llama(`{"spec_method":"mtp"}`),
+		"extra wins (mtp)":    vllm(`{"spec_method":"mtp","extra":"--speculative-config.method=mtp"}`),
 	} {
-		if strings.Contains(got, "--speculative-config' '{") || strings.Contains(got, "'NGRAM'") || strings.Contains(got, "STANDALONE") || strings.Contains(got, "ngram-simple") || strings.Contains(got, "draft-simple") {
+		if strings.Contains(got, "--speculative-config' '{") || strings.Contains(got, "'NGRAM'") || strings.Contains(got, "STANDALONE") || strings.Contains(got, "EAGLE3") || strings.Contains(got, "NEXTN") || strings.Contains(got, "ngram-simple") || strings.Contains(got, "draft-simple") {
 			t.Errorf("%s rendered speculation: %q", name, got)
 		}
 	}

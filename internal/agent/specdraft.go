@@ -6,10 +6,11 @@ package agent
 // engine's own downloader is never used — it wrote into the shared cache
 // beside other workers' and corrupted files (see launchLlamaServer).
 //
-// spec_draft names the draft as the plan wrote it:
+// spec_draft names the draft — or, for method eagle3, the EAGLE-3 head (T33.1)
+// — as the plan wrote it:
 //
 //	vLLM, SGLang  <repo>[@<revision>]       a safetensors snapshot
-//	llama.cpp     <repo>:<file>.gguf        one GGUF file
+//	llama.cpp     <repo>:<file>.gguf        one GGUF file (a draft; it has no eagle3)
 //	any engine    /an/absolute/path         already on the node: used as is
 
 import (
@@ -29,7 +30,7 @@ import (
 // for it, and an engine started without it would serve without speculating.
 func (s *Server) resolveSpecDraft(engine string) error {
 	method, _, draft, ok := s.EngineFlags.spec()
-	if !ok || method != SpecDraft || filepath.IsAbs(draft) {
+	if !ok || !specTakesDraft(method) || filepath.IsAbs(draft) {
 		return nil
 	}
 	if s.ModelsDir == "" {
@@ -42,6 +43,9 @@ func (s *Server) resolveSpecDraft(engine string) error {
 	var err error
 	switch engine {
 	case "llamacpp":
+		if method == SpecEagle3 {
+			return fmt.Errorf("speculative head %s: llama.cpp has no EAGLE-3 decoding — use method draft or ngram", draft)
+		}
 		repo, file, found := strings.Cut(draft, ":")
 		if !found || repo == "" || file == "" {
 			return fmt.Errorf("speculative draft %q: llama.cpp takes <repo>:<file>.gguf", draft)
