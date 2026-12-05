@@ -7,6 +7,9 @@ the last section.
 
 ## Unreleased
 
+- **An NVFP4 model in the catalog (T33.8).** `qwen3-8b-nvfp4` (`nvidia/Qwen3-8B-NVFP4`, 6.4 GB against 16.4 GB in bf16):
+  NVIDIA's 4-bit floating point, whose kernels run on Blackwell cards only; vLLM reads the quantization from the
+  checkpoint, so nothing is rendered. `quant: nvfp4` is the label a control plane reads. The catalog has 49 entries.
 - **Mixture-of-experts switches (T33.6).** Worker flags `expert_balance: on` (vLLM `--enable-expert-parallel
   --enable-eplb`, the expert parallel EPLB requires; SGLang `--enable-eplb --ep-size <tp>`) and, on SGLang,
   `dp_attention: on` (`--enable-dp-attention --dp-size <tp>`: attention data-parallel across the tensor-parallel ranks).

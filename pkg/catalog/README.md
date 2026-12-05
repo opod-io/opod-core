@@ -22,7 +22,7 @@ The parser is `internal/models/catalog.go`. Anything not in this schema is silen
 | `display_name` | string | Human-readable name for UI listings. |
 | `source` | object | Where to fetch weights from. See [Source](#source). |
 | `size_bytes` | int | On-disk weight size in bytes. Used for the picker and for placement. |
-| `quant` | string | Quantization label (`q4_k_m`, `q8_0`, `f16`, …). Display only. |
+| `quant` | string | Quantization label (`q4_k_m`, `q8_0`, `f16`, `bf16`, `nvfp4`, …). Core only displays it; a control plane reads the weight format from it (`nvfp4`: NVIDIA's 4-bit float, Blackwell cards only). |
 | `context_window` | int | Maximum tokens the model accepts (input + output). |
 | `capabilities` | []string | One or more of: `chat`, `tools`, `vision`, `audio`, `embedding`, `rerank`. Routing uses these to match requests. (`audio` is a discovery tag today — declare it on audio-capable models, but the API path for audio input is still pending.) |
 | `recommended_engines` | []string | Engines that can serve this model, in preference order. One or more of: `llamacpp`, `vllm`, `sglang`, `trtllm`, `ollama`, `mlx` (core's worker engines are the first four). |

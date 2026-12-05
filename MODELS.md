@@ -17,7 +17,7 @@ Every model in Opod's catalog, with step-by-step install + use instructions for 
 
 ## 🎯 Picker table — what to install
 
-Scan the column that matches your hardware, then pick by use case. ⭐ = recommended starting point in each row. Catalog has **48 models** (run `opod model search` for the live list, or `opod model search --sort=released` for newest-first).
+Scan the column that matches your hardware, then pick by use case. ⭐ = recommended starting point in each row. Catalog has **49 models** (run `opod model search` for the live list, or `opod model search --sort=released` for newest-first).
 
 | Model ID                       | Size   | Min RAM | Chat | Code | Reasoning | Vision | Audio | Long ctx | License     | Notes                                  |
 | ------------------------------ | ------ | ------- | :--: | :--: | :-------: | :----: | :---: | :------: | ----------- | -------------------------------------- |
@@ -34,6 +34,7 @@ Scan the column that matches your hardware, then pick by use case. ⭐ = recomme
 | `deepseek-r1-8b`               | 4.9 GB | 12 GB   |  ●   |      |    ●●     |        |       |          | MIT         | Distilled reasoning                    |
 | `lfm2.5-8b-a1b` ⭐              | 5.0 GB | 8 GB    |  ●   |      |    ●●     |        |       |    ●●    | LFM Open    | Best on-device MoE (1B active)         |
 | `qwen3-8b`                     | 5.2 GB | 12 GB   |  ●   |      |           |        |       |          | Apache-2.0  | General chat                           |
+| `qwen3-8b-nvfp4`               | 6.4 GB | 12 GB   |  ●   |      |           |        |       |          | Apache-2.0  | Qwen3 8B in NVFP4 (4-bit float): **Blackwell cards only**, vLLM |
 | `glm-4-9b`                     | 5.5 GB | 12 GB   |  ●   |      |           |        |       |    ●●    | GLM-4 \*    | Dense, 128K ctx, strong tool-calling   |
 | `qwen3-vl-8b`                  | 5.5 GB | 10 GB   |  ●   |  ●   |           |   ●●   |       |          | Apache-2.0  | Vision + tools (charts, OCR, UI)       |
 | `gemma4-e2b`                   | 7.2 GB | 8 GB    |  ●   |      |           |   ●    |   ●   |    ●●    | Gemma \*    | Mobile/edge multimodal (T/I/A)         |
@@ -90,13 +91,13 @@ For per-model walkthroughs (with detailed install + client snippets), the curate
 
 ## How to choose
 
-Use the [picker table above](#-picker-table--what-to-install). It covers 41 of the 48 catalog entries with size, RAM, capability ratings, and license — the seven left out are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and variants and test fixtures (`llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf`, `mimo-7b-ray`; `opod model info <id>` describes each) — pick the row that matches your hardware, then go by use case.
+Use the [picker table above](#-picker-table--what-to-install). It covers 41 of the 49 catalog entries with size, RAM, capability ratings, and license — the seven left out are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and variants and test fixtures (`llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf`, `mimo-7b-ray`; `opod model info <id>` describes each) — pick the row that matches your hardware, then go by use case.
 
 The per-model walkthroughs below cover a curated subset with full install + client snippets. For every other catalog entry, run `opod model info <id>` for the same metadata (size, RAM, capabilities, license, release date, engine compatibility), or open a [catalog issue](https://github.com/opod-io/opod-core/issues/new?template=catalog_request.yml) if you'd like a full walkthrough added.
 
 ### Installing models that aren't in the catalog
 
-`opod model add` gives you three paths beyond the curated 48 entries:
+`opod model add` gives you three paths beyond the curated 49 entries:
 
 **1. Scheme prefixes** — one-liner; no YAML, no hardware-floor check:
 

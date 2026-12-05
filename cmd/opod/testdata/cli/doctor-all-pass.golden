@@ -17,7 +17,7 @@ Opod doctor
 ▶ llama.cpp: not installed — needed only for sharded models or engine.preferred=llamacpp
     → install: OS-HINT
 ✔ data dir: $DATA
-✔ catalog: 48 entries
+✔ catalog: 49 entries
 
 all checks passed
 --- stderr

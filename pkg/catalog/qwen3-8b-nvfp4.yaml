@@ -1,0 +1,30 @@
+# Qwen3 8B in NVIDIA's 4-bit floating point (NVFP4, ModelOpt): weights at about 4.5 bits each,
+# 6.4 GB against 16.4 GB in bf16. Its 4-bit kernels run on Blackwell cards only (compute
+# capability 10.x and 12.x); a control plane refuses it on an older card. vLLM reads the
+# quantization from the checkpoint's hf_quant_config.json — no flag is needed.
+id: qwen3-8b-nvfp4
+display_name: Qwen3 8B Instruct (NVFP4, Blackwell)
+source:
+  type: huggingface
+  repo: nvidia/Qwen3-8B-NVFP4
+size_bytes: 6397066384   # the two safetensors files, Hub listing read 2026-12-05 (revision ccd10a89)
+quant: nvfp4
+context_window: 40960     # config.json max_position_embeddings
+capabilities: [chat, tools, reasoning]
+reasoning_parser:
+  vllm: qwen3
+tool_parser:
+  vllm: hermes
+recommended_engines: [vllm]
+hardware:
+  min_ram_gb: 12
+tags: [chat, general, nvfp4, blackwell]
+license: apache-2.0
+license_url: https://huggingface.co/nvidia/Qwen3-8B-NVFP4
+released: 2025-04-28
+architecture:   # public config values
+  params: 8190000000
+  layers: 36
+  heads: 32
+  kv_heads: 8
+  head_dim: 128
