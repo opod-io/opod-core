@@ -49,6 +49,11 @@ package agent
 //	           mtp uses the model's own multi-token-prediction layers and takes no draft. A draft
 //	           or eagle3 method with no draft renders nothing; an `extra` that already carries the
 //	           engine's own speculative flag wins.
+//	vLLM/SGLang: expert_balance (on → the engine's expert load balancer: vLLM --enable-eplb with the
+//	           --enable-expert-parallel it requires, SGLang --enable-eplb --ep-size <tp>, T33.6)
+//	SGLang:    dp_attention (on → --enable-dp-attention --dp-size <tp>: attention data-parallel
+//	           across the tensor-parallel ranks, the experts still split; T33.6). Both SGLang
+//	           keys need tp ≥ 2 in the flags and render nothing without it.
 //	vLLM/SGLang/TensorRT-LLM: no flag for the tool-call parser — the model's catalog entry names it
 //	           (tool_parser) and the launch adds it; an `extra` that already carries the engine's
 //	           parser flag (--tool-call-parser, TensorRT-LLM --tool_parser) wins and the catalog's is
@@ -186,6 +191,14 @@ func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 			args = append(args, "--performance-mode", "throughput")
 		}
 	}
+	// expert_balance (T33.6): vLLM's expert load balancer moves hot experts
+	// between ranks; it runs only with expert parallel on (config/parallel.py).
+	if f.on("expert_balance") && !f.extraHasPrefix("--enable-eplb") {
+		if !f.extraHasPrefix("--enable-expert-parallel") {
+			args = append(args, "--enable-expert-parallel")
+		}
+		args = append(args, "--enable-eplb")
+	}
 	// --max-num-seqs is ALWAYS on the line (ADR-091): it is the slot count the
 	// worker reports and the leader governs dispatch by, so the engine and the
 	// leader must agree on it by construction. vLLM's own default depends on
@@ -280,6 +293,12 @@ func isTierDir(s string) bool {
 		}
 	}
 	return true
+}
+
+// on reports whether an on/off key is "on".
+func (f EngineFlags) on(k string) bool {
+	v, _ := f.get(k)
+	return strings.EqualFold(v, "on")
 }
 
 // priorityScheduling is the plan's `scheduling: priority` (T33.3); anything
@@ -720,6 +739,24 @@ func (f EngineFlags) sglangShellOverrides() (overrides string, extraArgs string)
 	// its version, and the other is ignored.
 	if r := f.ropeYarn(); r != "" && !f.extraHasPrefix("--json-model-override-args") {
 		args = append(args, "--json-model-override-args", `{"rope_scaling":`+r+`,"rope_parameters":`+r+`,"max_position_embeddings":`+strconv.Itoa(f.scaledWindow())+`}`)
+	}
+	// T33.6, mixture-of-experts: both need the tensor-parallel width as their
+	// own size. dp_attention runs attention data-parallel over the tp ranks
+	// (SGLang: dp size equal to tp); expert_balance is SGLang's EPLB, which needs
+	// expert parallel over the same ranks (ep size × moe dp size = tp).
+	if tp, ok := f.posInt("tp", 2, 64); ok {
+		if f.on("dp_attention") && !f.extraHasPrefix("--enable-dp-attention") {
+			args = append(args, "--enable-dp-attention")
+			if f.extraValue("--dp-size") == "" && f.extraValue("--data-parallel-size") == "" {
+				args = append(args, "--dp-size", strconv.Itoa(tp))
+			}
+		}
+		if f.on("expert_balance") && !f.extraHasPrefix("--enable-eplb") {
+			args = append(args, "--enable-eplb")
+			if f.extraValue("--ep-size") == "" && f.extraValue("--expert-parallel-size") == "" && f.extraValue("--ep") == "" {
+				args = append(args, "--ep-size", strconv.Itoa(tp))
+			}
+		}
 	}
 	// SGLang's switch for prompt_tokens_details.cached_tokens, the usage
 	// record's cached tokens (T32.47); off by default upstream.

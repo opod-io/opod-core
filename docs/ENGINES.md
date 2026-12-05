@@ -275,6 +275,8 @@ All pull from `ghcr.io/opod-io/` without a login. Set `OPOD_ENGINE` to match the
 | vLLM, SGLang, llama.cpp | `reasoning` (`auto` default: vLLM/SGLang `--reasoning-parser` from the catalog's `reasoning_parser`; llama.cpp extracts on its own. `off`: no parser; llama.cpp `--reasoning-format none`) |
 | vLLM, SGLang, llama.cpp | `prefill_chunk_tokens` (vLLM `--max-num-batched-tokens`, SGLang `--chunked-prefill-size`, 256–65536; llama.cpp `-ub`, 256–512) |
 | vLLM, SGLang, llama.cpp | `spec_method` (`ngram`, `draft`; vLLM and SGLang also `eagle3`, `mtp`), `spec_tokens` (1–16, default 4), `spec_draft` (the draft or EAGLE-3 head; `mtp` takes none). vLLM `--speculative-config {"method":"ngram"\|"draft_model"\|"eagle3"\|"mtp",…}`, SGLang `--speculative-algorithm NGRAM\|STANDALONE\|EAGLE3\|NEXTN` (`NEXTN` names the model's own checkpoint as its draft path), llama.cpp `--spec-type ngram-simple\|draft-simple`. The worker fetches a draft or head like the model |
+| vLLM, SGLang | `expert_balance` (`on`: the engine's expert load balancer — vLLM `--enable-expert-parallel --enable-eplb`, SGLang `--enable-eplb --ep-size <tp>`) |
+| SGLang | `dp_attention` (`on`: `--enable-dp-attention --dp-size <tp>`). Both SGLang keys need `tp` ≥ 2 and render nothing without it |
 | vLLM, SGLang | `scheduling` (`priority`: vLLM `--scheduling-policy priority`, SGLang `--enable-priority-scheduling --schedule-low-priority-values-first`) |
 | TensorRT-LLM | `tp`, `max_num_seqs`, `max_model_len`, `kv_cache_free_gpu_memory_fraction`, `kv_cache_dtype`, `extra` |
 

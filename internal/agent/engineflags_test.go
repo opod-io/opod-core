@@ -327,3 +327,29 @@ func TestContextScaleIsYaRNOnEachEngine(t *testing.T) {
 		t.Errorf("extra wins: %s", v)
 	}
 }
+
+// T33.6: mixture-of-experts switches. vLLM's balancer brings the expert
+// parallel it needs; SGLang's two take the tensor width as their size and
+// render nothing without one; an extra that carries the flag wins.
+func TestMoESwitchesAreRenderedPerEngine(t *testing.T) {
+	vllm := func(flags string) string { _, a := ParseEngineFlags(flags).vllmShellOverrides(); return a }
+	sglang := func(flags string) string { _, a := ParseEngineFlags(flags).sglangShellOverrides(); return a }
+	for _, c := range []struct{ name, got, want, not string }{
+		{"vllm eplb", vllm(`{"expert_balance":"on"}`), `'--enable-expert-parallel' '--enable-eplb'`, ""},
+		{"vllm eplb, ep in extra", vllm(`{"expert_balance":"on","extra":"--enable-expert-parallel"}`), `'--enable-eplb'`, `'--enable-expert-parallel' '--enable-eplb'`},
+		{"vllm off", vllm(`{"expert_balance":"off"}`), "", "eplb"},
+		{"vllm dp_attention is not vLLM's", vllm(`{"dp_attention":"on","tp":"2"}`), "", "dp-attention"},
+		{"sglang dp attention", sglang(`{"dp_attention":"on","tp":"4"}`), `'--enable-dp-attention' '--dp-size' '4'`, ""},
+		{"sglang eplb", sglang(`{"expert_balance":"on","tp":"2"}`), `'--enable-eplb' '--ep-size' '2'`, ""},
+		{"sglang both", sglang(`{"dp_attention":"on","expert_balance":"on","tp":"8"}`), `'--enable-dp-attention' '--dp-size' '8' '--enable-eplb' '--ep-size' '8'`, ""},
+		{"sglang no tp", sglang(`{"dp_attention":"on","expert_balance":"on"}`), "", "dp-attention"},
+		{"sglang no tp, no eplb", sglang(`{"expert_balance":"on"}`), "", "eplb"},
+		{"sglang tp 1", sglang(`{"dp_attention":"on","tp":"1"}`), "", "dp-attention"},
+		{"sglang ep size in extra", sglang(`{"expert_balance":"on","tp":"4","extra":"--ep 2 --eplb-algorithm deepseek"}`), `'--enable-eplb'`, `'--ep-size'`},
+		{"sglang eplb in extra", sglang(`{"expert_balance":"on","tp":"4","extra":"--enable-eplb"}`), "", `'--enable-eplb' '--ep-size'`},
+	} {
+		if c.want != "" && !strings.Contains(c.got, c.want) || c.not != "" && strings.Contains(c.got, c.not) {
+			t.Errorf("%s: %q (want %q, not %q)", c.name, c.got, c.want, c.not)
+		}
+	}
+}

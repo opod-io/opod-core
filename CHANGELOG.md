@@ -7,6 +7,10 @@ the last section.
 
 ## Unreleased
 
+- **Mixture-of-experts switches (T33.6).** Worker flags `expert_balance: on` (vLLM `--enable-expert-parallel
+  --enable-eplb`, the expert parallel EPLB requires; SGLang `--enable-eplb --ep-size <tp>`) and, on SGLang,
+  `dp_attention: on` (`--enable-dp-attention --dp-size <tp>`: attention data-parallel across the tensor-parallel ranks).
+  The SGLang keys take their size from `tp` and render nothing below 2. An `extra` with the engine's flag wins.
 - **Speculative decoding with EAGLE-3 heads and multi-token prediction (T33.1, amends ADR-120).** `spec_method` takes
   `eagle3` and `mtp` beside `ngram` and `draft`. `eagle3` loads a small head trained for the served model from
   `spec_draft`, fetched by the worker like a draft: vLLM `--speculative-config {"method":"eagle3","model":…}`, SGLang
