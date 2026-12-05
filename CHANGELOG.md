@@ -77,6 +77,12 @@ the last section.
   `--speculative-algorithm NEXTN` with the model's own checkpoint as the draft path (SGLang fills it by itself only for
   some architectures). llama.cpp has neither and renders nothing. The catalog's `architecture.mtp_layers` records a
   checkpoint's MTP layers (`mimo-7b`: 1).
+- **`opod-worker-sglang-intel` is proven on an Arc A770, alone and as a gang** (`images.yaml`: `proven: true`,
+  `gang: sglang`). On 2026-11-07 a leader with workers on this image served Qwen2.5-1.5B on one A770 and on a
+  tensor-parallel gang of 2 across two A770 hosts over plain ethernet, `device xpu` on every rank, and answered
+  known-answer prompts right; a re-run on 2026-12-04 with a newer build of the image served both shapes again. No
+  Xe2 card (upstream's target) has served yet; SGLang's pipeline parallel is not run on Intel. `opod image recommend`
+  now offers this image for a model that SGLang splits.
 - **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (the
   control plane writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
   key vLLM v0.33's Transformers reads, and `max_position_embeddings` at the scaled window — for yarn vLLM takes it as

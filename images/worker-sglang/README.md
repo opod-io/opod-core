@@ -22,6 +22,9 @@ images/build.sh --push sglang-intel
 **Intel: upstream targets Xe2 (Arc B-series, Arc Pro B-series)**, and an Arc A770 (Xe-HPG)
 served too (2026-10-31): with no flags SGLang picks `device xpu` and the `triton` attention
 backend, which runs on that card. The `intel_xpu` attention backend was not tried there.
+On 2026-11-07 it served through opod on A770s: one card, and a tensor-parallel gang of 2
+across two hosts (the launcher below, `device xpu` on both ranks). Pipeline parallel has not
+been run on Intel, and no Xe2 card has served through this image yet.
 
 **AMD is Instinct only.** Upstream publishes `…-mi30x` (MI200/MI300) and `…-mi35x` (MI350)
 and no RDNA build at all, so a Radeon card serves through `opod-worker-llamacpp-amd` or

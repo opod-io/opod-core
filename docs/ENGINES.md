@@ -44,7 +44,7 @@ What has served on real hardware, per engine and vendor (from [`images/images.ya
 |---|---|---|---|---|---|---|
 | llama.cpp | ✅ | ✅ one card | ✅ Arc A770 | — | ✅ | ✅ RPC parts, mixed vendors |
 | vLLM | ✅ | ✅ one card | ❌ not yet | ✅ | — | ✅ Ray, pipeline parallel 2 on NVIDIA |
-| SGLang | ✅ one card | ❌ Instinct build, not run | ❌ not yet | — | — | built, not proven |
+| SGLang | ✅ one card | ❌ Instinct build, not run | ✅ Arc A770 | — | — | ✅ tensor parallel 2 on Intel A770; built, not proven on other vendors |
 | TensorRT-LLM | ✅ one card | — | — | — | — | ❌ one node only |
 | MLX-LM | Apple Silicon only | | | | | ❌ |
 | Ollama | ✅ | ✅ | — | — | ✅ | ❌ one machine per model |

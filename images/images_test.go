@@ -157,9 +157,10 @@ func TestRecommend(t *testing.T) {
 			name: "a model split by SGLang gets the SGLang images that can gang",
 			entry: catalog.Entry{ID: "m", Source: hf, RecommendedEngines: []string{"sglang"},
 				Sharding: catalog.Sharding{Required: true, Engine: "sglang"}},
-			picks:   []string{"opod-worker-sglang-nvidia", "opod-worker-sglang-amd"},
-			all:     2,
-			skipped: []string{"one node only"},
+			// Intel gangs too since 2026-11-07 (tensor parallel 2 across two A770
+			// hosts); proven images come before the unproven AMD one.
+			picks: []string{"opod-worker-sglang-nvidia", "opod-worker-sglang-intel", "opod-worker-sglang-amd"},
+			all:   3,
 		},
 		{
 			name: "a model split by llama.cpp is not offered to another engine",
