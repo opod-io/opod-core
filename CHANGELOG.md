@@ -7,6 +7,10 @@ the last section.
 
 ## Unreleased
 
+- **The memory fraction is cut at four decimals, not two (T33.11).** A budgeted vLLM or SGLang launch still divides the
+  budget less the engine's overhead by the card's size and never rounds up; cut at two decimals it could leave up to
+  1 % of the card (480 MiB of a 48 GB card) unused and uncounted. The fraction now prints as `0.6153`, not `0.61`.
+
 - **An NVFP4 model in the catalog (T33.8).** `qwen3-8b-nvfp4` (`nvidia/Qwen3-8B-NVFP4`, 6.4 GB against 16.4 GB in bf16):
   NVIDIA's 4-bit floating point, whose kernels run on Blackwell cards only; vLLM reads the quantization from the
   checkpoint, so nothing is rendered. `quant: nvfp4` is the label a control plane reads. The catalog has 49 entries.

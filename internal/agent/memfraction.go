@@ -46,7 +46,9 @@ import (
 // (2026-09-29, a 48 GB card, a 10 GB budget): the fraction was 10 GB of the
 // card rounded UP to 0.21, the pool took 10.3 GB and the card lost 11.08 GB —
 // 8% more than the ledger had promised anyone. So the engine's share is the
-// budget LESS that overhead, and the two decimals are cut, never rounded up.
+// budget LESS that overhead, cut, never rounded up — at four decimals: cut at
+// two, a fraction of a 48 GB card lost up to 480 MiB of the budget that no
+// sizing counted (PLAN T33.11).
 //
 // The caller writes the result before its `exec` and passes "$U" wherever the
 // engine wants the fraction. An engine with no row gets the line with no
@@ -57,7 +59,7 @@ func MemFractionShell(engine string) string {
 		"if [ \"$B\" -gt 0 ] 2>/dev/null; then T=\"${OPOD_CARD_MIB:-}\"; " +
 		"case \"$T\" in ''|*[!0-9]*) T=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d ' ');; esac; " +
 		"O=\"${" + adminapi.EnvOverheadMiB + ":-}\"; case \"$O\" in ''|*[!0-9]*) O=" + strconv.Itoa(overheadMiB(engine)) + ";; esac; " +
-		"[ -n \"$T\" ] && U=$(awk -v b=\"$B\" -v t=\"$T\" -v o=\"$O\" 'BEGIN{u=(b*1024-o)/t; u=int(u*100)/100; if(u>0.95)u=0.95; if(u<0.05)u=0.05; printf \"%.2f\", u}'); fi; "
+		"[ -n \"$T\" ] && U=$(awk -v b=\"$B\" -v t=\"$T\" -v o=\"$O\" 'BEGIN{u=(b*1024-o)/t; u=int(u*10000)/10000; if(u>0.95)u=0.95; if(u<0.05)u=0.05; printf \"%.4f\", u}'); fi; "
 }
 
 // overheadMiB is the engine's overhead when the manager names none

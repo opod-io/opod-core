@@ -32,11 +32,11 @@ func TestTheFractionKeepsTheProcessInsideItsBudget(t *testing.T) {
 	}
 	for _, c := range []struct{ total, budget, want string }{
 		// No OPOD_ENGINE_OVERHEAD_MIB: vLLM's largest measured overhead, 1103 MiB.
-		{"49140", "10", "0.18"}, // the measured case: 0.21 cost the card 11.08 GB
-		{"8192", "6", "0.61"},   // (6144-1103)/8192 = 0.615, cut
-		{"8192", "8", "0.86"},   // the whole card as a budget still leaves the overhead
-		{"49140", "1", "0.05"},  // the floor: a budget no model fits is the engine's error to make
-		{"49140", "0", "0.85"},  // no budget: the default, untouched
+		{"49140", "10", "0.1859"}, // the measured case: 0.21 cost the card 11.08 GB
+		{"8192", "6", "0.6153"},   // (6144-1103)/8192 = 0.61535, cut
+		{"8192", "8", "0.8653"},   // the whole card as a budget still leaves the overhead
+		{"49140", "1", "0.0500"},  // the floor: a budget no model fits is the engine's error to make
+		{"49140", "0", "0.85"},    // no budget: the default, untouched
 	} {
 		smi(c.total)
 		if got := run(c.budget); got != c.want {
@@ -76,7 +76,7 @@ func TestSGLangGetsAFractionOnlyFromABudget(t *testing.T) {
 	if got := run("0"); got != "[x]" {
 		t.Errorf("no budget: SGLang must size itself, got the words %s", got)
 	}
-	if got := run("6"); got != "[x][--mem-fraction-static][0.65]" {
+	if got := run("6"); got != "[x][--mem-fraction-static][0.6562]" {
 		t.Errorf("a 6 GB budget on an 8 GB card: got the words %s", got)
 	}
 }
@@ -107,13 +107,13 @@ func TestTheCardSizeFromTheManagerWins(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	for _, c := range []struct{ engine, dir, budget, card, want, why string }{
-		{"vllm", empty, "6", "8192", "0.61", "no nvidia-smi: the manager's card size applies the budget"},
-		{"vllm", lying, "6", "8192", "0.61", "the manager's card size wins over nvidia-smi's"},
-		{"vllm", lying, "6", "", "0.10", "unset: nvidia-smi as before ((6144-1103)/49140)"},
+		{"vllm", empty, "6", "8192", "0.6153", "no nvidia-smi: the manager's card size applies the budget"},
+		{"vllm", lying, "6", "8192", "0.6153", "the manager's card size wins over nvidia-smi's"},
+		{"vllm", lying, "6", "", "0.1025", "unset: nvidia-smi as before ((6144-1103)/49140)"},
 		{"vllm", empty, "6", "", "0.85", "neither: the default stands"},
 		{"vllm", empty, "6", "8 GiB", "0.85", "a value that is not a number is not a card size"},
 		{"vllm", empty, "0", "8192", "0.85", "no budget: the card size changes nothing"},
-		{"sglang", empty, "6", "8192", "0.65", "SGLang divides by the same card"},
+		{"sglang", empty, "6", "8192", "0.6562", "SGLang divides by the same card"},
 		{"sglang", empty, "0", "8192", "", "SGLang with no budget sizes itself"},
 	} {
 		if got := run(c.engine, c.dir, c.budget, c.card); got != c.want {
@@ -155,10 +155,10 @@ func TestTheManagersOverheadWins(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	for _, c := range []struct{ overhead, want, why string }{
-		{"837", "0.64", "NVIDIA: (6144-837)/8192 = 0.648, cut"},
-		{"1103", "0.61", "AMD: (6144-1103)/8192 = 0.615, cut"},
-		{"", "0.61", "unset: the largest measured figure"},
-		{"lots", "0.61", "not a number: the largest measured figure"},
+		{"837", "0.6478", "NVIDIA: (6144-837)/8192 = 0.64783, cut"},
+		{"1103", "0.6153", "AMD: (6144-1103)/8192 = 0.61535, cut"},
+		{"", "0.6153", "unset: the largest measured figure"},
+		{"lots", "0.6153", "not a number: the largest measured figure"},
 	} {
 		if got := run(c.overhead); got != c.want {
 			t.Errorf("%s: overhead %q gives %s, want %s", c.why, c.overhead, got, c.want)
