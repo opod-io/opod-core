@@ -415,30 +415,6 @@ func (o *Orchestrator) formGang(ctx context.Context, entry models.Entry, gangID 
 	created := make([]store.Shard, 0, shardCount+1)
 	rpcEndpoints := make([]string, 0, shardCount)
 
-	// Resolve where the GGUF actually lives on the leader. For source.type=file
-	// this is just source.path; for source.type=huggingface we download it
-	// from HF into storage.models_dir first (closes M5-T12 fully — no more
-	// "wget the GGUF before shard create").
-	//
-	// workerModelPaths records where the GGUF landed on each worker (keyed
-	// by node ID): if the coordinator ends up on a remote worker, its `-m`
-	// must use that worker's path, not the leader-local one.
-	var workerModelPaths map[string]string
-	if entry.Source.Type == "file" || entry.Source.Type == "huggingface" {
-		localPath, err := o.ensureLocalGGUF(ctx, entry)
-		if err != nil {
-			return fmt.Errorf("resolve GGUF on leader: %w", err)
-		}
-		// Then fan it out to every shard host (sha256-skip if already present).
-		workerModelPaths, err = o.ensureGGUFOnAllWorkers(ctx, workers, localPath)
-		if err != nil {
-			return fmt.Errorf("distribute GGUF: %w", err)
-		}
-		// Patch the path the coordinator will use so it points at the local
-		// resolved file rather than whatever source.path said.
-		entry.Source.Path = localPath
-	}
-
 	// Pick the coordinator host. Default: whichever node (leader or worker)
 	// has the most RAM, so the strongest box owns the cross-node aggregation
 	// instead of always pinning to the leader. Override via env
@@ -458,6 +434,15 @@ func (o *Orchestrator) formGang(ctx context.Context, entry models.Entry, gangID 
 		}
 	} else {
 		coordHost = o.pickCoordinatorHost(ctx, workers, par)
+	}
+
+	// The GGUF goes to the coordinator's host and nowhere else: llama-server
+	// there opens it and hands every rpc-server its tensors over the network,
+	// so an rpc part never reads the file (PLAN T33.14). Resolved before any
+	// part starts, so a fetch that fails leaves nothing to roll back.
+	coordModelPath, err := o.coordinatorGGUF(ctx, entry, coordHost)
+	if err != nil {
+		return err
 	}
 
 	// Launch one rpc-server per part that is not the coordinator's own
@@ -560,18 +545,6 @@ func (o *Orchestrator) formGang(ctx context.Context, entry models.Entry, gangID 
 			coordHealthHost = "127.0.0.1"
 			o.Log.Warn("coordinator node address unknown — llama-server binding 0.0.0.0 (unauthenticated API exposed on all interfaces)",
 				"node", coordHost.nodeID, "port", coordPort)
-		}
-	}
-	// The `-m` path must be valid on the machine that runs the coordinator:
-	// leader-local path when it runs here, the worker's own path (reported
-	// during GGUF distribution) when it runs remotely.
-	coordModelPath := entry.Source.Path
-	if !coordHost.local {
-		if p, ok := workerModelPaths[coordHost.nodeID]; ok && p != "" {
-			coordModelPath = p
-		} else {
-			o.Log.Warn("no worker-side GGUF path known for coordinator host — falling back to leader-local path",
-				"node", coordHost.nodeID, "path", coordModelPath)
 		}
 	}
 	if len(rpcEndpoints) > 0 {

@@ -14,37 +14,63 @@ import (
 	"path/filepath"
 
 	"github.com/opod-io/opod-core/internal/auth"
+	"github.com/opod-io/opod-core/internal/models"
 	"github.com/opod-io/opod-core/internal/store"
 )
 
-// ensureGGUFOnAllWorkers makes sure localPath is present on every worker
-// in workers (matched by sha256). For each missing host, streams the file
-// over the worker's /v1/process/upload endpoint. Skips upload when the
-// worker reports the file is already there.
+// coordinatorGGUF puts a llama.cpp gang's GGUF on the coordinator's host and
+// returns its path THERE — the `-m` llama-server is started with. Only the
+// coordinator opens the file; the rpc-servers get their tensors from it over
+// the network, so no other part gets a copy (PLAN T33.14: an 84 GB file on a
+// ten-part gang was pulled to the leader and uploaded to every part).
 //
-// Returns the absolute path of the GGUF on each worker, keyed by node ID —
-// the worker's models_dir generally differs from the leader's, so a process
-// launched remotely (e.g. the coordinator llama-server) must be pointed at
-// the worker's own path, not the leader-local one.
-//
-// Returns the first failure if any host can't be brought into sync; the
-// caller (CreateSharded) treats this as fatal and aborts before launching
-// rpc-server.
-func (o *Orchestrator) ensureGGUFOnAllWorkers(ctx context.Context, workers []store.Node, localPath string) (map[string]string, error) {
-	sum, err := sha256File(localPath)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", localPath, err)
-	}
-	name := filepath.Base(localPath)
-	paths := make(map[string]string, len(workers))
-	for _, w := range workers {
-		remotePath, err := o.ensureGGUFOnNode(ctx, w, localPath, name, sum)
-		if err != nil {
-			return nil, fmt.Errorf("node %s (%s): %w", w.ID, w.Hostname, err)
+//	source.type huggingface  the coordinator's host pulls it itself: the leader
+//	                         when it is the host (ensureLocalGGUF), else the
+//	                         worker (nodeapi.PathProcessFetch) — the cached
+//	                         pull a single worker makes, so a manager's
+//	                         prefetch onto that node is what it finds
+//	source.type file         the file is the leader's: used where it is, or
+//	                         uploaded to the coordinator's worker alone
+//	                         (sha256-skipped when already there)
+//	anything else            source.path as given
+func (o *Orchestrator) coordinatorGGUF(ctx context.Context, entry models.Entry, coord coordinatorChoice) (string, error) {
+	switch entry.Source.Type {
+	case "huggingface":
+		if coord.local {
+			p, err := o.ensureLocalGGUF(ctx, entry)
+			if err != nil {
+				return "", fmt.Errorf("fetch GGUF on the leader (the coordinator's host): %w", err)
+			}
+			return p, nil
 		}
-		paths[w.ID] = remotePath
+		if entry.Source.Repo == "" || entry.Source.File == "" {
+			return "", fmt.Errorf("catalog %s: source.type=huggingface requires both source.repo and source.file", entry.ID)
+		}
+		p, err := o.callWorkerFetch(ctx, *coord.node, entry.Source.Repo, entry.Source.File)
+		if err != nil {
+			return "", fmt.Errorf("fetch GGUF on coordinator %s (%s): %w", coord.node.ID, coord.node.Hostname, err)
+		}
+		return p, nil
+	case "file":
+		local, err := o.ensureLocalGGUF(ctx, entry)
+		if err != nil {
+			return "", fmt.Errorf("resolve GGUF on leader: %w", err)
+		}
+		if coord.local {
+			return local, nil
+		}
+		sum, err := sha256File(local)
+		if err != nil {
+			return "", fmt.Errorf("read %s: %w", local, err)
+		}
+		p, err := o.ensureGGUFOnNode(ctx, *coord.node, local, filepath.Base(local), sum)
+		if err != nil {
+			return "", fmt.Errorf("upload GGUF to coordinator %s (%s): %w", coord.node.ID, coord.node.Hostname, err)
+		}
+		return p, nil
+	default:
+		return entry.Source.Path, nil
 	}
-	return paths, nil
 }
 
 // ensureGGUFOnNode returns the absolute path of the GGUF on the worker

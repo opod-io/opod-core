@@ -441,7 +441,7 @@ opod join "http://<leader-host>:8080?token=<token>"
 
 ```bash
 opod node ls                                 # every GPU machine is ready
-opod shard create llama-3.2-3b-sharded 2     # small smoke test: the leader downloads it and fans it out
+opod shard create llama-3.2-3b-sharded 2     # small smoke test: the coordinator's worker downloads it; the rpc parts get no copy
 opod shard ls                                # parts + the coordinator that serves the gang
 ```
 

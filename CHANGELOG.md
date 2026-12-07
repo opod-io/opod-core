@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **A llama.cpp gang's GGUF goes to its coordinator alone (T33.14).** `opod shard create` no longer pulls a Hugging Face
+  file onto the leader and uploads it to every part: the coordinator's worker fetches it itself (new worker route
+  `POST /v1/process/fetch`, the same cached, exclusive pull a single worker makes, so a file already in its models
+  directory is used), and the rpc parts get no file — they never opened it. A `source.path` on the leader is uploaded to
+  the coordinator's worker only. For an 84 GB model on ten parts that is one pull instead of one pull plus up to 840 GB
+  of uploads. A worker older than its leader answers 404 and the create says so. A Hugging Face `source.file` may now
+  name a file in a repo folder or the first part of a split GGUF on the leader's own pull too.
+
 - **A split GGUF is fetched whole, and a file may sit in a repo folder.** `opod fetch` and a llama.cpp worker's pull
   read gguf-split's naming (`<prefix>-00001-of-00003.gguf`): naming any part fetches every part, one at a time with the
   same lock, atomic rename and resume as one file, and answers the FIRST part's path, the one llama.cpp is given. Before,

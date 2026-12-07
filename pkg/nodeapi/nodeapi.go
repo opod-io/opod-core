@@ -90,6 +90,7 @@ const (
 	PathProcessLogs    = "/v1/process/logs"   // GET ?id=&lines= → text/plain
 	PathProcessFile    = "/v1/process/file"   // HEAD ?name=&sha256= → 200 + HeaderFilePath | 404
 	PathProcessUpload  = "/v1/process/upload" // POST ?name=&sha256=, raw body → UploadResponse
+	PathProcessFetch   = "/v1/process/fetch"  // POST FetchRequest → FetchResponse: the worker pulls a GGUF into its own models directory
 )
 
 // HeaderFilePath is the response header of PathProcessFile: the absolute
@@ -837,6 +838,23 @@ type UploadResponse struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
+}
+
+// FetchRequest is the body of PathProcessFetch: a GGUF in a Hub repo the
+// worker pulls into its own models directory — the cached, exclusive pull a
+// single worker makes, so a file a manager prefetched onto the node is found,
+// not pulled again. File is the path inside the repo (folders allowed); the
+// first part of a split GGUF fetches every part. The worker pins the revision
+// and digest it was started with, never the leader's.
+type FetchRequest struct {
+	Repo string `json:"repo"`
+	File string `json:"file"`
+}
+
+// FetchResponse answers PathProcessFetch: the absolute path of the file on the
+// worker (for a split GGUF, its first part).
+type FetchResponse struct {
+	Path string `json:"path"`
 }
 
 // Status words.

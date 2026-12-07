@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/opod-io/opod-core/internal/fetch"
 	"github.com/opod-io/opod-core/internal/models"
@@ -13,8 +11,9 @@ import (
 
 // ensureLocalGGUF resolves the local filesystem path of a sharded model's
 // GGUF, downloading from HuggingFace when needed. Returns the absolute path
-// to the file on the leader's disk; caller hands that to
-// ensureGGUFOnAllWorkers for downstream distribution.
+// to the file on the leader's disk — used when the leader itself runs the
+// coordinator, or (source.type=file) as what is uploaded to the coordinator's
+// worker (coordinatorGGUF).
 //
 // Three input shapes:
 //
@@ -43,13 +42,9 @@ func (o *Orchestrator) ensureLocalGGUF(ctx context.Context, entry models.Entry) 
 		if entry.Source.Repo == "" || entry.Source.File == "" {
 			return "", fmt.Errorf("catalog %s: source.type=huggingface requires both source.repo and source.file for auto-download", entry.ID)
 		}
-		// source.file is joined into ModelsDir and interpolated into the
-		// download URL, so a path-y value could escape either. Mirror the
-		// basename-only rule the worker upload endpoint enforces.
-		if f := entry.Source.File; f == "." || strings.Contains(f, "..") ||
-			strings.ContainsAny(f, "/\\") || filepath.Base(f) != f {
-			return "", fmt.Errorf("catalog %s: source.file %q must be a bare filename (no path separators or ..)", entry.ID, f)
-		}
+		// source.file may sit in a repo folder and be the first part of a
+		// split GGUF: fetch.GGUF refuses a path that could escape the repo or
+		// the models directory (empty, . or .. segments, a leading slash).
 		if o.ModelsDir == "" {
 			return "", fmt.Errorf("catalog %s wants HF auto-download but Orchestrator.ModelsDir is unset; configure storage.models_dir or pre-place at source.path with type=file", entry.ID)
 		}

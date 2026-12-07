@@ -251,7 +251,8 @@ Each worker runs a thin HTTP server bound to the address it reported at registra
 | `POST /v1/model/sleep` · `/resume` | Sleep tier (`worker_sleep`): the engine drops its GPU working set and keeps the process; `501 unsupported` on an engine without one. |
 | `GET /v1/adapters` · `POST /v1/adapters/load` · `/unload` | LoRA variants held, loaded and dropped at runtime (`lora`), served as `<base>:<name>`. |
 | `POST /v1/process/start` · `/stop` · `/list` · `/get` · `/logs` | The supervisor, which is how a gang's parts (an `rpc-server`, a Ray daemon, an `sglang.launch_server` rank) are launched and watched. `/get` is the readiness poll for the `202` from `/start`. |
-| `HEAD /v1/process/file` · `POST /v1/process/upload` | The GGUF fan-out: does this file exist with a matching sha256, and stream it up if not. |
+| `HEAD /v1/process/file` · `POST /v1/process/upload` | A leader-local GGUF (`source.type: file`) to a gang's coordinator: does this file exist with a matching sha256, and stream it up if not. |
+| `POST /v1/process/fetch` | A gang's coordinator pulls a Hugging Face GGUF into its own models directory (`fetch.GGUF`, cached) and answers its path (T33.14). |
 
 Auth is HMAC-based: the leader and agent both sign requests with the per-node worker_token, set at registration. Signature header `X-Opod-Auth: v=1,id=<nodeID>,ts=<unix>,sig=<hex>` carries an HMAC-SHA256 of `v1\n<METHOD>\n<PATH>\n<ts>` keyed by the token. Receiver re-derives and constant-time compares; ts must be within ±5 minutes (replay window). The bearer fallback (`Authorization: Bearer <worker_token>`) is still accepted for one transition release; set `OPOD_REJECT_BEARER=1` on workers to refuse it. Every caller of a worker's API signs: the leader's scheduler, the GGUF distribution, the adapter loader, and **the request path** — the router's client to a worker is the vLLM driver under `engines.NodeSigned`, which signs as the node rather than sending the token as a bearer (until 2026-09-21 it did the latter, so an HMAC-only worker answered `401` to every completion). The worker's own start-up load does not call the API at all.
 
@@ -429,7 +430,7 @@ router dials it at `<worker-address>:<coord_port>`. A one-part gang runs the who
 no rpc parts at all, and the coordinator override is ignored.
 
 #### Still out of scope (and one row that is not)
-- **Automatic GGUF download + distribution** is built (it is listed here because it closed M5-T12). For catalog entries with `source.type: huggingface` + `source.file:`, `CreateSharded` first fetches the GGUF into `storage.models_dir` on the leader through `internal/fetch` (lock, temp sibling, digest, marker; skipped if already present). Then for both `huggingface` and `file` types it fans the local file out to every shard host via `/v1/process/file` HEAD + `/v1/process/upload` POST (sha256-verified, skipped if the worker already has the file). No manual `wget` to the leader or `scp` to the workers — `opod shard create <id>` is sufficient.
+- **Automatic GGUF download + distribution** is built (it is listed here because it closed M5-T12). The GGUF goes to the coordinator's host alone (`coordinatorGGUF`, T33.14): only llama-server there opens it, and every rpc-server gets its tensors from it over the network. For `source.type: huggingface` the coordinator's worker pulls it into its own models directory (`POST /v1/process/fetch` → `internal/fetch`: lock, temp sibling, digest, marker; a file already there — a control plane's prefetch — is used), or the leader does when it is the coordinator. For `source.type: file` the leader's file is uploaded to the coordinator's worker only via `/v1/process/file` HEAD + `/v1/process/upload` POST (sha256-verified, skipped if present). Up to T33.14 the leader pulled every Hugging Face file and uploaded it to every part — 84 GB to the leader plus up to 840 GB of uploads for a ten-part gang. No manual `wget` to the leader or `scp` to the workers — `opod shard create <id>` is sufficient.
 - Live shard migration / rebalancing. (Moving a whole, unsharded model between workers is built — "Live model move" under Scheduler; a gang is rebuilt, not moved.)
 - Dynamic shard count change.
 
@@ -1113,7 +1114,7 @@ Three source types (`internal/models/catalog.go`): `ollama`, `huggingface`, `fil
 
 - `huggingface` sources (GGUFs for sharding) are pulled through `internal/fetch` (`internal/scheduler/hf_download.go` is the leader-side caller): one exclusive lock per file, a temp sibling renamed into place once the byte count matches, the sha256 checked when one is known, and a `<file>.opod` marker so `opod cache prune` may reclaim it. A pinned revision lands in `<models_dir>/<repo-slug>@<rev>/`. Already-present files are skipped. **Resume of an interrupted transfer is not implemented** — no `Range` request is made, so an interrupted download starts over.
 - `file` sources are used in place — Opod just verifies the path exists
-- Shard fan-out copies the leader's GGUF to workers via `/v1/process/file` + `/v1/process/upload`, sha256-verified and skipped when the worker already has the file
+- A gang's GGUF reaches its coordinator alone: fetched there (`/v1/process/fetch`) or, for a leader-local file, uploaded via `/v1/process/file` + `/v1/process/upload`, sha256-verified and skipped when the worker already has it
 
 ---
 

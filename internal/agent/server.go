@@ -163,8 +163,9 @@ func (s *Server) Start(ctx context.Context, ln net.Listener) error {
 	mux.HandleFunc("/v1/process/list", s.auth(s.processList))
 	mux.HandleFunc("/v1/process/get", s.auth(s.processGet)) // readiness poll for the 202 from /start
 	mux.HandleFunc("/v1/process/logs", s.auth(s.processLogs))
-	mux.HandleFunc("/v1/process/file", s.auth(s.fileCheck))    // HEAD: does this GGUF exist with matching sha?
-	mux.HandleFunc("/v1/process/upload", s.auth(s.fileUpload)) // POST: stream a GGUF up
+	mux.HandleFunc("/v1/process/file", s.auth(s.fileCheck))          // HEAD: does this GGUF exist with matching sha?
+	mux.HandleFunc("/v1/process/upload", s.auth(s.fileUpload))       // POST: stream a GGUF up
+	mux.HandleFunc(nodeapi.PathProcessFetch, s.auth(s.processFetch)) // POST: pull a GGUF from the Hub into this worker's models dir (a gang's coordinator, T33.14)
 	// The leader's traceparent becomes the parent of the request's context, so
 	// this worker's call to its engine carries the same trace on (T32.7). The
 	// worker exports no spans itself.
@@ -1681,3 +1682,44 @@ func assistantMessage(content, reasoning string, tools *engines.ToolCallAccumula
 // LaunchedSlots is the slot count on the launch line of the engine this worker
 // last started (ADR-091), 0 when it started none or the line named none.
 func (s *Server) LaunchedSlots() int { return int(s.launchedSlots.Load()) }
+
+// processFetch pulls one GGUF from the Hub into this worker's models directory
+// and answers its path (nodeapi.PathProcessFetch). A llama.cpp gang's
+// coordinator is the only part that opens the file — the rpc-servers get their
+// tensors from it over the network — so the leader asks the coordinator's
+// worker to fetch it, instead of pulling the file itself and uploading it to
+// every part (PLAN T33.14). The pull is fetch.GGUF, the one a single worker
+// makes: a file a manager prefetched into this directory is found, not pulled
+// again, and a pull already running is waited for.
+//
+// The pull runs on its own clock, not the request's: a leader that gives up
+// must not abort a 40 GB pull half-way; its next create finds the file whole.
+func (s *Server) processFetch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.ModelsDir == "" {
+		http.Error(w, "worker has no models directory configured: start it with --models-dir (or OPOD_MODELS_DIR)", http.StatusServiceUnavailable)
+		return
+	}
+	var req nodeapi.FetchRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		http.Error(w, "fetch: body must be {\"repo\", \"file\"}: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Repo == "" || req.File == "" {
+		http.Error(w, "fetch: repo and file are required", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 6*time.Hour)
+	defer cancel()
+	path, err := fetch.GGUF(ctx, req.Repo, req.File, s.ModelsDir, fetch.Options{Log: slog.Default(), Token: s.HFToken, Endpoint: s.HFEndpoint,
+		Revision: s.ModelRevision, SHA256: s.ModelSHA256})
+	if err != nil {
+		http.Error(w, fmt.Sprintf("fetch %s/%s on this worker: %v", req.Repo, req.File, err), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(nodeapi.FetchResponse{Path: path})
+}

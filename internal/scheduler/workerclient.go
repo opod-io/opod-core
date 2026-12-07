@@ -14,6 +14,7 @@ import (
 	"github.com/opod-io/opod-core/internal/auth"
 	"github.com/opod-io/opod-core/internal/models"
 	"github.com/opod-io/opod-core/internal/store"
+	"github.com/opod-io/opod-core/pkg/nodeapi"
 )
 
 // callWorkerStart starts one process on a worker and waits until it is ready.
@@ -466,3 +467,31 @@ func workerURL(address string) string {
 // safeID folds a model id into a process id; the rule is the worker's
 // (agent.SafeProcessID), which recognises the ids the leader builds with it.
 func safeID(s string) string { return agent.SafeProcessID(s) }
+
+// callWorkerFetch asks a worker to pull one GGUF into its own models directory
+// (nodeapi.PathProcessFetch) and returns the file's path there. Answered when
+// the pull is done, so it rides the weights client, not a control-call timeout.
+func (o *Orchestrator) callWorkerFetch(ctx context.Context, node store.Node, repo, file string) (string, error) {
+	body, _ := json.Marshal(nodeapi.FetchRequest{Repo: repo, File: file})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, workerURL(node.Address)+nodeapi.PathProcessFetch, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+node.WorkerToken) // transition; HMAC below is the real auth
+	auth.SignRequest(req, node.ID, node.WorkerToken)
+	resp, err := o.weightsHTTP().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return "", fmt.Errorf("%s %s: 404 — this worker predates the route: run a worker image of this leader's version", http.MethodPost, nodeapi.PathProcessFetch)
+	}
+	if resp.StatusCode >= 400 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	var out nodeapi.FetchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Path == "" {
+		return "", fmt.Errorf("worker answered no path for %s/%s (decode: %v)", repo, file, err)
+	}
+	return out.Path, nil
+}
