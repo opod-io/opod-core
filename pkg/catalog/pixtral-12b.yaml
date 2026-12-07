@@ -9,6 +9,8 @@ capabilities: [chat, vision]
 recommended_engines: [vllm, mlx]
 hardware:
   min_ram_gb: 16
+architecture:
+  hidden_size: 5120   # config.json hidden_size, mistralai/Pixtral-12B-2409 params.json dim
 tags: [vision, mistral, apache-2.0]
 license: apache-2.0
 license_url: https://huggingface.co/mistralai/Pixtral-12B-2409/blob/main/LICENSE

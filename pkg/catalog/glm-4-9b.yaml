@@ -15,6 +15,8 @@ capabilities: [chat, tools]
 recommended_engines: [ollama, vllm, mlx, llamacpp]
 hardware:
   min_ram_gb: 12
+architecture:
+  hidden_size: 4096   # config.json hidden_size, THUDM/glm-4-9b-chat
 tags: [general, small, tools, restricted-license]
 license: glm-4
 license_url: https://huggingface.co/THUDM/glm-4-9b-chat/blob/main/LICENSE

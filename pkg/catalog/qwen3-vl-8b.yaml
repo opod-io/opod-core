@@ -14,6 +14,8 @@ tool_parser:
   trtllm: qwen3
 hardware:
   min_ram_gb: 10
+architecture:
+  hidden_size: 4096   # config.json hidden_size, Qwen/Qwen3-VL-8B-Instruct
 tags: [vision, small, qwen, apache-2.0]
 license: apache-2.0
 license_url: https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/blob/main/LICENSE

@@ -560,6 +560,38 @@ type EngineState struct {
 	// `version`, llama-server's /props `build_info` (e.g. "b11028-972d2313b").
 	// "" = not read yet, or an engine that does not say.
 	Version string `json:"version,omitempty"`
+	// Memory is what the engine said its card's memory went to when it
+	// started (PLAN T33.11): vLLM's own startup profile, read from its log.
+	// nil = the engine says nothing of the kind (llama.cpp, SGLang today), or
+	// it has not reached that point of its start yet.
+	Memory *EngineMemory `json:"memory,omitempty"`
+}
+
+// EngineMemory is an engine's own account of its card's memory at start, in
+// GiB as the engine prints them (vLLM 0.33: model_runner "Model loading took",
+// gpu_worker "Available KV cache memory" and "Actual usage is … for consumed
+// memory (weights + non-torch), … for peak activation, and … for CUDAGraph
+// memory"). A field the engine did not print is 0. A start that failed on the
+// KV cache ("No available memory for the cache blocks") still reports what it
+// printed — a negative KVGiB is the shortfall, the figure a planner most needs.
+type EngineMemory struct {
+	// PoolGiB is the share of the card the engine was told it may use (vLLM:
+	// gpu_memory_utilization × the card), as it printed it.
+	PoolGiB float64 `json:"pool_gib,omitempty"`
+	// WeightsGiB is what loading the model took.
+	WeightsGiB float64 `json:"weights_gib,omitempty"`
+	// ConsumedGiB is weights plus memory outside torch (CUDA context, NCCL).
+	ConsumedGiB float64 `json:"consumed_gib,omitempty"`
+	// ActivationGiB is the peak of a profiling forward pass at the engine's
+	// batch limits.
+	ActivationGiB float64 `json:"activation_gib,omitempty"`
+	// GraphsGiB is what CUDA graphs took.
+	GraphsGiB float64 `json:"graphs_gib,omitempty"`
+	// KVGiB is what was left for the KV cache; negative = the start failed
+	// short by that much.
+	KVGiB float64 `json:"kv_gib"`
+	// Failed: the engine refused to start for want of KV cache memory.
+	Failed bool `json:"failed,omitempty"`
 }
 
 // HeartbeatResponse answers PathHeartbeat. 404 instead means "unknown node —

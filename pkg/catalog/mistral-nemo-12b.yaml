@@ -15,6 +15,7 @@ license: apache-2.0
 license_url: https://huggingface.co/mistralai/Mistral-Nemo-Instruct-2407/blob/main/LICENSE
 released: 2024-07-18
 architecture:   # shape the control plane validates a split against (R2.2); public config values
+  hidden_size: 5120   # config.json hidden_size, mistralai/Mistral-Nemo-Instruct-2407
   params: 12200000000
   layers: 40
   heads: 32

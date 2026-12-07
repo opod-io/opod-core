@@ -334,6 +334,7 @@ func cmdJoin(args []string) {
 	// The heartbeat's slot count falls back to what this server put on the
 	// engine's launch line (ADR-091) when the engine cannot state its own.
 	a.LaunchedSlots = srv.LaunchedSlots
+	a.EngineMemory = srv.EngineMemory
 	defer sup.StopAll()
 
 	note(os.Stdout, "joining %s as %s", leader, nodeID)

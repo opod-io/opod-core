@@ -24,6 +24,7 @@ recommended_engines: [llamacpp]
 hardware:
   min_ram_gb: 2
 architecture:
+  hidden_size: 1024   # config.json hidden_size, BAAI/bge-reranker-v2-m3
   params: 568000000
   layers: 24
   heads: 16

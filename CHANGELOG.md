@@ -7,6 +7,16 @@ the last section.
 
 ## Unreleased
 
+- **A worker reports what vLLM said its card's memory went to (T33.11).** The heartbeat's `engine` block carries
+  `memory` (`nodeapi.EngineMemory`): the pool vLLM was given, what loading the model took, consumed memory (weights +
+  non-torch), the peak activation, CUDA-graph memory and what was left for the KV cache — read from vLLM's own startup
+  log lines as it prints them. A start that failed for want of KV memory reports the shortfall as a negative `kv_gib`
+  and `failed: true`. A relaunch starts a new record. A control plane sizes the next plan from the measured figure
+  instead of a formula. llama.cpp and SGLang report nothing yet.
+- **The catalog records each model's `hidden_size` (T33.11).** Read from the model's `config.json` for 46 of the 49
+  entries (three gated or non-standard repos have none). It is not always `heads × head_dim`, and a control plane
+  needs it to size vLLM's activation memory without the Hub.
+
 - **A llama.cpp gang's GGUF goes to its coordinator alone (T33.14).** `opod shard create` no longer pulls a Hugging Face
   file onto the leader and uploads it to every part: the coordinator's worker fetches it itself (new worker route
   `POST /v1/process/fetch`, the same cached, exclusive pull a single worker makes, so a file already in its models

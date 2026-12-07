@@ -23,6 +23,7 @@ license: apache-2.0
 license_url: https://huggingface.co/nvidia/Qwen3-8B-NVFP4
 released: 2025-04-28
 architecture:   # public config values
+  hidden_size: 4096   # config.json hidden_size, nvidia/Qwen3-8B-NVFP4
   params: 8190000000
   layers: 36
   heads: 32

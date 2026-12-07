@@ -13,6 +13,8 @@ tool_parser:
   sglang: gemma4
 hardware:
   min_ram_gb: 12
+architecture:
+  hidden_size: 3840   # config.json hidden_size, google/gemma-4-12b-it
 tags: [general, multilingual, google, multimodal, audio, video, restricted-license]
 license: gemma
 license_url: https://ai.google.dev/gemma/terms

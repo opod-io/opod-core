@@ -10,6 +10,8 @@ capabilities: [chat, code, fim]
 recommended_engines: [ollama, vllm, mlx, llamacpp]
 hardware:
   min_ram_gb: 8
+architecture:
+  hidden_size: 3584   # config.json hidden_size, Qwen/Qwen2.5-Coder-7B-Instruct
 tags: [coding, completion]
 license: apache-2.0
 license_url: https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/blob/main/LICENSE

@@ -24,6 +24,8 @@ capabilities: [chat, code, reasoning, tools]
 recommended_engines: [llamacpp]
 hardware:
   min_ram_gb: 480
+architecture:
+  hidden_size: 6144   # config.json hidden_size, zai-org/GLM-5.2
 tags: [moe, sharded, frontier, coding, agentic]
 license: mit
 license_url: https://huggingface.co/zai-org/GLM-5.2

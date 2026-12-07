@@ -18,6 +18,7 @@ license: llama-3-community
 license_url: https://www.llama.com/llama3_2/license/
 released: 2024-09-25
 architecture:   # shape the control plane validates a split against (R2.2); public config values
+  hidden_size: 2048   # config.json hidden_size, unsloth/Llama-3.2-1B-Instruct
   params: 1240000000
   layers: 16
   heads: 32

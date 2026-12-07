@@ -122,6 +122,12 @@ type Architecture struct {
 	// recorded, and a reader assumes 128 (most architectures; Qwen2.5-0.5B's
 	// is 64, which made that assumption 1.9× too high).
 	HeadDim int `yaml:"head_dim,omitempty" json:"head_dim,omitempty"`
+	// HiddenSize is the model's hidden dimension (config.json hidden_size; a
+	// vision-language model's text_config.hidden_size). Not always heads ×
+	// head_dim (Qwen3, Gemma): a control plane sizing an engine's activation
+	// peak reads it from here when it cannot reach the Hub (PLAN T33.11).
+	// 0 = not recorded.
+	HiddenSize int `yaml:"hidden_size,omitempty" json:"hidden_size,omitempty"`
 
 	// The attention layout, when it is not every layer keeping K and V for every
 	// token (PLAN T23.9). A reader sizing a KV cache with the formula above

@@ -27,6 +27,7 @@ sharding:
   rpc_port_base: 50052
   coordinator_port: 9001
 architecture:   # shape the control plane validates a split against (R2.2); public config values
+  hidden_size: 3072   # config.json hidden_size, unsloth/Llama-3.2-3B-Instruct
   params: 3210000000
   layers: 28
   heads: 24

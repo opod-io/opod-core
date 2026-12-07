@@ -25,6 +25,8 @@ capabilities: [chat, code, reasoning, tools]
 recommended_engines: [llamacpp]
 hardware:
   min_ram_gb: 160
+architecture:
+  hidden_size: 4096   # config.json hidden_size, deepseek-ai/DeepSeek-V4-Flash
 tags: [moe, sharded, frontier, agentic]
 license: mit
 license_url: https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash/blob/main/LICENSE

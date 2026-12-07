@@ -19,6 +19,7 @@ license: apache-2.0
 license_url: https://huggingface.co/Qwen/Qwen3-Coder-30B/blob/main/LICENSE
 released: 2025-08-08
 architecture:   # shape the control plane validates a split against (R2.2); public config values
+  hidden_size: 2048   # config.json hidden_size, Qwen/Qwen3-Coder-30B-A3B-Instruct
   params: 30500000000
   layers: 48
   heads: 32

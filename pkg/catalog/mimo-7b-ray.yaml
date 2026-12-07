@@ -17,6 +17,8 @@ sharding:
   required: true
   engine: vllm
   default_shards: 2
+architecture:
+  hidden_size: 4096   # config.json hidden_size, XiaomiMiMo/MiMo-7B-RL
 tags: [reasoning, small, xiaomi, vllm, ray, test]
 license: apache-2.0
 released: 2025-09-30

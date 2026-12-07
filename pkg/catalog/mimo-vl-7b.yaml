@@ -9,6 +9,8 @@ capabilities: [chat, vision]
 recommended_engines: [vllm, mlx]
 hardware:
   min_ram_gb: 8
+architecture:
+  hidden_size: 4096   # config.json hidden_size, XiaomiMiMo/MiMo-VL-7B-RL
 tags: [vision, small, xiaomi, apache-2.0]
 license: apache-2.0
 license_url: https://huggingface.co/XiaomiMiMo/MiMo-VL-7B-RL/blob/main/LICENSE

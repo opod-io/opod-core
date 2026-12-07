@@ -22,6 +22,7 @@ license: lfm-open
 license_url: https://huggingface.co/LiquidAI/LFM2.5-8B-A1B/blob/main/LICENSE
 released: 2025-11-04
 architecture:   # LiquidAI/LFM2.5-8B-A1B config.json (lfm2_moe)
+  hidden_size: 2048   # config.json hidden_size, LiquidAI/LFM2.5-8B-A1B
   layers: 24
   heads: 32
   kv_heads: 8

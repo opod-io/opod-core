@@ -15,6 +15,7 @@ license: mit
 license_url: https://huggingface.co/microsoft/phi-4/blob/main/LICENSE
 released: 2024-12-12
 architecture:   # shape the control plane validates a split against (R2.2); public config values
+  hidden_size: 5120   # config.json hidden_size, microsoft/phi-4
   params: 14700000000
   layers: 40
   heads: 40

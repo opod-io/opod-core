@@ -10,6 +10,7 @@ recommended_engines: [vllm, mlx]
 hardware:
   min_ram_gb: 8
 architecture:
+  hidden_size: 4096   # config.json hidden_size, XiaomiMiMo/MiMo-7B-RL
   mtp_layers: 1   # config.json num_nextn_predict_layers, read 2026-12-05
 tags: [reasoning, small, xiaomi, apache-2.0]
 license: apache-2.0

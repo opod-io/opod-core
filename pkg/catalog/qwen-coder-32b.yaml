@@ -14,6 +14,8 @@ tool_parser:
   trtllm: qwen3
 hardware:
   min_ram_gb: 32
+architecture:
+  hidden_size: 5120   # config.json hidden_size, Qwen/Qwen2.5-Coder-32B-Instruct
 tags: [coding, agent]
 license: apache-2.0
 license_url: https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct/blob/main/LICENSE

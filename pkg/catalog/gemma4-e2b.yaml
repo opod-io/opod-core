@@ -10,6 +10,8 @@ capabilities: [chat, vision, audio]
 recommended_engines: [ollama, llamacpp]
 hardware:
   min_ram_gb: 8
+architecture:
+  hidden_size: 1536   # config.json hidden_size, google/gemma-4-e2b-it
 tags: [small, edge, mobile, multimodal, google, restricted-license]
 license: gemma
 license_url: https://ai.google.dev/gemma/terms

@@ -22,6 +22,8 @@ capabilities: [embedding]
 recommended_engines: [llamacpp]
 hardware:
   min_ram_gb: 2
+architecture:
+  hidden_size: 768   # config.json hidden_size, nomic-ai/nomic-embed-text-v1.5
 tags: [embedding, retrieval, nomic, gguf, apache-2.0]
 license: apache-2.0
 license_url: https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/blob/main/LICENSE

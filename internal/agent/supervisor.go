@@ -97,6 +97,12 @@ type ProcessSpec struct {
 	// tail, for an engine whose refusal names its own flag and not the one an
 	// operator sets (SGLang: "Raise --mem-fraction-static above 0.532").
 	Explain func(tail []string) string `json:"-"`
+	// OnLine, when set, is called with every line the process prints, as it
+	// prints it — for a reader that must not miss a line the ring buffer may
+	// have dropped by the time anyone looks (vLLM's startup memory profile,
+	// PLAN T33.11). It runs on the output copy: it must be quick and must not
+	// block. Never on the wire, like Adapt.
+	OnLine func(line string) `json:"-"`
 }
 
 // ProcessInfo is the observable state of a managed process.
@@ -344,8 +350,8 @@ func (s *Supervisor) launchProc(ctx context.Context, p *Process) error {
 	}
 	cmd.Env = env
 
-	stdout := &lineWriter{dst: p.logBuf, id: spec.ID}
-	stderr := &lineWriter{dst: p.logBuf, id: spec.ID}
+	stdout := &lineWriter{dst: p.logBuf, id: spec.ID, on: spec.OnLine}
+	stderr := &lineWriter{dst: p.logBuf, id: spec.ID, on: spec.OnLine}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// A grandchild that inherited the output (an engine's own worker
 	// processes) can hold it open after the child exits, and Wait waits for
@@ -873,6 +879,7 @@ type lineWriter struct {
 	mu      sync.Mutex
 	dst     *ringBuffer
 	id      string
+	on      func(string) // ProcessSpec.OnLine; nil = nobody listens
 	pending []byte
 }
 
@@ -909,5 +916,8 @@ func (w *lineWriter) emit() {
 	line := string(bytes.TrimSuffix(w.pending, []byte{'\r'}))
 	w.pending = w.pending[:0]
 	w.dst.append(line)
+	if w.on != nil {
+		w.on(line)
+	}
 	fmt.Printf("[%s] %s\n", w.id, line)
 }

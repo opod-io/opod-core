@@ -79,6 +79,8 @@ type Server struct {
 	// last launched (EngineFlags.LaunchSlots); 0 = none launched, or the line
 	// named none. The heartbeat reports it when the engine cannot say itself.
 	launchedSlots atomic.Int64
+	// engineMem is the launched engine's startup memory profile (T33.11).
+	engineMem engineMemory
 	// slotCache is the running llama-server's slot cache (slotcache.go, T33.9); nil = off.
 	slotCache atomic.Pointer[slotCacheState]
 	// toolsRefused is why the engine this worker last launched cannot serve a
@@ -938,6 +940,7 @@ func (s *Server) launchVLLM(model, servedName string) error {
 	s.launchedSlots.Store(int64(s.EngineFlags.LaunchSlots("vllm")))
 	s.noteToolParser("vllm", cmp.Or(servedName, model))
 	_ = s.Supervisor.Stop("vllm-serve") // exclusive: one model per worker
+	s.engineMem.reset()                 // a figure never outlives the process that printed it (T33.11)
 	env := map[string]string{"VLLM_WORKER_MULTIPROC_METHOD": "spawn"}
 	if len(s.Adapters) > 0 {
 		env["VLLM_ALLOW_RUNTIME_LORA_UPDATING"] = "True" // the /v1/load_lora_adapter route
@@ -954,6 +957,7 @@ func (s *Server) launchVLLM(model, servedName string) error {
 		Restart:     true,
 		MaxRestarts: 3,
 		Adapt:       vllmFitContext(s.EngineFlags, cmdline),
+		OnLine:      s.engineMem.observeVLLM,
 	})
 	if err == nil {
 		s.noteLoRALaunch()
@@ -1682,6 +1686,10 @@ func assistantMessage(content, reasoning string, tools *engines.ToolCallAccumula
 // LaunchedSlots is the slot count on the launch line of the engine this worker
 // last started (ADR-091), 0 when it started none or the line named none.
 func (s *Server) LaunchedSlots() int { return int(s.launchedSlots.Load()) }
+
+// EngineMemory is what the engine this worker launched said its card's memory
+// went to at start (PLAN T33.11; vLLM only today). nil = nothing said yet.
+func (s *Server) EngineMemory() *nodeapi.EngineMemory { return s.engineMem.get() }
 
 // processFetch pulls one GGUF from the Hub into this worker's models directory
 // and answers its path (nodeapi.PathProcessFetch). A llama.cpp gang's

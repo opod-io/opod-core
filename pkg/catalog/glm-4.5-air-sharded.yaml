@@ -25,6 +25,8 @@ reasoning_parser:   # T33.2: moves the thinking into reasoning_content (names re
 recommended_engines: [llamacpp]
 hardware:
   min_ram_gb: 80
+architecture:
+  hidden_size: 4096   # config.json hidden_size, zai-org/GLM-4.5-Air
 tags: [moe, sharded, coding, agentic, reasoning]
 license: mit
 license_url: https://huggingface.co/zai-org/GLM-4.5-Air

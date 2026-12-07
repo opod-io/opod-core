@@ -66,6 +66,9 @@ type Agent struct {
 	// (Server.LaunchedSlots), reported when the engine cannot state its own
 	// (engines.SlotReporter). nil = this worker launched nothing.
 	LaunchedSlots func() int
+	// EngineMemory is the launched engine's startup memory profile
+	// (Server.EngineMemory, PLAN T33.11). nil = this worker launched nothing.
+	EngineMemory func() *nodeapi.EngineMemory
 	// Join records the leader's answer to every register and heartbeat; the
 	// Server serves it on /readyz. nil = not recorded.
 	Join *JoinState
@@ -227,6 +230,9 @@ func (a *Agent) Heartbeat(ctx context.Context) (int, error) {
 	// gets said.
 	if st := engineState(a.Procs); st != nil {
 		st.Version = a.engineVersionOf(ctx, st)
+		if a.EngineMemory != nil {
+			st.Memory = a.EngineMemory() // the engine's own startup memory profile (T33.11)
+		}
 		hb["engine"] = st
 	}
 	// Load signals (build item 14) ride the same heartbeat; best-effort too.

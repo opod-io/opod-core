@@ -22,6 +22,7 @@ license: apache-2.0
 license_url: https://huggingface.co/openai/gpt-oss-120b/blob/main/LICENSE
 released: 2025-08-05
 architecture:   # shape the control plane validates a split against (R2.2); public config values
+  hidden_size: 2880   # config.json hidden_size, openai/gpt-oss-120b
   params: 117000000000
   layers: 36
   heads: 64

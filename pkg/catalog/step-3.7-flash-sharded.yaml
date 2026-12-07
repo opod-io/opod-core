@@ -25,6 +25,8 @@ capabilities: [chat, code, reasoning, tools, vision]
 recommended_engines: [llamacpp, vllm]
 hardware:
   min_ram_gb: 128
+architecture:
+  hidden_size: 4096   # config.json hidden_size, stepfun-ai/Step-3.7-Flash
 tags: [moe, sharded, frontier, agentic, multimodal, vlm]
 license: apache-2.0
 license_url: https://huggingface.co/stepfun-ai/Step-3.7-Flash/blob/main/LICENSE
