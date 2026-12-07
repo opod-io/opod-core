@@ -38,6 +38,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -283,17 +284,21 @@ type PruneResult struct {
 
 // keepSet answers "does the keep list name this entry?" (PruneRequest.Keep).
 type keepSet struct {
-	base map[string]bool // the last path element of every keep
-	rel  []string        // every keep as a slash path relative to the cache directory
+	base   map[string]bool // the last path element of every keep
+	rel    []string        // every keep as a slash path relative to the cache directory
+	splits map[string]bool // "<prefix>/<total>" of every keep that is one part of a split GGUF: its other parts are kept too
 }
 
 func newKeepSet(dir string, keep []string) keepSet {
-	ks := keepSet{base: map[string]bool{}}
+	ks := keepSet{base: map[string]bool{}, splits: map[string]bool{}}
 	for _, k := range keep {
 		if k = strings.TrimSpace(k); k == "" {
 			continue
 		}
 		ks.base[filepath.Base(k)] = true
+		if prefix, _, total, ok := splitGGUF(filepath.Base(k)); ok {
+			ks.splits[prefix+"/"+strconv.Itoa(total)] = true // a model in use is every part, whichever one the plan names
+		}
 		if filepath.IsAbs(k) {
 			r, err := filepath.Rel(dir, k)
 			if err != nil {
@@ -309,6 +314,9 @@ func newKeepSet(dir string, keep []string) keepSet {
 func (ks keepSet) has(e Entry) bool {
 	if !e.Snapshot {
 		if ks.base[path.Base(e.File)] {
+			return true
+		}
+		if prefix, _, total, ok := splitGGUF(path.Base(e.File)); ok && ks.splits[prefix+"/"+strconv.Itoa(total)] {
 			return true
 		}
 	} else if ks.base[e.File] {

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/opod-io/opod-core/internal/fetch"
 )
 
 // A worker loads its own model.
@@ -45,7 +47,9 @@ func (s *Server) logger() *slog.Logger {
 
 // LoadBody decides how this worker asks for a model it was given a repo and a
 // file for: by PATH when the whole file is already at the top of the node's
-// model cache, by repo/file otherwise.
+// model cache, by repo/file otherwise. A part of a split GGUF always goes by
+// repo/file: its first part on disk says nothing of the others, and the fetch
+// that makes every part present answers at once when they are.
 //
 // A PINNED model (ModelRevision and/or ModelSHA256) never goes by path: a file
 // that merely has the same NAME is not the version that was asked for, and
@@ -54,7 +58,7 @@ func (s *Server) logger() *slog.Logger {
 // every pinned version. The fetch puts a pinned file in <models>/<repo>@<rev>/
 // and verifies it there.
 func (s *Server) LoadBody(id, repo, file string) LoadRequest {
-	if s.ModelRevision == "" && s.ModelSHA256 == "" && file != "" && s.ModelsDir != "" {
+	if s.ModelRevision == "" && s.ModelSHA256 == "" && file != "" && s.ModelsDir != "" && !fetch.IsSplitGGUF(file) {
 		if st, err := os.Stat(filepath.Join(s.ModelsDir, file)); err == nil && !st.IsDir() {
 			return LoadRequest{ID: id, Path: filepath.Join(s.ModelsDir, file)}
 		}

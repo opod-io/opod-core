@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **A split GGUF is fetched whole, and a file may sit in a repo folder.** `opod fetch` and a llama.cpp worker's pull
+  read gguf-split's naming (`<prefix>-00001-of-00003.gguf`): naming any part fetches every part, one at a time with the
+  same lock, atomic rename and resume as one file, and answers the FIRST part's path, the one llama.cpp is given. Before,
+  only the named part arrived and the engine could not load the model. `FILE` may now be a path inside the repo
+  (`Q4_K_M/model-Q4_K_M-00001-of-00002.gguf`, where most split GGUFs live); only its base name is used on disk, and
+  empty, `.` and `..` segments, a leading `/` and a backslash are refused. A split takes no `--sha256` (one digest cannot
+  verify several files): pin the revision. `opod cache prune --keep` that names one part keeps every part.
+
 - **The memory fraction is cut at four decimals, not two (T33.11).** A budgeted vLLM or SGLang launch still divides the
   budget less the engine's overhead by the card's size and never rounds up; cut at two decimals it could leave up to
   1 % of the card (480 MiB of a 48 GB card) unused and uncounted. The fraction now prints as `0.6153`, not `0.61`.

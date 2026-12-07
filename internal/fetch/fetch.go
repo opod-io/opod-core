@@ -24,7 +24,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +48,11 @@ func HFFileURL(endpoint, repo, revision, file string) string {
 	if revision = strings.TrimSpace(revision); revision == "" {
 		revision = "main"
 	}
-	return fmt.Sprintf("%s/%s/resolve/%s/%s", endpoint, repo, url.PathEscape(revision), url.PathEscape(file))
+	segs := strings.Split(file, "/") // a file in a repo folder: each segment escaped, the slashes kept
+	for i, seg := range segs {
+		segs[i] = url.PathEscape(seg)
+	}
+	return fmt.Sprintf("%s/%s/resolve/%s/%s", endpoint, repo, url.PathEscape(revision), strings.Join(segs, "/"))
 }
 
 // ValidRevision refuses anything that could leave the cache directory or alter
@@ -96,6 +102,56 @@ func ValidGGUFName(file string) error {
 	return nil
 }
 
+// validRepoFile accepts a file's path inside its repo: a bare name, or a name
+// under the repo's folders (`Q4_K_M/model-Q4_K_M-00001-of-00002.gguf` — where
+// most split GGUFs live). No segment may be empty, "." or "..", and the whole
+// may not start with "/" or hold a backslash. Only the base name is used on
+// disk (localName), so the folders never reach the models directory.
+func validRepoFile(file string) error {
+	if strings.Contains(file, "\\") || strings.HasPrefix(file, "/") {
+		return fmt.Errorf("file %q must be a path inside the repo", file)
+	}
+	for _, seg := range strings.Split(file, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("file %q must be a path inside the repo (no empty, . or .. segments)", file)
+		}
+	}
+	return ValidGGUFName(localName(file))
+}
+
+// localName is where a repo file lives in the models directory: its base
+// name. The parts of a split GGUF share their folder in the repo and so share
+// the models directory, which is all llama.cpp asks of them.
+func localName(file string) string { return path.Base(file) }
+
+// splitGGUF reads llama.cpp's split naming, `<prefix>-00001-of-00003.gguf`
+// (gguf-split's "%s-%05d-of-%05d.gguf"): ok when file is one part of a split
+// model. llama.cpp loads such a model from its FIRST part's path and opens the
+// others beside it, so a fetch of any part is a fetch of all of them.
+func splitGGUF(file string) (prefix string, part, total int, ok bool) {
+	m := splitRE.FindStringSubmatch(file)
+	if m == nil {
+		return "", 0, 0, false
+	}
+	part, _ = strconv.Atoi(m[2])
+	total, _ = strconv.Atoi(m[3])
+	if part < 1 || total < 2 || part > total {
+		return "", 0, 0, false
+	}
+	return m[1], part, total, true
+}
+
+var splitRE = regexp.MustCompile(`^(.+)-(\d{5})-of-(\d{5})\.gguf$`)
+
+// IsSplitGGUF answers whether file is one part of a split GGUF: present on
+// disk alone, it is not the model — its siblings are.
+func IsSplitGGUF(file string) bool { _, _, _, ok := splitGGUF(path.Base(file)); return ok }
+
+// splitPart is part n of the split model prefix belongs to.
+func splitPart(prefix string, n, total int) string {
+	return fmt.Sprintf("%s-%05d-of-%05d.gguf", prefix, n, total)
+}
+
 // Options tune a fetch; the zero value is right for production.
 type Options struct {
 	HTTP     *http.Client  // default: 6 h timeout (a 40 GB file at a slow uplink)
@@ -132,14 +188,16 @@ func (opt Options) withDefaults() Options {
 	return opt
 }
 
-// GGUF makes <dir>/<file> present and returns its path. Present with the
-// declared size = nothing to do; present with another size = pulled again;
-// another caller pulling = wait for it.
+// GGUF makes <dir>/<base name of file> present and returns its path. Present
+// with the declared size = nothing to do; present with another size = pulled
+// again; another caller pulling = wait for it. file is the path inside the
+// repo, folders included. A part of a split GGUF fetches every part, one by
+// one, and returns the FIRST part's path — the one llama.cpp is given.
 func GGUF(ctx context.Context, repo, file, dir string, opt Options) (string, error) {
 	if repo == "" || file == "" {
 		return "", errors.New("fetch: repo and file required")
 	}
-	if err := ValidGGUFName(file); err != nil {
+	if err := validRepoFile(file); err != nil {
 		return "", fmt.Errorf("fetch: %w", err)
 	}
 	if dir == "" {
@@ -158,7 +216,24 @@ func GGUF(ctx context.Context, repo, file, dir string, opt Options) (string, err
 		}
 		dir = d
 	}
-	return one(ctx, repo, file, dir, 0, opt)
+	prefix, _, total, split := splitGGUF(file)
+	if !split {
+		return one(ctx, repo, file, dir, 0, opt)
+	}
+	if opt.SHA256 != "" {
+		return "", fmt.Errorf("fetch: %s is part of a %d-part split model and one sha256 cannot verify %d files: pin the revision instead", file, total, total)
+	}
+	var first string
+	for n := 1; n <= total; n++ {
+		p, err := one(ctx, repo, splitPart(prefix, n, total), dir, 0, opt)
+		if err != nil {
+			return "", fmt.Errorf("fetch part %d of %d: %w", n, total, err)
+		}
+		if n == 1 {
+			first = p
+		}
+	}
+	return first, nil
 }
 
 // one makes a single file of repo present in dir — the step every mode shares,
@@ -167,7 +242,7 @@ func GGUF(ctx context.Context, repo, file, dir string, opt Options) (string, err
 // directory already applied); size is the file's declared size when the caller
 // already knows it (a snapshot listing), 0 to ask the server.
 func one(ctx context.Context, repo, file, dir string, size int64, opt Options) (string, error) {
-	target := filepath.Join(dir, file)
+	target := filepath.Join(dir, localName(file))
 	fileURL := HFFileURL(opt.Endpoint, repo, opt.Revision, file)
 	want, known := size, size > 0
 	if !known {
