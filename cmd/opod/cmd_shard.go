@@ -15,6 +15,7 @@ import (
 	"github.com/opod-io/opod-core/internal/config"
 	"github.com/opod-io/opod-core/internal/models"
 	"github.com/opod-io/opod-core/internal/scheduler"
+	"github.com/opod-io/opod-core/pkg/adminapi"
 )
 
 // cmdShard dispatches `opod shard <subcommand>`.
@@ -259,6 +260,17 @@ func pickShardsFromStore(cfg *config.Config, model string) (scheduler.ShardPick,
 	return scheduler.PickShards(need, entry.Architecture.Layers, workers)
 }
 
+// shardCreateTimeout is how long the CLI waits for a create: the weights' pull,
+// then the load the leader allows for a model of this size. Hanging up sooner
+// cancels the create on the leader.
+func shardCreateTimeout(cat []models.Entry, model string) time.Duration {
+	var size int64
+	if e := models.FindByID(cat, model); e != nil {
+		size = e.SizeBytes
+	}
+	return weightsOpTimeout + adminapi.GangLoadBudget(size)
+}
+
 func shardCreate(model, gang string, n int, nodes []string, tp, pp int) {
 	cfg := loadConfigOrExit()
 	n, nodes, why, err := shardShape(n, nodes, tp, pp, func() (scheduler.ShardPick, error) { return pickShardsFromStore(cfg, model) })
@@ -294,7 +306,7 @@ func shardCreate(model, gang string, n int, nodes []string, tp, pp int) {
 		cleanup += " --gang " + gang
 	}
 	stopTicking := tickWhile("creating " + model)
-	_, err = adminCallT(ctx, cfg, "POST", "/admin/v1/shards/create", body, weightsOpTimeout)
+	_, err = adminCallT(ctx, cfg, "POST", "/admin/v1/shards/create", body, shardCreateTimeout(loadCatalogOrExit(cfg), model))
 	stopTicking()
 	if ctx.Err() != nil {
 		warn("interrupted — the leader may hold a partial gang of %s; clean it up with: %s", model, cleanup)

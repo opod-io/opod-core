@@ -96,7 +96,7 @@ func startEnded(ctx context.Context, node store.Node, spec agent.ProcessSpec, er
 //
 // This exists because readiness cannot ride on the start request. o.HTTP has a
 // 60s timeout — right for a wedged worker — but a shard coordinator legitimately
-// takes up to ReadyTimeout (15 min) to load a model across its rpc backends. The
+// takes minutes (adminapi.GangLoadBudget) to load a model across its rpc backends. The
 // old synchronous start blew the client deadline every time and reported a failed
 // create for a healthy, still-loading process.
 //

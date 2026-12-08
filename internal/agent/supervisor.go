@@ -216,7 +216,7 @@ func (s *Supervisor) notifyChanged() {
 //
 // Start blocks until the process is healthy, which is right for an in-process
 // caller but wrong across HTTP: a shard coordinator's ReadyTimeout is 15 minutes
-// (a real cross-RPC model load), while the leader's client gives up in 60s. The
+// or more (a real cross-RPC model load), while the leader's client gives up in 60s. The
 // leader would then report a failed create for a process that was loading
 // perfectly well — and worse, the cancelled request context would tear the
 // process down. Callers over HTTP use this and then poll Get() until the status

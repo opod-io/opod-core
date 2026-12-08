@@ -1316,8 +1316,8 @@ func (s *Server) launchLlamaServer(nativeName, repo, file, path, alias string) e
 // leaves "starting".
 //
 // It used to call Supervisor.Start, which blocks until healthy — and that is
-// unworkable over HTTP. A shard coordinator's ReadyTimeout is 15 minutes (a real
-// cross-RPC model load) while the leader's client times out in 60s, so the leader
+// unworkable over HTTP. A shard coordinator's ReadyTimeout is 15 minutes or more (a
+// real cross-RPC model load) while the leader's client times out in 60s, so the leader
 // reported a failed create for a process that was loading fine. Worse, Start was
 // handed r.Context(): when the client gave up, the cancelled request context tore
 // down the very process it was waiting for.

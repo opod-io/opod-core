@@ -7,6 +7,12 @@ the last section.
 
 ## Unreleased
 
+- **A llama.cpp gang gets time to load that grows with the model (T33.14).** The coordinator had 15 minutes whatever it
+  loaded, so a model that needed 19 was stopped and started again for ever. It now gets 15 minutes plus the weights at
+  50 MB/s (`adminapi.GangLoadBudget`): 16 minutes for 3 GB, 43 for 84 GB. The size is the catalog entry's `size_bytes`; an entry
+  without one keeps the 15 minutes. The "starting coordinator" log line says the limit (`ready_within`), and
+  `opod shard create` waits that long on top of its download time. A coordinator that exits still fails at once; one that hangs
+  holds its cards until the limit.
 - **A worker keeps Intel's GPU compile cache beside the weights (T33.14).** Intel's driver compiles an engine's kernels
   on their first use and cached them in the container, so every new pod compiled again. In a llama.cpp gang that happens
   one part after another inside the first decode: about 60 s per Intel part and 133 s on the head for a 3B model, with

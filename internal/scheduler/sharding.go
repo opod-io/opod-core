@@ -33,6 +33,7 @@ import (
 	"github.com/opod-io/opod-core/internal/engines"
 	"github.com/opod-io/opod-core/internal/models"
 	"github.com/opod-io/opod-core/internal/store"
+	"github.com/opod-io/opod-core/pkg/adminapi"
 )
 
 // Orchestrator owns the shard-lifecycle operations on the leader.
@@ -586,12 +587,13 @@ func (o *Orchestrator) formGang(ctx context.Context, entry models.Entry, gangID 
 		// across rpc-servers can take minutes on a slower accelerator. The
 		// default 30s probe expired mid-load, so the supervisor marked it failed
 		// and Restart crash-looped it forever — the model never got the chance to
-		// finish loading. Give it a window sized to a real load.
-		ReadyTimeout: 15 * time.Minute,
+		// finish loading. Give it a window sized to the weights it loads.
+		ReadyTimeout: adminapi.GangLoadBudget(entry.SizeBytes),
 	}
 	o.Log.Info("starting coordinator",
 		"model", entry.ID, "port", coordPort, "shards", len(rpcEndpoints),
-		"host", coordHost.nodeID, "local", coordHost.local)
+		"host", coordHost.nodeID, "local", coordHost.local,
+		"size_bytes", entry.SizeBytes, "ready_within", coordSpec.ReadyTimeout)
 
 	if coordHost.local {
 		if _, err := o.Supervisor.Start(ctx, coordSpec); err != nil {

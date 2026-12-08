@@ -104,7 +104,7 @@ func StartHealthWatchdog(ctx context.Context, sup *agent.Supervisor, log *slog.L
 
 // autoSpawnReadyDefault bounds the readiness of an auto-spawned llama-server
 // when the caller sets no deadline (the watchdog's restart): a download plus a
-// load, the same window the shard coordinator gets.
+// load, the fixed part of the window a shard coordinator gets.
 const autoSpawnReadyDefault = 15 * time.Minute
 
 // autoSpawnReadyTimeout is the readiness bound for an auto-spawned

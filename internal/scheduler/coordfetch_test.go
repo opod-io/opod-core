@@ -94,7 +94,7 @@ func TestOnlyTheCoordinatorFetchesTheGangsGGUF(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	entry := models.Entry{
-		ID:       "glm",
+		ID: "glm", SizeBytes: 84_000_000_000,
 		Source:   models.SourceSpec{Type: "huggingface", Repo: "org/glm-GGUF", File: "Q4/model-00001-of-00002.gguf"},
 		Sharding: models.ShardingSpec{Required: true, DefaultShards: 2, RPCPortBase: ln.Addr().(*net.TCPAddr).Port},
 	}
@@ -134,6 +134,9 @@ func TestOnlyTheCoordinatorFetchesTheGangsGGUF(t *testing.T) {
 	}
 	if i := slices.Index(coord.Args, "-m"); i < 0 || coord.Args[i+1] != "/models/glm/model-00001-of-00002.gguf" {
 		t.Errorf("the coordinator must open the path its own worker answered: %v", coord.Args)
+	}
+	if coord.ReadyTimeout != 43*time.Minute {
+		t.Errorf("an 84 GB model needed 19 minutes to load; the coordinator got %s, want 43m", coord.ReadyTimeout)
 	}
 }
 
