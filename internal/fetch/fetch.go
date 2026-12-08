@@ -173,6 +173,8 @@ type Options struct {
 	// otherwise says nothing between its first and last line.
 	Progress      func(done, total int64)
 	ProgressEvery time.Duration // default 30 s
+
+	chunk int64 // one range of a pull over several connections; default rangeChunk (tests shorten it)
 }
 
 func (opt Options) withDefaults() Options {
@@ -184,6 +186,9 @@ func (opt Options) withDefaults() Options {
 	}
 	if opt.LockWait == 0 {
 		opt.LockWait = 6 * time.Hour
+	}
+	if opt.chunk <= 0 {
+		opt.chunk = rangeChunk
 	}
 	return opt
 }
@@ -511,12 +516,20 @@ func download(ctx context.Context, opt Options, repo, fileURL, target string, wa
 		sink = io.MultiWriter(f, h)
 	}
 	var body io.Reader = resp.Body
+	if wantsRanges(resp, from, expected, opt.chunk) {
+		// The first answer said where the file is and how big; its body is left.
+		resp.Body.Close()
+		opt.Log.Info("pulling over several connections", "path", target, "connections", rangeConns, "bytes", expected-from)
+		rr := newRangeReader(ctx, opt, resp, fileURL, from, expected, opt.chunk)
+		defer rr.Close()
+		body = rr
+	}
 	if opt.Progress != nil {
 		every := opt.ProgressEvery
 		if every <= 0 {
 			every = 30 * time.Second
 		}
-		body = &progressReader{r: resp.Body, done: from, total: expected, every: every, last: time.Now(), report: opt.Progress}
+		body = &progressReader{r: body, done: from, total: expected, every: every, last: time.Now(), report: opt.Progress}
 	}
 	n, copyErr := io.Copy(sink, body)
 	closeErr := f.Close()

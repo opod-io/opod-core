@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **A large weight file is pulled over eight connections (T33.17).** `opod fetch` and a worker's own pull opened one
+  connection per file and ran at that connection's speed: 5–38 MB/s for an hour on a link with 116 MB/s free. A file above 32 MiB now
+  comes in 16 MiB ranges over eight connections when the server serves ranges; the bytes are written in order, so the digest
+  check, the resume and the lock are as before. A range that fails or stalls is asked for again, up to four times. A pull holds 128 MiB of
+  memory. A server without ranges is read as before.
 - **A llama.cpp gang gets time to load that grows with the model (T33.14).** The coordinator had 15 minutes whatever it
   loaded, so a model that needed 19 was stopped and started again for ever. It now gets 15 minutes plus the weights at
   50 MB/s (`adminapi.GangLoadBudget`): 16 minutes for 3 GB, 43 for 84 GB. The size is the catalog entry's `size_bytes`; an entry
