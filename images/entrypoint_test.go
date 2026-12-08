@@ -235,3 +235,44 @@ eval "$WAIT_BLOCK"`
 		t.Fatalf("the engine must be stopped once the join process has exited: %v", err)
 	}
 }
+
+// Intel's GPU driver compiles an engine's kernels on their first use and keeps
+// the result under the container's home, which goes with the pod: a llama.cpp
+// gang's first decode then waited on every Intel part in turn — about 60 s of
+// one core each, 133 s on the head — at every start (design-partner cell,
+// 2026-12-07, PLAN T33.14). The cache sits beside the weights, which outlive
+// the pod; an operator's own directory wins.
+func TestAWorkerKeepsTheIntelCompileCacheBesideTheWeights(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	run := func(role string, extra ...string) (out, models string) {
+		root := t.TempDir()
+		models = filepath.Join(root, "models")
+		cmd := exec.Command(bash, "-c", `sed -n '1,/^log() {/p' entrypoint.sh | sed '$d' > "$TMP/head.sh"; . "$TMP/head.sh"; echo "dir=${NEO_CACHE_DIR:-} on=${NEO_CACHE_PERSISTENT:-}"`)
+		cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "TMP=" + root, "HOME=" + root, "OPOD_ROLE=" + role,
+			"OPOD_DATA_DIR=" + filepath.Join(root, "var"), "OPOD_MODELS_DIR=" + models, "OPOD_CATALOG_DIR=" + root}, extra...)
+		b, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", role, err, b)
+		}
+		return strings.TrimSpace(string(b)), models
+	}
+	out, models := run("worker")
+	want := filepath.Join(models, "neo_compiler_cache")
+	if out != "dir="+want+" on=1" {
+		t.Errorf("worker: got %q, want the cache in %s", out, want)
+	}
+	// The driver does not create the directory it is given.
+	if st, err := os.Stat(want); err != nil || !st.IsDir() {
+		t.Errorf("the cache directory must exist before the engine starts: %v", err)
+	}
+	own := t.TempDir()
+	if out, _ := run("worker", "NEO_CACHE_DIR="+own); out != "dir="+own+" on=1" {
+		t.Errorf("an operator's directory must win: %q", out)
+	}
+	if out, models := run("leader"); out != "dir= on=" {
+		t.Errorf("a leader runs no engine: %q (%s)", out, models)
+	}
+}

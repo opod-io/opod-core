@@ -34,6 +34,16 @@ mkdir -p "$DATA" "$MODELS" "$MODELS/hf" "$MODELS/llamacpp"
 [ -d "$CATALOG" ] || opod catalog export "$CATALOG" >/dev/null 2>&1 || true
 export OPOD_DATA_DIR="$DATA" OPOD_CATALOG_DIR="$CATALOG"
 export HF_HOME="${HF_HOME:-$MODELS/hf}" LLAMA_CACHE="${LLAMA_CACHE:-$MODELS/llamacpp}"
+# Intel's GPU driver compiles an engine's kernels on their first use and caches
+# the result, by default under $HOME — lost with the pod, so every start of a
+# llama.cpp gang waited minutes on it, one Intel part after another (PLAN
+# T33.14). It goes beside the weights, which outlive the pod. The driver keys an
+# entry by card and compiler build, bounds the size (NEO_CACHE_MAX_SIZE) and
+# keeps no cache in a directory that does not exist. Only that driver reads these.
+if [ "$ROLE" = worker ]; then
+  export NEO_CACHE_PERSISTENT="${NEO_CACHE_PERSISTENT:-1}" NEO_CACHE_DIR="${NEO_CACHE_DIR:-$MODELS/neo_compiler_cache}"
+  mkdir -p "$NEO_CACHE_DIR" || true # no cache is slower, never a reason not to start
+fi
 
 # models_dir has no env var in opod — write the config file.
 # `opod join` has no --config flag and reads ~/.opod/config.yaml; `opod up` takes --config.

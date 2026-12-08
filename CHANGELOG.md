@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **A worker keeps Intel's GPU compile cache beside the weights (T33.14).** Intel's driver compiles an engine's kernels
+  on their first use and cached them in the container, so every new pod compiled again. In a llama.cpp gang that happens
+  one part after another inside the first decode: about 60 s per Intel part and 133 s on the head for a 3B model, with
+  nothing in the log. The image entrypoint now sets `NEO_CACHE_DIR` to `<models dir>/neo_compiler_cache` for a worker, so
+  a second start reads the cache (a remote part's 60 s fell to 2.5 s). A value you set yourself wins.
 - **A worker reports what vLLM said its card's memory went to (T33.11).** The heartbeat's `engine` block carries
   `memory` (`nodeapi.EngineMemory`): the pool vLLM was given, what loading the model took, consumed memory (weights +
   non-torch), the peak activation, CUDA-graph memory and what was left for the KV cache — read from vLLM's own startup
