@@ -24,12 +24,23 @@ import (
 	"github.com/opod-io/opod-core/internal/fetch"
 )
 
+func draftAsked(f EngineFlags) string { v, _ := f.get("spec_draft"); return v }
+
 // resolveSpecDraft makes the plan's draft present on the node and rewrites
-// spec_draft to its local path. A plan with no draft is left alone; a draft
-// that cannot be fetched fails the launch, with the reason — the plan asked
+// spec_draft to its local path. A plan with no draft is left alone; a method
+// this worker cannot render fails the launch, and so does a draft that cannot be fetched fails the launch, with the reason — the plan asked
 // for it, and an engine started without it would serve without speculating.
 func (s *Server) resolveSpecDraft(engine string) error {
 	method, _, draft, ok := s.EngineFlags.spec()
+	if asked, set := s.EngineFlags.get("spec_method"); set && !ok {
+		// Asked for and not rendered: an engine started now would serve as if
+		// the setting were off, and nothing would say so (PLAN T33.16).
+		switch strings.ToLower(asked) {
+		case SpecDraft, SpecEagle3, SpecMTP:
+			return fmt.Errorf("speculative method %s: spec_draft %q names no weights this worker can load — give a repo id (or <repo>:<file>.gguf for llama.cpp)", asked, draftAsked(s.EngineFlags))
+		}
+		return fmt.Errorf("speculative method %q is not one this worker knows (%s, %s, %s, %s) — run a worker image of the control side's version, or remove the method", asked, SpecNgram, SpecDraft, SpecEagle3, SpecMTP)
+	}
 	if !ok || !specTakesDraft(method) || filepath.IsAbs(draft) {
 		return nil
 	}

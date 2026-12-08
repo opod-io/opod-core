@@ -7,6 +7,9 @@ the last section.
 
 ## Unreleased
 
+- **A worker refuses a speculative method it cannot run (T33.16).** A `spec_method` it did not know, or a `draft`
+  or `eagle3` method without usable weights, was dropped and the engine served without speculating, with nothing in the log. The
+  launch now fails and says which. Images built before this still drop a method they do not know.
 - **A large weight file is pulled over eight connections (T33.17).** `opod fetch` and a worker's own pull opened one
   connection per file and ran at that connection's speed: 5–38 MB/s for an hour on a link with 116 MB/s free. A file above 32 MiB now
   comes in 16 MiB ranges over eight connections when the server serves ranges; the bytes are written in order, so the digest

@@ -51,3 +51,24 @@ func TestSGLangMTPNamesTheModelsOwnCheckpoint(t *testing.T) {
 		t.Errorf("err %v, line %s", err, line)
 	}
 }
+
+// PLAN T33.16: a method this worker cannot render must stop the launch. It was
+// dropped, and the engine served as if the setting were off: a worker image older
+// than eagle3 was given it, and the rollout said succeeded.
+func TestASpeculativeMethodThatCannotRunFailsTheLaunch(t *testing.T) {
+	for _, c := range []struct{ flags, want string }{
+		{`{}`, ""},
+		{`{"spec_method":""}`, ""},
+		{`{"spec_method":"ngram"}`, ""},
+		{`{"spec_method":"MTP"}`, ""},
+		{`{"spec_method":"eagle4","spec_draft":"org/head"}`, `"eagle4" is not one this worker knows`},
+		{`{"spec_method":"eagle3"}`, "names no weights"},
+		{`{"spec_method":"draft","spec_draft":"--evil"}`, "names no weights"},
+	} {
+		s := &Server{EngineFlags: ParseEngineFlags(c.flags)}
+		err := s.resolveSpecDraft("sglang")
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: got %v, want %q", c.flags, err, c.want)
+		}
+	}
+}
