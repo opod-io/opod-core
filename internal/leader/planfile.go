@@ -115,8 +115,14 @@ func (s *Server) StartPlanWatcher(ctx context.Context) {
 				MaxContext   int `json:"maxContext"`
 			} `json:"workload"`
 			ShardGroups []struct {
-				ID          string     `json:"id"`
-				Parts       []struct{} `json:"parts"`
+				ID string `json:"id"`
+				// Head is the node the plan puts the coordinator on; the part
+				// on it is the gang's head, else the first part (the
+				// manager's rule). Parts are read for that node only.
+				Head  string `json:"head"`
+				Parts []struct {
+					Node string `json:"node"`
+				} `json:"parts"`
 				Parallelism struct {
 					Tensor   int `json:"tensor"`
 					Pipeline int `json:"pipeline"`
@@ -155,7 +161,14 @@ func (s *Server) StartPlanWatcher(ctx context.Context) {
 			if len(g.Parts) == 0 || g.Parked {
 				continue // a gang with no parts, or parked, is not a gang to form
 			}
-			gangs = append(gangs, planGang{ID: g.ID, Parts: len(g.Parts),
+			head := 0
+			for i, part := range g.Parts {
+				if g.Head != "" && part.Node == g.Head {
+					head = i
+					break
+				}
+			}
+			gangs = append(gangs, planGang{ID: g.ID, Parts: len(g.Parts), Head: head,
 				TP: g.Parallelism.Tensor, PP: g.Parallelism.Pipeline, Devices: g.DevicesPerPart, Flags: g.Flags, Expert: g.Parallelism.Expert})
 		}
 		s.plan.revision, s.plan.modelID, s.plan.adapters, s.plan.gangs = doc.Revision, doc.Model.ID, names, gangs

@@ -121,6 +121,29 @@ type RegisterRequest struct {
 	BootID string `json:"boot_id"`
 }
 
+// GangPartAny is the index ParseGangPart returns for "<gang>/*": a part of the
+// gang whose place the manager did not fix.
+const GangPartAny = -1
+
+// ParseGangPart reads a GangPart value: "<gang>/<index>" with a 0-based index,
+// or "<gang>/*" (index GangPartAny). The gang id may be empty (the model's
+// default gang). ok false = not that shape.
+func ParseGangPart(s string) (gang string, index int, ok bool) {
+	i := strings.LastIndexByte(s, '/')
+	if i < 0 {
+		return "", 0, false
+	}
+	gang, place := s[:i], s[i+1:]
+	if place == "*" {
+		return gang, GangPartAny, true
+	}
+	n, err := strconv.Atoi(place)
+	if err != nil || n < 0 || strconv.Itoa(n) != place {
+		return "", 0, false
+	}
+	return gang, n, true
+}
+
 // Hardware decodes HardwareJSON. An empty string is the zero Capabilities.
 func (r RegisterRequest) Hardware() (Capabilities, error) {
 	return DecodeHardware(r.HardwareJSON)
@@ -188,6 +211,13 @@ type Capabilities struct {
 	// gang headed by this worker adds the engine's publisher flag. False = off,
 	// or a worker that predates the field.
 	KVEvents bool `json:"KVEvents,omitempty"`
+	// GangPart (feature "gang_part_place") is the place in a gang the manager
+	// rendered this worker for, from OPOD_GANG_PART: "<gang>/<index>" (the
+	// part's index in the plan's gang, 0-based) or "<gang>/*" (a part of that
+	// gang whose place is not fixed). The leader's own heal of a gang names its
+	// parts in the plan's order from it. Empty = not a gang part, or a worker
+	// that predates the field.
+	GangPart string `json:"GangPart,omitempty"`
 	// GivenDevices (feature "worker_devices") is the accelerators THIS worker
 	// process was given, read from inside its own sandbox — the device nodes
 	// it can open and the devices its vendor runtime enumerates — never the

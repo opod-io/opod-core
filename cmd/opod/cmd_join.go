@@ -26,6 +26,7 @@ import (
 	"github.com/opod-io/opod-core/internal/engines"
 	"github.com/opod-io/opod-core/internal/mesh"
 	"github.com/opod-io/opod-core/internal/models"
+	"github.com/opod-io/opod-core/pkg/nodeapi"
 
 	"gopkg.in/yaml.v3"
 )
@@ -173,6 +174,7 @@ func cmdJoin(args []string) {
 	// T26.22: the leader starts a gang headed here with the engine's KV-events
 	// publisher only when this worker subscribes.
 	caps.KVEvents = env.KVEvents
+	caps.GangPart = gangPartFromEnv(env.GangPart)
 	// R15.17: the plan revision this process serves. A manager that splits
 	// traffic between revisions sets it; a bad value is ignored rather than
 	// fatal, because a worker that will not start is worse than one the leader
@@ -628,4 +630,20 @@ func bindAddress(advertised, bind string) (listen, host string, err error) {
 		p = ap
 	}
 	return net.JoinHostPort(h, p), h, nil
+}
+
+// gangPartFromEnv is OPOD_GANG_PART as the worker registers it (T33.15): the
+// place in a gang the manager rendered this worker for, which the leader's heal
+// orders the gang by. A bad value is ignored, like a bad revision: the worker
+// then states no place.
+func gangPartFromEnv(raw string) string {
+	part := strings.TrimSpace(raw)
+	if part == "" {
+		return ""
+	}
+	if _, _, ok := nodeapi.ParseGangPart(part); !ok {
+		warn("OPOD_GANG_PART %q is not <gang>/<index> or <gang>/* — this worker states no place in its gang", part)
+		return ""
+	}
+	return part
 }

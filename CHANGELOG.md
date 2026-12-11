@@ -7,6 +7,12 @@ the last section.
 
 ## Unreleased
 
+- **A leader re-forms a gang in the plan's order, on the plan's head (T33.15).** The leader's own heal sent a gang
+  create with no nodes and no head, so the parts were ordered by memory. A `tensor_split` is positional and the head holds
+  the KV cache, so a heal could put the coordinator on an 8 GB card with a 16 GB card's share, which ran out of memory. A
+  worker now states its place with `OPOD_GANG_PART=<gang>/<index>` (or `<gang>/*`), and the heal sends the parts in the
+  plan's order with the plan's head. It waits until every part has registered, and leaves a positional split over parts with
+  no fixed place to the manager. Workers that state no place are healed as before. Feature `gang_part_place`.
 - **A worker refuses a speculative method it cannot run (T33.16).** A `spec_method` it did not know, or a `draft`
   or `eagle3` method without usable weights, was dropped and the engine served without speculating, with nothing in the log. The
   launch now fails and says which. Images built before this still drop a method they do not know.

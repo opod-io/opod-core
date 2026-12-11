@@ -67,6 +67,7 @@ const (
 	EnvWorkerRole    = "OPOD_WORKER_ROLE"
 	EnvDrainSeconds  = "OPOD_DRAIN_SECONDS"
 	EnvPlanRevision  = "OPOD_PLAN_REVISION"
+	EnvGangPart      = "OPOD_GANG_PART"
 	EnvAdvertiseAddr = "OPOD_ADVERTISE_ADDR"
 	EnvNodeID        = "OPOD_NODE_ID"
 	EnvLeaderCA      = "OPOD_LEADER_CA"
@@ -145,6 +146,7 @@ var envTable = []EnvVar{
 	{Name: EnvWorkerRole, Side: SideWorker, Since: "pd_roles", Doc: `prefill | decode for disaggregated serving; unset = a whole worker`},
 	{Name: EnvDrainSeconds, Side: SideWorker, Since: "worker_drain", Doc: `how many seconds a stopping worker lets the requests already running on it finish: it says goodbye at once (no new requests), and its engine stops when nothing is in flight or the bound passes, whichever is first. 0 = stop at once. Unset = 10. A manager gives the pod a grace period longer than this`},
 	{Name: EnvPlanRevision, Side: SideWorker, Since: "routing_weights", Doc: `the plan revision this worker process was started for; the leader routes a share of traffic per revision (R15.17)`},
+	{Name: EnvGangPart, Side: SideWorker, Since: "gang_part_place", Doc: `<gang>/<index>: the place in a gang this worker was rendered for (index 0-based, in the plan's order), or <gang>/* for a part with no fixed place. The leader's own heal forms the gang in the plan's order with the plan's head as the coordinator; unset = not a gang part`},
 	{Name: EnvAdvertiseAddr, Side: SideWorker, Doc: `the host:port the leader should dial (overlay / multi-NIC hosts)`},
 	{Name: EnvNodeID, Side: SideWorker, Doc: `a stable node id across restarts (else node.yaml, else random)`},
 	{Name: EnvLeaderCA, Side: SideWorker, Since: "tls_listener", Doc: `PEM certificate the worker trusts for a TLS leader (exactly that one)`},

@@ -58,17 +58,30 @@ package leader
 //     "Gang heal failed" seven times). What gave up is the manager's to park;
 //   - it does not choose WHERE parts run. Placement stayed with whoever renders
 //     the pods; by the time this loop runs, the parts are already on the nodes
-//     that were approved for them.
+//     that were approved for them;
+//   - it forms the gang in the PLAN's order, with the plan's head as the
+//     coordinator, when the workers state their place (OPOD_GANG_PART, feature
+//     gang_part_place, PLAN T33.15). A create with no nodes and no head left
+//     both to the RAM order, but a tensor_split is positional and the head
+//     holds the KV cache: on the design-partner cell (2026-12-07) a heal put the
+//     coordinator on an 8 GB card with a 16 GB card's share and it ran out of
+//     memory. When the workers state places, the heal waits until every part
+//     has one, and leaves the gang to the manager when the order cannot be
+//     known (a tensor_split over parts with no fixed place).
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/opod-io/opod-core/internal/models"
 	"github.com/opod-io/opod-core/internal/scheduler"
 	"github.com/opod-io/opod-core/internal/store"
+	"github.com/opod-io/opod-core/pkg/nodeapi"
 )
 
 // healAfter is how long a plan-declared gang must be completely absent before
@@ -187,6 +200,7 @@ func gangID(g planGang) string {
 type planGang struct {
 	ID      string
 	Parts   int
+	Head    int // the index of the part the plan makes the head (0 unless the plan names one)
 	TP      int
 	PP      int
 	Devices int
@@ -239,14 +253,26 @@ func (s *Server) healGangs(ctx context.Context, st *healState) {
 	for _, sh := range shards {
 		held[sh.Gang()]++
 	}
-	free := len(s.freeWorkers(ctx, shards))
-	g, id, ok := pickGangToHeal(st.admit(specs, held, st.now()), held, free, st.absent, st.now())
+	workers := s.freeWorkers(ctx, shards)
+	free := len(workers)
+	orders := map[string]gangOrder{}
+	formable := func(g planGang) bool {
+		o := orderGang(g, workers)
+		orders[gangID(g)] = o
+		if o.wait != "" {
+			s.log.Debug("heal within the plan: not forming the gang yet", "model", model, "gang", gangID(g), "why", o.wait)
+		}
+		return o.wait == ""
+	}
+	g, id, ok := pickGangToHeal(st.admit(specs, held, st.now()), held, free, st.absent, st.now(), formable)
 	if !ok {
 		return
 	}
+	order := orders[id]
 	s.log.Info("healing within the plan: forming the gang the plan declares",
-		"model", model, "gang", id, "parts", g.Parts, "free_workers", free)
-	req := CreateShardsRequest{ModelID: model, Shards: g.Parts, Gang: g.ID, TP: g.TP, PP: g.PP, Devices: g.Devices, Flags: g.Flags, Expert: g.Expert}
+		"model", model, "gang", id, "parts", g.Parts, "free_workers", free, "nodes", order.nodes, "head", order.head)
+	req := CreateShardsRequest{ModelID: model, Shards: g.Parts, Gang: g.ID, TP: g.TP, PP: g.PP, Devices: g.Devices, Flags: g.Flags, Expert: g.Expert,
+		Nodes: order.nodes, Head: order.head}
 	if err := s.CreateShards(ctx, req); err != nil {
 		if errors.Is(err, scheduler.ErrCreateInFlight) {
 			// Somebody is already forming it — a manager doing its job,
@@ -284,7 +310,9 @@ func (s *Server) healGangs(ctx context.Context, st *healState) {
 // not formed on that pass.
 //
 // At most one gang per pass, because forming one changes who is free.
-func pickGangToHeal(specs []planGang, held map[string]int, free int, absent map[string]time.Time, now time.Time) (planGang, string, bool) {
+// formable (nil = every gang) says whether a gang whose time has come can be
+// formed now; one that cannot keeps its absence clock and is asked again.
+func pickGangToHeal(specs []planGang, held map[string]int, free int, absent map[string]time.Time, now time.Time, formable func(planGang) bool) (planGang, string, bool) {
 	for _, g := range specs {
 		id := gangID(g)
 		if held[id] > 0 {
@@ -304,6 +332,9 @@ func pickGangToHeal(specs []planGang, held map[string]int, free int, absent map[
 		}
 		if free < g.Parts {
 			continue // the parts are not here yet; nothing to form a gang over
+		}
+		if formable != nil && !formable(g) {
+			continue
 		}
 		return g, id, true
 	}
@@ -331,4 +362,71 @@ func (s *Server) freeWorkers(ctx context.Context, shards []store.Shard) []store.
 		out = append(out, n)
 	}
 	return out
+}
+
+// gangOrder is how a heal names a gang's parts: nodes in the order the
+// manager's create would send them (the head first, then the parts by their
+// place in the plan), and the head. Both empty = the workers state no place,
+// and the create leaves the order to the scheduler, as it always did. wait
+// says why the gang cannot be formed now.
+type gangOrder struct {
+	nodes []string
+	head  string
+	wait  string
+}
+
+// orderGang reads the places the free workers state for g (OPOD_GANG_PART).
+func orderGang(g planGang, workers []store.Node) gangOrder {
+	id := gangID(g)
+	placed := map[int]string{} // index in the plan's gang → node id
+	var unplaced []string      // parts of g with no fixed place ("<gang>/*")
+	for _, w := range workers {
+		caps, err := nodeapi.DecodeHardware(w.HardwareJSON)
+		if err != nil || caps.GangPart == "" {
+			continue
+		}
+		gang, idx, ok := nodeapi.ParseGangPart(caps.GangPart)
+		if !ok {
+			continue
+		}
+		if gang == "" {
+			gang = store.DefaultGangID
+		}
+		if gang != id {
+			continue
+		}
+		switch {
+		case idx == nodeapi.GangPartAny:
+			unplaced = append(unplaced, w.ID)
+		case idx >= g.Parts:
+			return gangOrder{wait: fmt.Sprintf("worker %s states place %d of a %d-part gang: it was rendered for another plan", w.ID, idx, g.Parts)}
+		case placed[idx] != "":
+			return gangOrder{wait: fmt.Sprintf("workers %s and %s both state place %d", placed[idx], w.ID, idx)}
+		default:
+			placed[idx] = w.ID
+		}
+	}
+	stated := len(placed) + len(unplaced)
+	if stated == 0 {
+		return gangOrder{} // no worker states a place: the manager is older than the field
+	}
+	if stated != g.Parts {
+		return gangOrder{wait: fmt.Sprintf("%d of %d parts state their place: waiting for the rest", stated, g.Parts)}
+	}
+	head := placed[g.Head]
+	if head == "" {
+		return gangOrder{wait: fmt.Sprintf("no worker states the head's place (%d)", g.Head)}
+	}
+	if len(unplaced) > 0 && strings.TrimSpace(g.Flags["tensor_split"]) != "" {
+		return gangOrder{wait: "the gang splits its tensors by position and some parts have no fixed place: the manager knows their order"}
+	}
+	nodes := []string{head}
+	for i := 0; i < g.Parts; i++ {
+		if n := placed[i]; n != "" && i != g.Head {
+			nodes = append(nodes, n)
+		}
+	}
+	sort.Strings(unplaced)
+	nodes = append(nodes, unplaced...)
+	return gangOrder{nodes: nodes, head: head}
 }

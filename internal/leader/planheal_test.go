@@ -43,7 +43,7 @@ func TestPickGangToHeal(t *testing.T) {
 	// First sight of an absent gang starts the clock and forms nothing: this
 	// pass is what keeps the loop from racing a manager that is present.
 	absent := map[string]time.Time{}
-	if _, _, ok := pickGangToHeal(specs, map[string]int{}, 4, absent, now); ok {
+	if _, _, ok := pickGangToHeal(specs, map[string]int{}, 4, absent, now, nil); ok {
 		t.Fatal("a gang must not be formed on the pass that first notices it")
 	}
 	if _, started := absent["g0"]; !started {
@@ -51,12 +51,12 @@ func TestPickGangToHeal(t *testing.T) {
 	}
 
 	// Still inside the window: the manager's chance is not over.
-	if _, _, ok := pickGangToHeal(specs, map[string]int{}, 4, absent, now.Add(healAfter-time.Second)); ok {
+	if _, _, ok := pickGangToHeal(specs, map[string]int{}, 4, absent, now.Add(healAfter-time.Second), nil); ok {
 		t.Error("formed before healAfter — this would fight a working manager")
 	}
 
 	// Past it, with the workers present: form it.
-	g, id, ok := pickGangToHeal(specs, map[string]int{}, 2, absent, now.Add(healAfter+time.Second))
+	g, id, ok := pickGangToHeal(specs, map[string]int{}, 2, absent, now.Add(healAfter+time.Second), nil)
 	if !ok {
 		t.Fatal("an absent gang with enough free workers must be formed once the window passes")
 	}
@@ -65,14 +65,14 @@ func TestPickGangToHeal(t *testing.T) {
 	}
 
 	// Not enough workers: wait, do not form a gang that cannot run.
-	if _, _, ok := pickGangToHeal(specs, map[string]int{}, 1, absent, now.Add(healAfter+time.Second)); ok {
+	if _, _, ok := pickGangToHeal(specs, map[string]int{}, 1, absent, now.Add(healAfter+time.Second), nil); ok {
 		t.Error("formed a two-part gang with one free worker")
 	}
 
 	// A gang missing ONE part is not this loop's business — re-creating it
 	// would take down the part still serving.
 	partial := map[string]int{"g0": 1}
-	if _, _, ok := pickGangToHeal(specs, partial, 4, absent, now.Add(2*healAfter)); ok {
+	if _, _, ok := pickGangToHeal(specs, partial, 4, absent, now.Add(2*healAfter), nil); ok {
 		t.Error("healed a gang that still holds a part: that tears down what serves")
 	}
 	if _, still := absent["g0"]; still {
@@ -82,7 +82,7 @@ func TestPickGangToHeal(t *testing.T) {
 	// A whole gang is left alone, and its clock never starts.
 	whole := map[string]int{"g0": 2}
 	fresh := map[string]time.Time{}
-	if _, _, ok := pickGangToHeal(specs, whole, 4, fresh, now); ok {
+	if _, _, ok := pickGangToHeal(specs, whole, 4, fresh, now, nil); ok {
 		t.Error("healed a gang that is already formed")
 	}
 	if len(fresh) != 0 {
@@ -97,7 +97,7 @@ func TestHealFormsOneGangPerPass(t *testing.T) {
 	specs := []planGang{{ID: "g0", Parts: 2}, {ID: "g1", Parts: 2}}
 	absent := map[string]time.Time{"g0": now.Add(-2 * healAfter), "g1": now.Add(-2 * healAfter)}
 
-	_, id, ok := pickGangToHeal(specs, map[string]int{}, 4, absent, now)
+	_, id, ok := pickGangToHeal(specs, map[string]int{}, 4, absent, now, nil)
 	if !ok || id != "g0" {
 		t.Fatalf("first pass must form g0, got %q ok=%v", id, ok)
 	}
@@ -113,12 +113,12 @@ func TestHealUsesTheDefaultGangID(t *testing.T) {
 	now := time.Now()
 	specs := []planGang{{ID: "", Parts: 2}}
 	absent := map[string]time.Time{}
-	pickGangToHeal(specs, map[string]int{}, 2, absent, now)
+	pickGangToHeal(specs, map[string]int{}, 2, absent, now, nil)
 	if _, ok := absent[defaultGangIDForTest()]; !ok {
 		t.Fatalf("an unnamed gang must be tracked under the default id, got %v", absent)
 	}
 	// Rows stored under the default id count as that gang being present.
-	if _, _, ok := pickGangToHeal(specs, map[string]int{defaultGangIDForTest(): 2}, 2, absent, now.Add(2*healAfter)); ok {
+	if _, _, ok := pickGangToHeal(specs, map[string]int{defaultGangIDForTest(): 2}, 2, absent, now.Add(2*healAfter), nil); ok {
 		t.Error("an unnamed gang that is already formed must be left alone")
 	}
 }
