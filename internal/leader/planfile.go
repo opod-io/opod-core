@@ -118,7 +118,8 @@ func (s *Server) StartPlanWatcher(ctx context.Context) {
 				ID string `json:"id"`
 				// Head is the node the plan puts the coordinator on; the part
 				// on it is the gang's head, else the first part (the
-				// manager's rule). Parts are read for that node only.
+				// manager's rule). A part's node also places a worker that
+				// states only the node it runs on (OPOD_GANG_PART "<gang>/@<node>").
 				Head  string `json:"head"`
 				Parts []struct {
 					Node string `json:"node"`
@@ -161,14 +162,15 @@ func (s *Server) StartPlanWatcher(ctx context.Context) {
 			if len(g.Parts) == 0 || g.Parked {
 				continue // a gang with no parts, or parked, is not a gang to form
 			}
-			head := 0
+			head := -1
+			nodes := make([]string, len(g.Parts))
 			for i, part := range g.Parts {
-				if g.Head != "" && part.Node == g.Head {
+				nodes[i] = part.Node
+				if head < 0 && g.Head != "" && part.Node == g.Head {
 					head = i
-					break
 				}
 			}
-			gangs = append(gangs, planGang{ID: g.ID, Parts: len(g.Parts), Head: head,
+			gangs = append(gangs, planGang{ID: g.ID, Parts: len(g.Parts), Head: max(head, 0), Nodes: nodes,
 				TP: g.Parallelism.Tensor, PP: g.Parallelism.Pipeline, Devices: g.DevicesPerPart, Flags: g.Flags, Expert: g.Parallelism.Expert})
 		}
 		s.plan.revision, s.plan.modelID, s.plan.adapters, s.plan.gangs = doc.Revision, doc.Model.ID, names, gangs

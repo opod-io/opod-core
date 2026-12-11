@@ -52,8 +52,8 @@ type Capabilities struct {
 	// published nothing, whatever the worker was told.
 	KVEvents bool `json:"KVEvents,omitempty"`
 	// GangPart (feature gang_part_place, PLAN T33.15) is OPOD_GANG_PART: the
-	// place in a gang a manager rendered this worker for, "<gang>/<index>" or
-	// "<gang>/*" (a part with no fixed place). The leader's heal forms the gang
+	// place in a gang a manager rendered this worker for: "<gang>/<index>",
+	// "<gang>/@<node>" (the plan's part on that node) or "<gang>/*". The leader's heal forms the gang
 	// in the plan's order from it, with the plan's head as the coordinator.
 	GangPart string `json:"GangPart,omitempty"`
 	// GivenDevices (feature worker_devices) is the accelerators this worker

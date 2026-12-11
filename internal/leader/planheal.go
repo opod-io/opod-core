@@ -65,9 +65,12 @@ package leader
 //     both to the RAM order, but a tensor_split is positional and the head
 //     holds the KV cache: on the design-partner cell (2026-12-07) a heal put the
 //     coordinator on an 8 GB card with a 16 GB card's share and it ran out of
-//     memory. When the workers state places, the heal waits until every part
-//     has one, and leaves the gang to the manager when the order cannot be
-//     known (a tensor_split over parts with no fixed place).
+//     memory. A rank the scheduler placed states the node it runs on instead
+//     ("<gang>/@<node>"), which is the plan's part on that node. When the
+//     workers state places, the heal waits until every part has one, and
+//     leaves the gang to the manager when the order cannot be known (a
+//     tensor_split over parts with no place: "<gang>/*", or a node the plan
+//     puts several parts on).
 
 import (
 	"context"
@@ -200,7 +203,8 @@ func gangID(g planGang) string {
 type planGang struct {
 	ID      string
 	Parts   int
-	Head    int // the index of the part the plan makes the head (0 unless the plan names one)
+	Head    int      // the index of the part the plan makes the head (0 unless the plan names one)
+	Nodes   []string // each part's node in the plan, by index ("" = not named)
 	TP      int
 	PP      int
 	Devices int
@@ -375,6 +379,23 @@ type gangOrder struct {
 	wait  string
 }
 
+// partOnNode is the index of the one part the plan puts on node, or
+// GangPartAny when it puts none or several there (the node alone does not say
+// which part a worker is).
+func partOnNode(g planGang, node string) int {
+	idx := nodeapi.GangPartAny
+	for i, n := range g.Nodes {
+		if n != node {
+			continue
+		}
+		if idx != nodeapi.GangPartAny {
+			return nodeapi.GangPartAny
+		}
+		idx = i
+	}
+	return idx
+}
+
 // orderGang reads the places the free workers state for g (OPOD_GANG_PART).
 func orderGang(g planGang, workers []store.Node) gangOrder {
 	id := gangID(g)
@@ -385,9 +406,12 @@ func orderGang(g planGang, workers []store.Node) gangOrder {
 		if err != nil || caps.GangPart == "" {
 			continue
 		}
-		gang, idx, ok := nodeapi.ParseGangPart(caps.GangPart)
+		gang, idx, node, ok := nodeapi.ParseGangPart(caps.GangPart)
 		if !ok {
 			continue
+		}
+		if node != "" {
+			idx = partOnNode(g, node)
 		}
 		if gang == "" {
 			gang = store.DefaultGangID

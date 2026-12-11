@@ -641,8 +641,8 @@ func gangPartFromEnv(raw string) string {
 	if part == "" {
 		return ""
 	}
-	if _, _, ok := nodeapi.ParseGangPart(part); !ok {
-		warn("OPOD_GANG_PART %q is not <gang>/<index> or <gang>/* — this worker states no place in its gang", part)
+	if _, _, _, ok := nodeapi.ParseGangPart(part); !ok {
+		warn("OPOD_GANG_PART %q is not <gang>/<index>, <gang>/@<node> or <gang>/* — this worker states no place in its gang", part)
 		return ""
 	}
 	return part

@@ -67,6 +67,13 @@ func TestTheHealNamesTheGangsPartsInThePlansOrder(t *testing.T) {
 		{"a positional split over parts with no fixed place", planGang{ID: "g0", Parts: 2, Flags: map[string]string{"tensor_split": "16,8"}},
 			[]store.Node{placedWorker(t, "n_h", "g0/0"), placedWorker(t, "n_r", "g0/*")},
 			nil, "", "by position"},
+		// An LWS rank knows its node once it runs: the plan's part on that node.
+		{"an LWS gang with a split: the rank is the part on its node", planGang{ID: "g0", Parts: 3, Head: 1, Nodes: []string{"node-a", "node-b", "node-c"}, Flags: map[string]string{"tensor_split": "8,16,8"}},
+			[]store.Node{placedWorker(t, "n_r2", "g0/@node-c"), placedWorker(t, "n_h", "g0/1"), placedWorker(t, "n_r1", "g0/@node-a")},
+			[]string{"n_h", "n_r1", "n_r2"}, "n_h", ""},
+		{"a node the plan puts two parts on does not say which", planGang{ID: "g0", Parts: 3, Nodes: []string{"node-a", "node-b", "node-b"}, Flags: map[string]string{"tensor_split": "8,8,8"}},
+			[]store.Node{placedWorker(t, "n_h", "g0/0"), placedWorker(t, "n_x", "g0/@node-b"), placedWorker(t, "n_y", "g0/@node-b")},
+			nil, "", "by position"},
 		{"the default gang's id may be left out", planGang{Parts: 2},
 			[]store.Node{placedWorker(t, "n_b", "/1"), placedWorker(t, "n_a", store.DefaultGangID+"/0")},
 			[]string{"n_a", "n_b"}, "n_a", ""},
@@ -111,20 +118,25 @@ func TestPlanWatcherReadsTheGangsHead(t *testing.T) {
 	if len(specs) != 2 || specs[0].Head != 1 || specs[1].Head != 0 {
 		t.Fatalf("heads read %+v, want g0 on part 1 and g1 on its first part", specs)
 	}
+	if !reflect.DeepEqual(specs[0].Nodes, []string{"node-b", "node-c", "node-d"}) {
+		t.Fatalf("part nodes read %v", specs[0].Nodes)
+	}
 }
 
 func TestParseGangPart(t *testing.T) {
 	for in, want := range map[string]struct {
 		gang string
 		idx  int
+		node string
 		ok   bool
 	}{
-		"g0/0": {"g0", 0, true}, "g0/12": {"g0", 12, true}, "g0/*": {"g0", nodeapi.GangPartAny, true}, "/1": {"", 1, true},
-		"g0": {}, "g0/": {}, "g0/-1": {}, "g0/01": {}, "g0/x": {},
+		"g0/0": {"g0", 0, "", true}, "g0/12": {"g0", 12, "", true}, "g0/*": {"g0", nodeapi.GangPartAny, "", true}, "/1": {"", 1, "", true},
+		"g0/@node-b": {"g0", nodeapi.GangPartAny, "node-b", true},
+		"g0":         {}, "g0/": {}, "g0/-1": {}, "g0/01": {}, "g0/x": {}, "g0/@": {}, "a/b/1": {},
 	} {
-		gang, idx, ok := nodeapi.ParseGangPart(in)
-		if ok != want.ok || gang != want.gang || idx != want.idx {
-			t.Errorf("%q: %q %d %v", in, gang, idx, ok)
+		gang, idx, node, ok := nodeapi.ParseGangPart(in)
+		if ok != want.ok || gang != want.gang || idx != want.idx || node != want.node {
+			t.Errorf("%q: %q %d %q %v", in, gang, idx, node, ok)
 		}
 	}
 }

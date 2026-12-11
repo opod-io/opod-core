@@ -922,8 +922,9 @@ does push, in exactly these cases: `opod model add <id> --node a,b` (pull + warm
 `model move`, `/admin/v1/models/{id}/load|unload`, the adapter routes, gang formation, and
 `planheal` re-forming a gang its mounted plan declares (`internal/leader/planheal.go`,
 feature `plan_heal_gangs`). That heal names the parts in the plan's order with the plan's head as the coordinator
-when the workers state their place (`OPOD_GANG_PART`, feature `gang_part_place`), and waits until every part has;
-a positional `tensor_split` over parts with no fixed place is left to the manager. `desired_placements` is what
+when the workers state their place (`OPOD_GANG_PART`: an index, or the node a scheduler-placed rank runs on; feature
+`gang_part_place`), and waits until every part has; a positional `tensor_split` over parts with no known place is left
+to the manager. `desired_placements` is what
 makes a load survive a restart.
 What the leader does *not* do is decide **on its own** that capacity should change — no
 replica is added, nothing is rebalanced.
