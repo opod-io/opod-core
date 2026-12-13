@@ -9,6 +9,16 @@ the last section.
 
 - **Anthropic `/v1/messages` takes the chat body cap (T10.25).** It and `/v1/messages/count_tokens` were capped at 1 MiB
   where the same request as chat takes 32 MiB (`max_body_bytes`), so a Messages request with one base64 image was a `413`.
+- **A start that gives nothing is not a served start (T10.26).** A stream that closed before its first event was routed
+  as an answer: the caller got an empty `200`, the worker was recorded healthy and the session pinned to it. The next
+  worker is now asked, as for a stream that broke. A caller that leaves before the first event ends the routing, and its
+  usage row says `cancelled`, as one that leaves later does.
+- **A request's own error is no strike against its worker (T10.29).** With the placement breaker on, an engine `400` or
+  `413` for the request, or a caller that left, counted toward parking the worker; on chat, embeddings and rerank alike.
+- **Only an answer that ended whole is a latency sample (T10.30)**, for the latency fallback and `sort: throughput` as
+  for the slow-worker rank.
+- **Anthropic `/v1/messages` takes the chat body cap (T10.25).** It and `/v1/messages/count_tokens` were capped at 1 MiB
+  where the same request as chat takes 32 MiB (`max_body_bytes`), so a Messages request with one base64 image was a `413`.
 - **A leader re-forms a gang in the plan's order, on the plan's head (T33.15).** The leader's own heal sent a gang
   create with no nodes and no head, so the parts were ordered by memory. A `tensor_split` is positional and the head holds
   the KV cache, so a heal could put the coordinator on an 8 GB card with a 16 GB card's share, which ran out of memory. A

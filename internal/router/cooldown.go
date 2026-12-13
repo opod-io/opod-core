@@ -1,9 +1,12 @@
 package router
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/opod-io/opod-core/internal/engines"
 	"github.com/opod-io/opod-core/internal/metrics"
 )
 
@@ -96,6 +99,36 @@ func (r *Router) CooldownUntil(nodeID string) time.Time {
 		return time.Time{}
 	}
 	return until
+}
+
+// recordAttempt is the one rule for what an attempt says about its worker's
+// health, for every path that dispatches (chat, embeddings, rerank). Success
+// clears the worker; a failure counts against it — unless the failure is the
+// REQUEST's, not the worker's: a capability the engine refused
+// (engines.ErrUnsupportedRequest), a status the engine gave the request itself
+// (engines.ClientStatus: a 400 for an over-long prompt, a 413), or a caller that
+// left or ran out of time (ctx done). Counting those would let one client that
+// keeps sending bad requests park a healthy worker in cooldown for everyone
+// (review findings 2026-10-05 and 2026-12-13, PLAN T10.29).
+func (r *Router) recordAttempt(ctx context.Context, nodeID string, err error) {
+	if err == nil {
+		r.recordOutcome(nodeID, true)
+		return
+	}
+	if requestsOwnFailure(ctx, err) {
+		return
+	}
+	r.recordOutcome(nodeID, false)
+}
+
+// requestsOwnFailure says whether err is the request's doing rather than the
+// worker's (recordAttempt).
+func requestsOwnFailure(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, engines.ErrUnsupportedRequest) {
+		return true
+	}
+	_, client := engines.ClientStatus(err)
+	return client
 }
 
 // recordOutcome notes the success/failure of an engine call from a

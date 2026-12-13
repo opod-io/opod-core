@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/opod-io/opod-core/internal/engines"
@@ -209,7 +210,7 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			if err == nil {
 				inner = s
 				streamCancel = thisCancel
-				r.recordOutcome(nodeID, true)
+				r.recordAttempt(ctx, nodeID, nil)
 				// Pin (user, model)→node now that the call has succeeded, so
 				// the next turn reuses this node's KV cache.
 				r.rememberSticky(ctx, candidate, nodeID)
@@ -218,20 +219,23 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			}
 			thisCancel()
 			r.decInflight(nodeID, candidate)
-			// A capability refusal is the REQUEST's shape, not the worker's
-			// health: the same worker serves every other request perfectly.
-			// Counting it would let a client that keeps sending `tools` park
-			// a healthy node in cooldown for all traffic (review finding,
-			// 2026-10-05).
-			if !errors.Is(err, engines.ErrUnsupportedRequest) {
-				r.recordOutcome(nodeID, false)
-			}
+			// A failure that is the REQUEST's — a capability refusal, the
+			// engine's 4xx for this request, a caller that left — is not the
+			// worker's health (recordAttempt).
+			r.recordAttempt(ctx, nodeID, err)
 			lastErr = err
 		}
 		if inner == nil {
 			attemptSpan.SetStatus(codes.Error, "engine.Chat returned synchronously")
 			attemptSpan.RecordError(lastErr)
 			attemptSpan.End()
+			if ctx.Err() != nil {
+				// The caller left or ran out of time: nothing is asked of
+				// another worker or model on its behalf.
+				span.SetStatus(codes.Error, "caller gone before the first event")
+				span.End()
+				return nil, lastErr
+			}
 			if i == 0 && primaryErr == nil {
 				primaryErr = failedOn(nodeID, lastErr) // the caller's message names the worker this error came from
 			}
@@ -315,10 +319,12 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			if completionTokens == 0 {
 				completionTokens = tokenCount
 			}
-			r.latency.record(servedModel, time.Since(attemptStart), completionTokens)
-			// This worker's own latency against its siblings' (slow.go):
-			// only an answer that ended whole is a sample.
+			// Only an answer that ended whole is a sample — of the model's
+			// latency (reorderByLatency, `sort: throughput`) and of this
+			// worker's own against its siblings' (slow.go). A worker that cuts
+			// answers short must not look fast (PLAN T10.30).
 			if !broken {
+				r.latency.record(servedModel, time.Since(attemptStart), completionTokens)
 				var gap time.Duration
 				if tokenCount >= 2 {
 					gap = lastText.Sub(firstText) / time.Duration(tokenCount-1)
@@ -354,11 +360,10 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 
 // firstEvent waits for a stream's first event, so the router can still act on
 // a stream that broke before anything of the answer existed. It returns that
-// event (nil when the stream closed with none, or ctx ended first — the
-// caller's own loop then sees the same thing), or an
-// engines.BrokeBeforeFirstEventError when the first thing the stream produced
-// was a transport break (engines.ErrStreamBroken): the engine answered 200
-// and the connection dropped. That request reached no caller and is asked of
+// event; an engines.BrokeBeforeFirstEventError when the first thing the stream
+// produced was a transport break (engines.ErrStreamBroken: the engine answered
+// 200 and the connection dropped) or the stream closed with no event at all;
+// or ctx's error when the caller left first. That request reached no caller and is asked of
 // another worker or gang (tryNextWorker), as a head that could not be dialled
 // is (design-partner cell, 2026-10-11: a gang head being replaced answered 200
 // and cut the stream; the client got a 502 while a sibling gang served).
@@ -370,13 +375,24 @@ func firstEvent(ctx context.Context, s <-chan engines.StreamEvent) (*engines.Str
 	select {
 	case ev, open := <-s:
 		if !open {
-			return nil, nil
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("wait for the first event: %w", err)
+			}
+			return nil, &engines.BrokeBeforeFirstEventError{Err: engines.StreamBroken("", errStreamClosedEmpty)}
 		}
 		if ev.Err != nil && errors.Is(ev.Err, engines.ErrStreamBroken) && ctx.Err() == nil {
 			return nil, &engines.BrokeBeforeFirstEventError{Err: ev.Err}
 		}
 		return &ev, nil
 	case <-ctx.Done():
-		return nil, nil
+		return nil, fmt.Errorf("wait for the first event: %w", ctx.Err())
 	}
 }
+
+// errStreamClosedEmpty is a stream that closed without a single event — not
+// even its end. The engine answered and then gave nothing; to the caller that
+// is no answer, so it is a start that broke before its first event and the
+// next worker is asked (PLAN T10.26). It used to read as a served start: the
+// worker was recorded healthy, the session pinned to it, and the caller got an
+// empty 200.
+var errStreamClosedEmpty = errors.New("the stream closed with no event")

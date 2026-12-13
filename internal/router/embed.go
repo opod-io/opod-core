@@ -162,7 +162,7 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 			r.incInflight(nodeID, candidate)
 			err := call.do(attemptCtx, eng, attemptModel)
 			r.decInflight(nodeID, candidate)
-			r.recordOutcome(nodeID, err == nil)
+			r.recordAttempt(ctx, nodeID, err)
 			if err == nil {
 				// Pin (user, model)→node on success — same as Chat.
 				r.rememberSticky(ctx, candidate, nodeID)

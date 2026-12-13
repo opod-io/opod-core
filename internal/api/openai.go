@@ -387,7 +387,12 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 	start := arrivalOf(r.Context())
 	stream, err := h.Engine.Chat(ctx, engineReq)
 	if err != nil {
-		h.recordUsage(r.Context(), OpChat, requested, nil, time.Since(start), "error")
+		// A caller that left before the first event is "cancelled", as it is
+		// after one (unfinishedOutcome); nobody is left to read an answer.
+		h.recordUsage(r.Context(), OpChat, requested, nil, time.Since(start), unfinishedOutcome(r.Context()))
+		if r.Context().Err() != nil {
+			return
+		}
 		// A field the ENGINE cannot honour: the caller must see which one, and
 		// a 400 is the honest status — nothing upstream failed (T10.8).
 		var unsup *engines.UnsupportedRequestError
