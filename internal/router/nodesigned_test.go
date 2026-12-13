@@ -2,13 +2,13 @@ package router
 
 // The leader's REQUEST PATH to a worker authenticates as the node.
 //
-// Every leader→worker call in the scheduler signs (auth.SignRequest) and sends
-// the bearer header only for the transition. The router's client did not: it
-// put the worker token in an Authorization header and nothing else, so a worker
-// configured HMAC-only (OPOD_REJECT_BEARER=1) answered
-// `401 unauthorized (HMAC required; bearer disabled)` to every completion —
-// found on the design-partner cell on 2026-09-21, after the same switch had
-// already been found to break the worker's model load (core T10.7).
+// Every leader→worker call signs (auth.SignRequest) and sends no token: the
+// worker's API is plain HTTP inside the cluster and accepts the signature only
+// (T10.24). The router's client once put the worker token in an Authorization
+// header and nothing else, so a worker configured HMAC-only answered 401 to
+// every completion — found on the design-partner cell on 2026-09-21. Until
+// T10.24 every call also sent the token as a bearer "for one transition
+// release", in clear text on every request.
 
 import (
 	"context"
@@ -26,8 +26,7 @@ func TestTheRouterSignsItsCallsToAWorker(t *testing.T) {
 	// a tripwire that learns to ignore test fixtures stops being a tripwire.
 	const nodeID, token = "n_worker1", "worker-token-for-test"
 	var gotHeader, gotBearer string
-	// A worker that accepts ONLY the signature, the way OPOD_REJECT_BEARER=1
-	// makes it.
+	// A worker accepts ONLY the signature.
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotHeader = r.Header.Get(auth.HMACHeader)
 		gotBearer = r.Header.Get("Authorization")
@@ -48,7 +47,7 @@ func TestTheRouterSignsItsCallsToAWorker(t *testing.T) {
 	if gotHeader == "" {
 		t.Error("the router sent no " + auth.HMACHeader + " header — an HMAC-only worker refuses every request")
 	}
-	if !strings.HasPrefix(gotBearer, "Bearer ") {
-		t.Errorf("the transition bearer header is still sent for one release, got %q", gotBearer)
+	if gotBearer != "" {
+		t.Errorf("the worker token crossed the wire as %q; a signed call carries no Authorization header", gotBearer)
 	}
 }

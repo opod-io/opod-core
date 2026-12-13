@@ -330,7 +330,6 @@ func (s *Server) callWorkerSleep(ctx context.Context, n *store.Node, action stri
 		addr = "http://" + addr
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(addr, "/")+"/v1/model/"+action, nil)
-	req.Header.Set("Authorization", "Bearer "+n.WorkerToken)
 	auth.SignRequest(req, n.ID, n.WorkerToken)
 	resp, err := s.workerHTTP().Do(req)
 	if err != nil {

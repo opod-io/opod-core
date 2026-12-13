@@ -51,7 +51,6 @@ func (o *Orchestrator) startOnWorker(ctx context.Context, node store.Node, spec 
 	url := workerURL(node.Address) + "/v1/process/start"
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken) // transition; HMAC below is the real auth
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.HTTP.Do(req)
 	if err != nil {
@@ -167,7 +166,6 @@ func (o *Orchestrator) awaitWorkerReady(ctx context.Context, node store.Node, sp
 func (o *Orchestrator) callWorkerGet(ctx context.Context, node store.Node, processID string) (*agent.ProcessInfo, error) {
 	url := workerURL(node.Address) + "/v1/process/get?id=" + processID
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken)
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.HTTP.Do(req)
 	if err != nil {
@@ -220,7 +218,6 @@ func (o *Orchestrator) stopOrphanShardProcs(ctx context.Context, entry models.En
 func (o *Orchestrator) callWorkerList(ctx context.Context, node store.Node) ([]agent.ProcessInfo, error) {
 	url := workerURL(node.Address) + "/v1/process/list"
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken)
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.HTTP.Do(req)
 	if err != nil {
@@ -249,7 +246,6 @@ func (o *Orchestrator) callWorkerStop(ctx context.Context, node store.Node, proc
 	url := workerURL(node.Address) + "/v1/process/stop"
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken)
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.HTTP.Do(req)
 	if err != nil {
@@ -339,7 +335,6 @@ func (o *Orchestrator) callWorkerLoad(ctx context.Context, node store.Node, entr
 	url := workerURL(node.Address) + "/v1/model/load"
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken) // transition; HMAC below is the real auth
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.weightsHTTP().Do(req) // answers when the pull and the load are done — not a control call
 	if err != nil {
@@ -431,7 +426,6 @@ func (o *Orchestrator) callWorkerUnload(ctx context.Context, node store.Node, en
 	url := workerURL(node.Address) + "/v1/model/unload"
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken) // transition; HMAC below is the real auth
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.HTTP.Do(req)
 	if err != nil {
@@ -475,7 +469,6 @@ func (o *Orchestrator) callWorkerFetch(ctx context.Context, node store.Node, rep
 	body, _ := json.Marshal(nodeapi.FetchRequest{Repo: repo, File: file})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, workerURL(node.Address)+nodeapi.PathProcessFetch, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken) // transition; HMAC below is the real auth
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.weightsHTTP().Do(req)
 	if err != nil {

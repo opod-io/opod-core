@@ -124,7 +124,6 @@ func (o *Orchestrator) postWorker(ctx context.Context, node store.Node, path str
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken)
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.HTTP.Do(req)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opod-io/opod-core/internal/auth"
 	"github.com/opod-io/opod-core/internal/engines"
 )
 
@@ -38,7 +39,7 @@ func TestSleepRoutes(t *testing.T) {
 	defer ts.Close()
 	call := func(path string) (int, string) {
 		r, _ := http.NewRequest(http.MethodPost, ts.URL+path, nil)
-		r.Header.Set("Authorization", "Bearer "+token)
+		auth.SignRequest(r, "node-a", token)
 		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)

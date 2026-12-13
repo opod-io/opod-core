@@ -200,16 +200,12 @@ func MustNew(name, endpoint, apiKey string) Engine {
 
 // NodeSigned is a driver whose upstream is an opod WORKER rather than a plain
 // OpenAI server. A worker authenticates the caller as the NODE — an HMAC over
-// the method and path, keyed by the worker token (internal/auth) — so a leader
-// that merely put the token in an `Authorization: Bearer` header is refused by
-// a worker configured HMAC-only (OPOD_REJECT_BEARER=1). Every other
-// leader→worker call signs; the request path went through this client and did
-// not, which made the switch unusable for inference as well as for the load
-// (found on the design-partner cell, 2026-09-21).
-//
-// The driver still sends the bearer header for one transition release, exactly
-// as the scheduler's calls do: a worker's auth() prefers the signature
-// whenever it is present.
+// the method and path, keyed by the worker token (internal/auth) — and accepts
+// nothing else: a token sent as an `Authorization: Bearer` header is refused,
+// and is never sent, because the worker's API is plain HTTP inside the cluster
+// (T10.24). The request path once went through this client unsigned and every
+// completion to an HMAC-only worker was refused (design-partner cell,
+// 2026-09-21).
 type NodeSigned interface {
 	SignAsNode(nodeID, token string)
 }

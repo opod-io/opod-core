@@ -149,7 +149,6 @@ func (s *Server) fetchLoad(ctx context.Context, n *store.Node, interval time.Dur
 	if err != nil {
 		return engines.EngineLoad{}, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+n.WorkerToken)
 	auth.SignRequest(req, n.ID, n.WorkerToken)
 	resp, err := s.workerHTTP().Do(req)
 	if err != nil {

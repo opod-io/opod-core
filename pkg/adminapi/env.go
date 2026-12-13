@@ -61,7 +61,6 @@ const (
 	EnvAccelerator   = "OPOD_ACCELERATOR"
 	EnvEngineFlags   = "OPOD_ENGINE_FLAGS"
 	EnvAdapters      = "OPOD_ADAPTERS"
-	EnvRejectBearer  = "OPOD_REJECT_BEARER"
 	EnvKVEvents      = "OPOD_KV_EVENTS"
 	EnvSleepMode     = "OPOD_SLEEP_MODE"
 	EnvWorkerRole    = "OPOD_WORKER_ROLE"
@@ -140,7 +139,6 @@ var envTable = []EnvVar{
 	{Name: EnvAccelerator, Side: SideWorker, Doc: `the vendor the manager placed the worker on (nvidia | amd | intel | tt | none); unset = what the worker detects`},
 	{Name: EnvEngineFlags, Side: SideWorker, Doc: `JSON map of engine flags from the plan (tp, max_model_len, ctx, ngl, …)`},
 	{Name: EnvAdapters, Side: SideWorker, Since: "lora", Doc: `JSON list of LoRA adapters [{name, source, rank}] served as <model>:<name>`},
-	{Name: EnvRejectBearer, Side: SideWorker, Doc: `1 = the worker's API accepts HMAC only, never a bearer token`},
 	{Name: EnvKVEvents, Side: SideWorker, Since: "kv_block_events", Doc: `1 = vLLM or SGLang publishes its prefix-cache events on localhost and the worker reports block hashes on its heartbeat, so the leader can route by what a worker holds. On the head worker of a vLLM Ray or SGLang gang the leader starts the gang's engine with the publisher, and the head's blocks are scored for the gang`},
 	{Name: EnvSleepMode, Side: SideWorker, Since: "worker_sleep", Doc: `1 = vLLM starts with sleep mode on (the sleep autoscale tier)`},
 	{Name: EnvWorkerRole, Side: SideWorker, Since: "pd_roles", Doc: `prefill | decode for disaggregated serving; unset = a whole worker`},

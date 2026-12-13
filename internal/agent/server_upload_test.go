@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/opod-io/opod-core/internal/auth"
 )
 
 // TestFileUpload_RoundTrip exercises the upload happy path: stream bytes to
@@ -33,7 +35,7 @@ func TestFileUpload_RoundTrip(t *testing.T) {
 	// 1) Pre-upload check should 404
 	r, _ := http.NewRequestWithContext(context.Background(), http.MethodHead,
 		ts.URL+"/v1/process/file?name=hello.gguf&sha256="+hexSum, nil)
-	r.Header.Set("Authorization", "Bearer "+token)
+	auth.SignRequest(r, "node-a", token)
 	resp, err := http.DefaultClient.Do(r)
 	if err != nil {
 		t.Fatalf("pre-check: %v", err)
@@ -46,7 +48,7 @@ func TestFileUpload_RoundTrip(t *testing.T) {
 	// 2) Upload
 	up, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		ts.URL+"/v1/process/upload?name=hello.gguf&sha256="+hexSum, bytes.NewReader(body))
-	up.Header.Set("Authorization", "Bearer "+token)
+	auth.SignRequest(up, "node-a", token)
 	up.ContentLength = int64(len(body))
 	upResp, err := http.DefaultClient.Do(up)
 	if err != nil {
@@ -70,7 +72,7 @@ func TestFileUpload_RoundTrip(t *testing.T) {
 	// 4) Post-upload check should 200
 	r2, _ := http.NewRequestWithContext(context.Background(), http.MethodHead,
 		ts.URL+"/v1/process/file?name=hello.gguf&sha256="+hexSum, nil)
-	r2.Header.Set("Authorization", "Bearer "+token)
+	auth.SignRequest(r2, "node-a", token)
 	resp2, err := http.DefaultClient.Do(r2)
 	if err != nil {
 		t.Fatalf("post-check: %v", err)
@@ -101,7 +103,7 @@ func TestFileUpload_ShaMismatch(t *testing.T) {
 	up, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		ts.URL+"/v1/process/upload?name=bad.gguf&sha256="+wrongSum,
 		bytes.NewReader(body))
-	up.Header.Set("Authorization", "Bearer "+token)
+	auth.SignRequest(up, "node-a", token)
 	up.ContentLength = int64(len(body))
 	resp, err := http.DefaultClient.Do(up)
 	if err != nil {
@@ -134,7 +136,7 @@ func TestFileUpload_RejectPathEscape(t *testing.T) {
 	for _, bad := range []string{"../escape.gguf", "sub/dir.gguf", "..", "."} {
 		up, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
 			ts.URL+"/v1/process/upload?name="+bad+"&sha256=abc", nil)
-		up.Header.Set("Authorization", "Bearer "+token)
+		auth.SignRequest(up, "node-a", token)
 		resp, err := http.DefaultClient.Do(up)
 		if err != nil {
 			t.Fatalf("upload %q: %v", bad, err)

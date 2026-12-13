@@ -32,7 +32,11 @@ func TestRerankCrossesTheLeaderToWorkerHop(t *testing.T) {
 	workerSrv := httptest.NewServer(mux)
 	defer workerSrv.Close()
 
-	leaderSide := engines.MustNew("vllm", workerSrv.URL, "tok").(engines.RerankEngine)
+	// Built the way the router builds a worker's client (pick.go): signed as
+	// the node, never the token as a bearer (T10.24).
+	leader := engines.MustNew("vllm", workerSrv.URL, "")
+	leader.(engines.NodeSigned).SignAsNode("node-a", "tok")
+	leaderSide := leader.(engines.RerankEngine)
 	got, err := leaderSide.Rerank(context.Background(), engines.RerankRequest{Model: "m", Query: "q", Documents: []string{"a", "b"}})
 	if err != nil {
 		t.Fatal(err)

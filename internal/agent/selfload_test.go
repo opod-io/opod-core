@@ -5,9 +5,9 @@ package agent
 // The property under test is not "a model becomes resident" — the HTTP route
 // already had that. It is that the load happens with NO bearer token: the
 // container entrypoint used to POST this worker's own /v1/model/load with
-// `Authorization: Bearer $OPOD_JOIN_TOKEN`, and a shell cannot sign HMAC, so
-// RejectBearer (OPOD_REJECT_BEARER=1) refused the worker's own load and the
-// switch could never be turned on.
+// `Authorization: Bearer $OPOD_JOIN_TOKEN`, and a shell cannot sign HMAC, so a
+// worker that refused bearer tokens refused its own load. Since T10.24 every
+// worker refuses them.
 
 import (
 	"context"
@@ -80,12 +80,12 @@ func quickSelfLoad(t *testing.T) {
 	t.Cleanup(func() { selfLoadWait, selfLoadPoll, selfLoadRetry = wait, poll, retry })
 }
 
-// The load a worker performs on itself does not authenticate at all, so the
-// worker that refuses every bearer token still serves.
+// The load a worker performs on itself does not authenticate at all, so a
+// worker — which refuses every bearer token — still serves.
 func TestTheWorkerLoadsItsOwnModelWithBearerRefused(t *testing.T) {
 	quickSelfLoad(t)
 	eng := &loadStub{}
-	srv := &Server{Engine: eng, Token: "worker-token-for-test", RejectBearer: true, Aliases: &Aliases{}}
+	srv := &Server{Engine: eng, Token: "worker-token-for-test", Aliases: &Aliases{}}
 	srv.SelfLoad(context.Background(), LoadRequest{ID: "qwen2.5-0.5b-gguf", Repo: "org/repo", File: "m.gguf"})
 
 	pulls, loaded := eng.counts()

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opod-io/opod-core/internal/auth"
 	"github.com/opod-io/opod-core/internal/engines"
 )
 
@@ -109,7 +110,7 @@ func TestAdapters_RoutesAndEnv(t *testing.T) {
 	defer ts.Close()
 	call := func(method, path, body string) (int, string) {
 		r, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer sk")
+		auth.SignRequest(r, "node-a", "sk")
 		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)
@@ -188,7 +189,7 @@ func TestLiveAdapterTheLaunchCannotTakeIsRefused(t *testing.T) {
 		t.Cleanup(ts.Close)
 		return srv, func(body string) (int, string) {
 			r, _ := http.NewRequest("POST", ts.URL+"/v1/adapters/load", strings.NewReader(body))
-			r.Header.Set("Authorization", "Bearer sk")
+			auth.SignRequest(r, "node-a", "sk")
 			resp, err := http.DefaultClient.Do(r)
 			if err != nil {
 				t.Fatal(err)

@@ -18,13 +18,11 @@ import (
 // catalog). Until 2026-09-21 the container entrypoint acted on that by
 // POSTing the worker's OWN /v1/model/load over HTTP with
 // `Authorization: Bearer $OPOD_JOIN_TOKEN` — which made it the one caller of
-// that API that could not sign HMAC, because a shell cannot. So
-// OPOD_REJECT_BEARER=1, the switch that exists to close the transition path,
-// could never be turned on: the worker registered and then refused its own
-// load five times over ("unauthorized (HMAC required; bearer disabled)",
-// measured on the design-partner cell). The load is the worker's own work, so
-// it happens in the worker: no HTTP call, no token in an argument list, and
-// nothing left that authenticates with a bearer.
+// that API that could not sign HMAC, because a shell cannot, so a worker that
+// refused bearer tokens refused its own load five times over (measured on the
+// design-partner cell). The load is the worker's own work, so it happens in
+// the worker: no HTTP call, no token in an argument list. Since T10.24 the
+// worker's API accepts the signature only.
 
 // selfLoadWait is how long the worker waits for its engine to answer before
 // the first load attempt, and how often it asks. The engine in a worker

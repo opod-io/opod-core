@@ -555,7 +555,6 @@ func (s *Server) tokenizeOn(ctx context.Context, n *store.Node, req engines.Chat
 	}
 	hreq, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(addr, "/")+nodeapi.PathTokenize, bytes.NewReader(raw))
 	hreq.Header.Set("Content-Type", "application/json")
-	hreq.Header.Set("Authorization", "Bearer "+n.WorkerToken)
 	auth.SignRequest(hreq, n.ID, n.WorkerToken)
 	resp, err := s.workerHTTP().Do(hreq)
 	if err != nil {

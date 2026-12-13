@@ -115,8 +115,8 @@ func contractFeatures() map[string]bool {
 		// OPOD_LOAD_MODEL / _REPO / _FILE are read by `opod join`, which waits
 		// for its engine and loads in-process. Without this key the container
 		// image did it with `curl -H "Authorization: Bearer …"` against the
-		// worker's own API, so a manager must not set OPOD_REJECT_BEARER on a
-		// binary that lacks it: the worker would refuse its own load.
+		// worker's own API, which a worker that accepts signatures only
+		// (every worker since T10.24) refuses.
 		"self_load":  true,
 		"probe_port": true, // OPOD_PROBE_LISTEN: /healthz, /readyz, /loadz and /metrics on a second, always-plain listener, so a scraper or an autoscaler reads a number without the listener's certificate
 		// A worker may be identified by a CLIENT CERTIFICATE on the join path

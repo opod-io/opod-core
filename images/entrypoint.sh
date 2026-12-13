@@ -182,9 +182,9 @@ trap forward_stop TERM INT
 # join` itself, once its engine answers — see agent.SelfLoad (T10.7). This
 # script used to do it, by POSTing the worker's OWN /v1/model/load with
 # `Authorization: Bearer $OPOD_JOIN_TOKEN`: the one caller of that API that
-# could not sign HMAC, because a shell cannot, which is what made
-# OPOD_REJECT_BEARER=1 unusable — the worker registered and then refused its
-# own load five times over (measured on the design-partner cell, 2026-09-21).
+# could not sign HMAC, because a shell cannot, so a worker that refused bearer
+# tokens refused its own load five times over (measured on the design-partner
+# cell, 2026-09-21). A worker's API now accepts signatures only.
 # Nothing about a worker loading its own model needed HTTP or a token.
 
 # The worker is the join process; a vendor engine started above dies with the

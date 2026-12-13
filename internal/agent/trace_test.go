@@ -47,7 +47,8 @@ func TestTheLeadersTraceReachesTheEngineThroughTheWorker(t *testing.T) {
 	leaderCtx := trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
 		TraceID: tid, SpanID: sid, TraceFlags: trace.FlagsSampled}))
 	// The leader's side: the same client the router dials a worker with.
-	leaderSide := engines.MustNew("vllm", "http://"+addr, "tok")
+	leaderSide := engines.MustNew("vllm", "http://"+addr, "")
+	leaderSide.(engines.NodeSigned).SignAsNode("node-a", "tok") // as the router builds it (pick.go)
 	ch, err := leaderSide.Chat(leaderCtx, engines.ChatRequest{Model: "m", Stream: true, Messages: []engines.Message{{Role: "user", Content: "hi"}}})
 	if err != nil {
 		t.Fatal(err)

@@ -82,7 +82,6 @@ func (o *Orchestrator) ensureGGUFOnNode(ctx context.Context, node store.Node, lo
 		"sha256": {sum},
 	}.Encode()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodHead, checkURL, nil)
-	req.Header.Set("Authorization", "Bearer "+node.WorkerToken)
 	auth.SignRequest(req, node.ID, node.WorkerToken)
 	resp, err := o.HTTP.Do(req)
 	if err != nil {
@@ -128,10 +127,9 @@ func (o *Orchestrator) ensureGGUFOnNode(ctx context.Context, node store.Node, lo
 		"sha256": {sum},
 	}.Encode()
 	upReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, uploadURL, f)
-	upReq.Header.Set("Authorization", "Bearer "+node.WorkerToken)
-	// Sign like every other worker call (file check, process start/stop) so
-	// a worker running OPOD_REJECT_BEARER=1 accepts the upload. SignRequest
-	// signs method/path/ts only, so it doesn't consume the streamed body.
+	// Sign like every other worker call (file check, process start/stop): a
+	// worker accepts nothing else. SignRequest signs method/path/ts only, so
+	// it doesn't consume the streamed body.
 	auth.SignRequest(upReq, node.ID, node.WorkerToken)
 	upReq.Header.Set("Content-Type", "application/octet-stream")
 	upReq.ContentLength = stat.Size()

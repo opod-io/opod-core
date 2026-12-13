@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/opod-io/opod-core/internal/auth"
 	"github.com/opod-io/opod-core/pkg/nodeapi"
 )
 
@@ -45,7 +46,7 @@ func TestProcessFetchPullsIntoTheWorkersModelsDir(t *testing.T) {
 	ask := func(req nodeapi.FetchRequest) (int, nodeapi.FetchResponse, string) {
 		b, _ := json.Marshal(req)
 		r, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+nodeapi.PathProcessFetch, bytes.NewReader(b))
-		r.Header.Set("Authorization", "Bearer "+token)
+		auth.SignRequest(r, "node-a", token)
 		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)

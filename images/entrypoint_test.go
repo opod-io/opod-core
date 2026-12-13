@@ -14,8 +14,8 @@ import (
 // The load this script used to perform — `curl -X POST .../v1/model/load` with
 // a bearer token, and the load_body() that decided between a cached path and a
 // repo+file fetch — is now the worker's own work (T10.7): `opod join` calls
-// agent.SelfLoad, which cannot be refused by OPOD_REJECT_BEARER because it
-// does not authenticate at all. The pinned-version property that was tested
+// agent.SelfLoad, which a worker's signature-only API cannot refuse because
+// it does not authenticate at all. The pinned-version property that was tested
 // here against the shell moved with it, to
 // internal/agent/selfload_test.go:TestLoadBodyTakesTheCachedFileByPathUnlessTheVersionIsPinned.
 

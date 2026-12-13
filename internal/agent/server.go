@@ -12,7 +12,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -60,11 +59,10 @@ type Server struct {
 	// What `opod join` was told through the environment contract
 	// (config.Env), parsed once there and handed here — the server never
 	// reads the process environment itself.
-	EngineFlags  EngineFlags // OPOD_ENGINE_FLAGS, parsed (ParseEngineFlags)
-	Adapters     []Adapter   // OPOD_ADAPTERS, parsed (ParseAdapters); AdaptersErr says why a value was ignored
-	AdaptersErr  error
-	RejectBearer bool // OPOD_REJECT_BEARER: HMAC only on this API
-	SleepMode    bool // OPOD_SLEEP_MODE: vLLM starts with sleep mode on
+	EngineFlags EngineFlags // OPOD_ENGINE_FLAGS, parsed (ParseEngineFlags)
+	Adapters    []Adapter   // OPOD_ADAPTERS, parsed (ParseAdapters); AdaptersErr says why a value was ignored
+	AdaptersErr error
+	SleepMode   bool // OPOD_SLEEP_MODE: vLLM starts with sleep mode on
 	// KVEvents (OPOD_KV_EVENTS): vLLM publishes its prefix-cache events and
 	// the worker translates them into block hashes for its heartbeat. Blocks
 	// is where they accumulate; nil = the feature is off.
@@ -225,49 +223,31 @@ func (s *Server) drain(listen string) {
 	}
 }
 
-// auth gates every worker endpoint. Accepts either:
+// auth gates every worker endpoint: the caller must sign the request as the
+// node with this worker's token —
 //
-//	X-Opod-Auth: v=1,id=...,ts=...,sig=...   (preferred — HMAC, token never travels)
-//	Authorization: Bearer <token>             (transition mode — kept for one release)
+//	X-Opod-Auth: v=1,id=...,ts=...,sig=...
 //
-// HMAC is tried first when the header is present. If verification fails, the
-// request is rejected without falling through to bearer (catches active
-// attempts to downgrade). When only Authorization is present, we accept the
-// bearer for backwards compat — the user can disable that path by setting
-// OPOD_REJECT_BEARER=1 in the worker environment once they've confirmed
-// every leader is signing.
+// (internal/auth). The token itself never travels and is never accepted: the
+// worker's API is plain HTTP inside the cluster, so a token sent as a bearer
+// would cross the network in clear text on every call. The bearer fallback
+// this replaced was kept "for one transition release" in 2026-09; every
+// caller has signed since 2026-09-21 (PLAN T10.24).
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.Token == "" {
 			http.Error(w, "worker has no token configured", http.StatusUnauthorized)
 			return
 		}
-		if r.Header.Get(auth.HMACHeader) != "" {
-			// Worker only knows its own token, so the lookup ignores nodeID.
-			if _, err := auth.VerifyRequest(r, func(string) (string, error) {
-				return s.Token, nil
-			}); err != nil {
-				http.Error(w, "unauthorized (hmac): "+err.Error(), http.StatusUnauthorized)
-				return
-			}
-			next(w, r)
+		if r.Header.Get(auth.HMACHeader) == "" {
+			http.Error(w, "unauthorized: sign the request as the node ("+auth.HMACHeader+"); a bearer token is not accepted", http.StatusUnauthorized)
 			return
 		}
-		if s.RejectBearer {
-			http.Error(w, "unauthorized (HMAC required; bearer disabled)", http.StatusUnauthorized)
-			return
-		}
-		// Bearer fallback.
-		got := r.Header.Get("Authorization")
-		if strings.HasPrefix(got, "Bearer ") {
-			got = strings.TrimPrefix(got, "Bearer ")
-		}
-		// Constant-time compare so response timing can't leak how much of
-		// the token an attacker has guessed. s.Token is non-empty here (the
-		// empty case 401s at the top), so the length-leak on mismatched
-		// sizes reveals nothing useful.
-		if subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		// Worker only knows its own token, so the lookup ignores nodeID.
+		if _, err := auth.VerifyRequest(r, func(string) (string, error) {
+			return s.Token, nil
+		}); err != nil {
+			http.Error(w, "unauthorized (hmac): "+err.Error(), http.StatusUnauthorized)
 			return
 		}
 		next(w, r)

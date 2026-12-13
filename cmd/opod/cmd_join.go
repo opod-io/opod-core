@@ -305,17 +305,16 @@ func cmdJoin(args []string) {
 		ModelsDir: cfg.Storage.ModelsDir,
 		// llama.cpp runs on the CPU unless told to offload; the worker has to
 		// know whether it is holding a card to make that call.
-		Accelerated:  agent.AcceleratorPresent(caps, env.Accelerator),
-		Aliases:      aliases,
-		EngineFlags:  agent.ParseEngineFlags(env.EngineFlags),
-		Adapters:     adapters,
-		AdaptersErr:  adaptersErr,
-		RejectBearer: env.RejectBearer,
-		SleepMode:    env.SleepMode,
-		KVEvents:     env.KVEvents,
-		Blocks:       blocks,
-		HFToken:      env.HFToken,
-		HFEndpoint:   env.HFEndpoint,
+		Accelerated: agent.AcceleratorPresent(caps, env.Accelerator),
+		Aliases:     aliases,
+		EngineFlags: agent.ParseEngineFlags(env.EngineFlags),
+		Adapters:    adapters,
+		AdaptersErr: adaptersErr,
+		SleepMode:   env.SleepMode,
+		KVEvents:    env.KVEvents,
+		Blocks:      blocks,
+		HFToken:     env.HFToken,
+		HFEndpoint:  env.HFEndpoint,
 		// R15.16: the version this worker serves, pinned by the manager.
 		ModelRevision: env.ModelRevision,
 		ModelSHA256:   env.ModelSHA256,
@@ -369,8 +368,8 @@ func cmdJoin(args []string) {
 	// by the worker itself once its engine answers. The container entrypoint
 	// used to do it with `curl -H "Authorization: Bearer $OPOD_JOIN_TOKEN"`
 	// against this process's own API — the one caller of /v1/model/load that
-	// could not sign HMAC, because a shell cannot, which is what made
-	// OPOD_REJECT_BEARER=1 unusable. Nothing about the load needed HTTP.
+	// could not sign HMAC, because a shell cannot, and so the one thing that
+	// kept the bearer path open. Nothing about the load needed HTTP.
 	if req, ok := selfLoadRequest(cfg, srv); ok {
 		go srv.SelfLoad(ctx, req)
 	}

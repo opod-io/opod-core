@@ -38,7 +38,7 @@ func TestSleepTierPlacementsAndReadyz(t *testing.T) {
 	// a fake worker agent: sleep → 200, resume → 501 (engine without sleep mode)
 	var seenAuth string
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenAuth = r.Header.Get("Authorization")
+		seenAuth = r.Header.Get("Authorization") + "|sig=" + r.Header.Get("X-Opod-Auth") // signed, no token (T10.24)
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/model/sleep":
@@ -98,7 +98,7 @@ func TestSleepTierPlacementsAndReadyz(t *testing.T) {
 		r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/nodes/w1/"+action, nil))
 		return rec.Code, rec.Body.String()
 	}
-	if code, body := call("sleep"); code != 200 || !strings.Contains(body, "sleeping") || seenAuth != "Bearer wtok" {
+	if code, body := call("sleep"); code != 200 || !strings.Contains(body, "sleeping") || !strings.HasPrefix(seenAuth, "|sig=v=1,id=w1,") {
 		t.Fatalf("sleep proxy: %d %s auth=%q", code, body, seenAuth)
 	}
 	if code, body := call("resume"); code != http.StatusNotImplemented || !strings.Contains(body, "unsupported") {

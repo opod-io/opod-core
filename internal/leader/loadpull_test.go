@@ -58,7 +58,8 @@ func TestThePullerFetchesASignedSampleAndMarksA404(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		gotAuth, gotQuery = r.Header.Get("Authorization"), r.URL.RawQuery
+		// Signed as the node, and the token never sent (T10.24).
+		gotAuth, gotQuery = r.Header.Get("Authorization")+"|sig="+r.Header.Get("X-Opod-Auth"), r.URL.RawQuery
 		_ = json.NewEncoder(w).Encode(engines.EngineLoad{KVUsedPct: 55, QueueDepth: 2, SampledAtMs: stamp})
 	}))
 	defer worker.Close()
@@ -69,7 +70,7 @@ func TestThePullerFetchesASignedSampleAndMarksA404(t *testing.T) {
 	if !pulls || !fresh || smp.QueueDepth != 2 || smp.at.UnixMilli() != stamp {
 		t.Fatalf("pulled %+v pulls=%v fresh=%v", smp, pulls, fresh)
 	}
-	if gotAuth != "Bearer tok" || !strings.Contains(gotQuery, "maxAgeMs=500") {
+	if !strings.HasPrefix(gotAuth, "|sig=v=1,id=wp,") || !strings.Contains(gotQuery, "maxAgeMs=500") {
 		t.Fatalf("request auth %q query %q", gotAuth, gotQuery)
 	}
 

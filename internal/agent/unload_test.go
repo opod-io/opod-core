@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opod-io/opod-core/internal/auth"
 	"github.com/opod-io/opod-core/internal/engines"
 	_ "github.com/opod-io/opod-core/internal/engines/ollama" // the registry's native-name rule for "ollama"
 )
@@ -118,7 +119,7 @@ func unloadServer(t *testing.T, srv *Server) func(body string) (int, string) {
 			path, body = "/v1/model/load", strings.TrimPrefix(body, "load:")
 		}
 		r, _ := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader([]byte(body)))
-		r.Header.Set("Authorization", "Bearer sk-test")
+		auth.SignRequest(r, "node-a", "sk-test")
 		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)
