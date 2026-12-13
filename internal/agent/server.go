@@ -179,6 +179,12 @@ func (s *Server) serve(ctx context.Context, ln net.Listener, h http.Handler) err
 	s.http = &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 30 * time.Second,
+		// A keep-alive connection nobody uses is closed (PLAN T10.32). Longer
+		// than every caller's own idle timeout (90 s at most: Go's default
+		// transport, httpsafe; the router's pool keeps 2 s), so a caller never
+		// reuses a connection this server has just closed — a POST that met
+		// that race would not be retried.
+		IdleTimeout: 2 * time.Minute,
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.http.Serve(ln) }()

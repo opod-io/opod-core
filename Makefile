@@ -60,7 +60,7 @@ integration: fmt-check lint test build
 	@echo "✔ binary smoke OK"
 	@echo
 	@echo "==== drift tests ===="
-	@go test -run "TestDocs|TestCatalog|TestVersion" ./cmd/opod/ | tail -3
+	@go test -run "TestDocs|TestCatalog|TestVersion" ./cmd/opod/
 	@echo
 	@echo "\033[1;32mINTEGRATION PASS\033[0m — safe to push."
 

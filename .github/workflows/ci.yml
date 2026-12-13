@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # release tags: the only runs that add the macOS leg below
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -37,8 +39,8 @@ jobs:
       - name: go vet
         run: go vet ./...
 
-      - name: go test
-        run: go test ./...
+      - name: go test (race detector)
+        run: go test -race ./...
 
       - name: go build
         run: go build -trimpath -o opod ./cmd/opod

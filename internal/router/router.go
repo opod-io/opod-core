@@ -255,6 +255,13 @@ func New(local engines.Engine, st store.Store) *Router {
 // to cut tail latency without the cost getting silly.
 const MaxHedgeReplicas = 3
 
+// The plain Set* methods below (hedging, the placement breaker, the heartbeat
+// age, the logger, the resolvers, the latency config) write fields that pick()
+// reads without a lock: call them while the router is built, before it serves
+// (leader.NewServer, the gateway role's setup). A setting that changes while
+// serving is an atomic (SetStickyTTL, for the policy file) or takes r.mu
+// (SetEngineDown); a new one of those follows that pattern (PLAN T10.32).
+
 // SetHedgeReplicas enables request hedging. When a request opts in
 // via Overrides.Hedge the router fires the call to the top-N
 // least-loaded workers concurrently and returns whichever responds

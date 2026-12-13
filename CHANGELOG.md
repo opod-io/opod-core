@@ -22,6 +22,24 @@ the last section.
   `413` for the request, or a caller that left, counted toward parking the worker; on chat, embeddings and rerank alike.
 - **Only an answer that ended whole is a latency sample (T10.30)**, for the latency fallback and `sort: throughput` as
   for the slow-worker rank.
+- **A worker closes keep-alive connections idle for 2 minutes (T10.32).** CI runs the tests under the race detector and
+  its macOS leg on release tags (T10.31).
+
+- **Anthropic `/v1/messages` takes the chat body cap (T10.25).** It and `/v1/messages/count_tokens` were capped at 1 MiB
+  where the same request as chat takes 32 MiB (`max_body_bytes`), so a Messages request with one base64 image was a `413`.
+- **A start that gives nothing is not a served start (T10.26).** A stream that closed before its first event was routed
+  as an answer: the caller got an empty `200`, the worker was recorded healthy and the session pinned to it. The next
+  worker is now asked, as for a stream that broke. A caller that leaves before the first event ends the routing, and its
+  usage row says `cancelled`, as one that leaves later does.
+- **A key only one candidate of a door's auto route holds reaches that candidate (T10.27).** `/v1/models` listed the
+  alias to the key, and the route returned the first candidate's `401`. A `401` or `403` now moves to the next
+  candidate without spending a hop; the client sees a refusal only from the last candidate.
+- **A door asks each endpoint once for concurrent model listings of one key (T10.28)**, and a full key cache drops its
+  expired answers before it drops live ones.
+- **A request's own error is no strike against its worker (T10.29).** With the placement breaker on, an engine `400` or
+  `413` for the request, or a caller that left, counted toward parking the worker; on chat, embeddings and rerank alike.
+- **Only an answer that ended whole is a latency sample (T10.30)**, for the latency fallback and `sort: throughput` as
+  for the slow-worker rank.
 - **Anthropic `/v1/messages` takes the chat body cap (T10.25).** It and `/v1/messages/count_tokens` were capped at 1 MiB
   where the same request as chat takes 32 MiB (`max_body_bytes`), so a Messages request with one base64 image was a `413`.
 - **A start that gives nothing is not a served start (T10.26).** A stream that closed before its first event was routed
