@@ -11,9 +11,12 @@ package leader
 //   - It falls back down the list, at most MaxHops times (default 1), when the
 //     answer is one another endpoint may not give: 429, any 5xx (a status line
 //     comes before the first token, so a stream that already started is never
-//     retried), a context-length refusal, or no answer at all. Every other
-//     answer — 2xx, a 401 for a key that endpoint does not hold, a 400 for a
-//     bad request — is the client's, from the endpoint that gave it.
+//     retried), a context-length refusal, or no answer at all. A 401 or 403 —
+//     a key that endpoint does not hold — moves to the next candidate too,
+//     without spending a hop: /v1/models lists the alias to any key one of its
+//     candidates accepts, so the request must reach that candidate. Every
+//     other answer — 2xx, a 400 for a bad request, the last candidate's 401 —
+//     is the client's, from the endpoint that gave it.
 //   - A request that carries `tools` skips a candidate whose model cannot
 //     call them.
 //   - X-Opod-Endpoint names the endpoint that served. That endpoint's leader
@@ -136,9 +139,15 @@ func (d *CellDoor) forwardAuto(w http.ResponseWriter, r *http.Request, a *doorAu
 	if a.pick == doorPickLeastLoaded {
 		cands = d.byLoad(r.Context(), cands)
 	}
-	tries := min(len(cands), a.hops+1)
-	for i := range tries {
-		up, last := cands[i], i == tries-1
+	// A candidate that refuses the caller's key (401/403) is passed over
+	// without spending a hop: the door lists an auto alias to every key ANY of
+	// its candidates accepts (acceptedAliases), so routing must reach that
+	// candidate too (PLAN T10.27). Every other fallback spends one of the
+	// route's hops; with none left, the answer is the client's.
+	hops := a.hops
+	for i := range cands {
+		up, last := cands[i], i == len(cands)-1
+		hopsLeft := hops > 0
 		b, err := replaceModel(body, up.model)
 		if err != nil {
 			doorError(w, http.StatusBadRequest, "invalid_request_error", "", "the request body is not a JSON object: "+err.Error())
@@ -149,30 +158,60 @@ func (d *CellDoor) forwardAuto(w http.ResponseWriter, r *http.Request, a *doorAu
 		out.Header.Del("Content-Length")
 		next := false
 		p := d.proxy(up)
+		spent := false // the move to the next candidate costs a hop
 		if !last {
 			p.ModifyResponse = func(resp *http.Response) error {
-				if why := doorTryNext(resp); why != "" {
+				why := doorRefusedKey(resp)
+				if why == "" && hopsLeft {
+					why, spent = doorTryNext(resp), true
+				}
+				if why != "" {
 					d.log.Info("door auto route falls back", "alias", a.alias, "from", up.alias, "to", cands[i+1].alias, "why", why)
 					return errDoorNextCandidate
 				}
 				resp.Header.Set(doorEndpointHeader, up.alias)
 				return nil
 			}
-			p.ErrorHandler = func(_ http.ResponseWriter, req *http.Request, err error) {
-				if req.Context().Err() != nil {
-					return // the client left
+			if hopsLeft {
+				p.ErrorHandler = func(_ http.ResponseWriter, req *http.Request, err error) {
+					if req.Context().Err() != nil {
+						return // the client left
+					}
+					if !errors.Is(err, errDoorNextCandidate) {
+						d.log.Info("door auto route falls back", "alias", a.alias, "from", up.alias, "to", cands[i+1].alias, "why", "unreachable: "+err.Error())
+						spent = true
+					}
+					next = true // nothing was written: the next candidate answers
 				}
-				if !errors.Is(err, errDoorNextCandidate) {
-					d.log.Info("door auto route falls back", "alias", a.alias, "from", up.alias, "to", cands[i+1].alias, "why", "unreachable: "+err.Error())
+			} else {
+				base := p.ErrorHandler // no hop left: unreachable is the answer, as on a name route
+				p.ErrorHandler = func(w http.ResponseWriter, req *http.Request, err error) {
+					if errors.Is(err, errDoorNextCandidate) {
+						next = true // a key refusal: passed over, nothing was written
+						return
+					}
+					base(w, req, err)
 				}
-				next = true // nothing was written: the next candidate answers
 			}
 		}
 		p.ServeHTTP(w, out)
 		if !next {
 			return
 		}
+		if spent {
+			hops--
+		}
 	}
+}
+
+// doorRefusedKey says why a candidate's answer is a refusal of the caller's
+// key (401, 403), or "". It is passed over without spending a hop
+// (forwardAuto).
+func doorRefusedKey(resp *http.Response) string {
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return resp.Status + " (this endpoint does not hold the key)"
+	}
+	return ""
 }
 
 // doorTryNext says why an answer should go to the next candidate, or "" when

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // scriptedEndpoint is an endpoint's leader that answers chat with a set status
@@ -98,7 +99,8 @@ func TestDoorAutoFallsBackByErrorClass(t *testing.T) {
 		{"context length (vLLM)", http.StatusBadRequest, `{"error":{"message":"This model's maximum context length is 4096 tokens"}}`, true},
 		{"context length (llama.cpp)", http.StatusBadRequest, `{"error":{"message":"the request exceeds the available context size, try increasing it","type":"exceed_context_size_error"}}`, true},
 		{"a bad request stays", http.StatusBadRequest, `{"error":{"message":"messages is required"}}`, false},
-		{"a refused key stays", http.StatusUnauthorized, `{"error":{"message":"invalid api key"}}`, false},
+		{"a refused key moves on (T10.27)", http.StatusUnauthorized, `{"error":{"message":"invalid api key"}}`, true},
+		{"a forbidden key moves on (T10.27)", http.StatusForbidden, `{"error":{"message":"key not allowed"}}`, true},
 		{"a content refusal stays", http.StatusBadRequest, `{"error":{"message":"content policy violation"}}`, false},
 	}
 	for _, tc := range cases {
@@ -162,6 +164,47 @@ func TestDoorAutoHopsAreBounded(t *testing.T) {
 			t.Fatalf("maxHops %d: %d from %q, c hits %d; want %d from %s, c hits %d",
 				tc.hops, resp.StatusCode, resp.Header.Get(doorEndpointHeader), c.hits.Load(), tc.wantCode, tc.wantFrom, tc.thirdHits)
 		}
+	}
+}
+
+// A key only a later candidate holds reaches it: /v1/models lists the auto
+// alias to that key, so routing must not stop at the first 401. Passing over a
+// key refusal spends no hop — with one hop, a refusal and then a 503 still
+// reach the third candidate — and when every candidate refuses the key the
+// client gets the last refusal (PLAN T10.27).
+func TestDoorAutoAKeyRefusalSpendsNoHop(t *testing.T) {
+	refused := `{"error":{"message":"invalid api key"}}`
+	for _, tc := range []struct {
+		name     string
+		a, b, c  int
+		wantCode int
+		wantFrom string
+	}{
+		{"a refusal, then a 503, then c", http.StatusUnauthorized, http.StatusServiceUnavailable, http.StatusOK, http.StatusOK, "c"},
+		{"only c holds the key", http.StatusUnauthorized, http.StatusUnauthorized, http.StatusOK, http.StatusOK, "c"},
+		{"no candidate holds it", http.StatusUnauthorized, http.StatusUnauthorized, http.StatusUnauthorized, http.StatusUnauthorized, "c"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &scriptedEndpoint{name: "a", status: tc.a, body: refused}
+			b := &scriptedEndpoint{name: "b", status: tc.b, body: refused}
+			c := &scriptedEndpoint{name: "c", status: tc.c, body: refused}
+			eps := []*scriptedEndpoint{a, b, c}
+			_, ts, _ := newTestDoor(t, autoRoutes("first", 1, eps, scripted(t, a, b, c)))
+			resp := doorPostRaw(t, ts.URL, `{"model":"auto"}`)
+			if resp.StatusCode != tc.wantCode || resp.Header.Get(doorEndpointHeader) != tc.wantFrom || c.hits.Load() != 1 {
+				t.Fatalf("%d from %q (c hits %d), want %d from %s", resp.StatusCode, resp.Header.Get(doorEndpointHeader), c.hits.Load(), tc.wantCode, tc.wantFrom)
+			}
+		})
+	}
+	// The hop limit still holds for every other fallback: one hop, two 503s,
+	// and the third candidate is never asked.
+	a := &scriptedEndpoint{name: "a", status: http.StatusServiceUnavailable}
+	b := &scriptedEndpoint{name: "b", status: http.StatusServiceUnavailable, body: `{"error":{"message":"b busy"}}`}
+	c := &scriptedEndpoint{name: "c"}
+	eps := []*scriptedEndpoint{a, b, c}
+	_, ts, _ := newTestDoor(t, autoRoutes("first", 1, eps, scripted(t, a, b, c)))
+	if resp := doorPostRaw(t, ts.URL, `{"model":"auto"}`); resp.StatusCode != http.StatusServiceUnavailable || c.hits.Load() != 0 {
+		t.Fatalf("one hop: %d, c hits %d; want b's 503 and c never asked", resp.StatusCode, c.hits.Load())
 	}
 }
 
@@ -256,4 +299,65 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// Concurrent listings for one key share one fan-out: each endpoint is asked
+// once, however many callers missed the cache together (PLAN T10.28).
+func TestDoorModelListingsForOneKeyShareOneProbe(t *testing.T) {
+	const callers = 8
+	var probes atomic.Int64
+	arrived := make(chan struct{}, callers)
+	release := make(chan struct{})
+	ep := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		probes.Add(1)
+		<-release // hold the answer, so every caller misses the cache at once
+		_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+	}))
+	t.Cleanup(ep.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	_, ts, _ := newTestDoor(t, DoorRoutes{Routes: []DoorRoute{{Alias: "a", Upstream: ep.URL}}})
+	done := make(chan []string, callers)
+	for range callers {
+		go func() {
+			arrived <- struct{}{}
+			req, _ := http.NewRequest(http.MethodGet, ts.URL+"/v1/models", nil)
+			req.Header.Set("Authorization", "Bearer k")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- nil
+				return
+			}
+			var out struct {
+				Data []struct {
+					ID string `json:"id"`
+				} `json:"data"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&out)
+			_ = resp.Body.Close()
+			ids := []string{}
+			for _, m := range out.Data {
+				ids = append(ids, m.ID)
+			}
+			done <- ids
+		}()
+	}
+	for range callers {
+		<-arrived
+	}
+	time.Sleep(100 * time.Millisecond) // every caller is inside the door, waiting on the one probe
+	close(release)
+	for range callers {
+		if ids := <-done; len(ids) != 1 || ids[0] != "a" {
+			t.Fatalf("a caller got %v, want [a]", ids)
+		}
+	}
+	if n := probes.Load(); n != 1 {
+		t.Fatalf("%d concurrent listings for one key probed the endpoint %d times, want once", callers, n)
+	}
 }

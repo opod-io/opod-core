@@ -54,6 +54,7 @@ import (
 	"github.com/opod-io/opod-core/internal/api"
 	"github.com/opod-io/opod-core/internal/config"
 	"github.com/opod-io/opod-core/pkg/adminapi"
+	"golang.org/x/sync/singleflight"
 )
 
 // DoorRoutes is the routes file's wire type (pkg/adminapi).
@@ -101,6 +102,9 @@ type CellDoor struct {
 
 	cmu    sync.Mutex
 	models map[string]doorModelsEntry // sha256(Authorization) → answer
+	// listing makes concurrent misses for one key share one fan-out to the
+	// endpoints (acceptedAliases), instead of one fan-out each.
+	listing singleflight.Group
 
 	lmu   sync.Mutex
 	loads map[string]candidateLoad // upstream URL → its last /loadz, for least-loaded
@@ -487,7 +491,8 @@ func (d *CellDoor) getModel(w http.ResponseWriter, r *http.Request) {
 
 // acceptedAliases is the sorted aliases whose endpoint answers 200 to
 // /v1/models with the caller's Authorization — for an auto route, any of its
-// candidates. Each distinct endpoint is asked once. Cached per key for
+// candidates. Each distinct endpoint is asked once, and concurrent misses for
+// one key share that one fan-out (PLAN T10.28). Cached per key for
 // doorModelsTTL under the key's SHA-256 — the raw key is never held.
 func (d *CellDoor) acceptedAliases(r *http.Request) []string {
 	auth := r.Header.Get("Authorization")
@@ -499,7 +504,18 @@ func (d *CellDoor) acceptedAliases(r *http.Request) []string {
 		return e.ids
 	}
 	d.cmu.Unlock()
+	// The fan-out is shared, so it does not end with the caller that started
+	// it; each probe is bounded by doorModelsProbe instead.
+	ctx := context.WithoutCancel(r.Context())
+	v, _, _ := d.listing.Do(key, func() (any, error) {
+		return d.probeAliases(ctx, auth, key), nil
+	})
+	return v.([]string)
+}
 
+// probeAliases asks every distinct endpoint whether it accepts auth, and
+// caches the aliases that do under key (acceptedAliases).
+func (d *CellDoor) probeAliases(ctx context.Context, auth, key string) []string {
 	d.mu.RLock()
 	ups := map[string]*doorUpstream{} // base URL → one endpoint to ask
 	named := make(map[string]string, len(d.routes))
@@ -523,7 +539,7 @@ func (d *CellDoor) acceptedAliases(r *http.Request) []string {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if d.accepts(r.Context(), up, auth) {
+			if d.accepts(ctx, up, auth) {
 				mu.Lock()
 				ok[base] = true
 				mu.Unlock()
@@ -543,14 +559,23 @@ func (d *CellDoor) acceptedAliases(r *http.Request) []string {
 		}
 	}
 	sort.Strings(ids)
-	if r.Context().Err() == nil {
-		d.cmu.Lock()
+	now := time.Now()
+	d.cmu.Lock()
+	if len(d.models) >= doorModelsCacheMax {
+		// Expired answers go first, so a burst of one-off keys does not
+		// evict the callers that are still within their TTL; only a cache
+		// full of live answers is dropped whole.
+		for k, e := range d.models {
+			if now.Sub(e.at) >= doorModelsTTL {
+				delete(d.models, k)
+			}
+		}
 		if len(d.models) >= doorModelsCacheMax {
 			d.models = map[string]doorModelsEntry{}
 		}
-		d.models[key] = doorModelsEntry{at: time.Now(), ids: ids}
-		d.cmu.Unlock()
 	}
+	d.models[key] = doorModelsEntry{at: now, ids: ids}
+	d.cmu.Unlock()
 	return ids
 }
 
