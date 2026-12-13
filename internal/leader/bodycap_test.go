@@ -75,6 +75,17 @@ func TestV1BodyCapsArePerRouteAnd413(t *testing.T) {
 	}
 	assert413("/v1/chat/completions", 4097)
 	assertNot413("/v1/chat/completions", 4096)
+	// Anthropic Messages and its token count take the chat cap, not the
+	// 1 MiB "anything else" one: the same image is the same bytes in either
+	// protocol (PLAN T10.25).
+	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
+		if code, out := postWithin(path, 4097, 30*time.Second); code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s at 4097 bytes: %d %v, want 413 at the chat cap", path, code, out)
+		}
+		if code, out := postWithin(path, 4096, 30*time.Second); code == http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s at 4096 bytes: %d %v, the chat cap must not trip", path, code, out)
+		}
+	}
 	assert413("/v1/embeddings", 8<<20+1)
 	assertNot413("/v1/embeddings", 4097) // over the chat cap, under its own
 }

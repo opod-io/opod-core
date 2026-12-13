@@ -765,7 +765,8 @@ func parseClientIP(v string) string {
 }
 
 // Request-body caps on /v1, per route (PLAN T15.3, decided 2026-09-28):
-// chat carries inline base64 images, so it gets the generous cap;
+// chat and Anthropic Messages carry inline base64 images, so they get the
+// generous cap;
 // embeddings and rerank carry batches of text and get a quarter of it
 // (rerank's documents are the same kind of batch, ADR-084); anything else
 // on the surface takes a body no larger than a megabyte. A body over its cap
@@ -796,7 +797,12 @@ func (s *Server) limitRequestBody(next http.Handler) http.Handler {
 // leader and the cell door (doorrole.go) answer one way for one route.
 func bodyCapFor(path string, chat int64) int64 {
 	switch {
-	case strings.HasSuffix(path, "/chat/completions"):
+	// Anthropic Messages carries the same payload as chat — images inline as
+	// base64 included — so it takes the same cap; so does its token count,
+	// which is sent the same body.
+	case strings.HasSuffix(path, "/chat/completions"),
+		strings.HasSuffix(path, "/messages"),
+		strings.HasSuffix(path, "/messages/count_tokens"):
 		return chat
 	case strings.HasSuffix(path, "/embeddings"), strings.HasSuffix(path, "/rerank"):
 		return embeddingsMaxBodyBytes

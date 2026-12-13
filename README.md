@@ -794,8 +794,8 @@ plain_listen: ""                      # a second, always-plain listener serving 
 data_dir: "~/.opod"                  # root for state.db, models, logs
 log_level: "info"                     # debug | info | warn | error
 catalog_dir: ""                       # empty → the embedded catalog + override dirs (see OPOD_CATALOG_DIR); a path → ONLY that directory
-max_body_bytes: 0                     # request-body cap on /v1/chat/completions in bytes;
-                                      # 0 → built-in 32 MiB. Fixed caps elsewhere: 8 MiB for
+max_body_bytes: 0                     # request-body cap on /v1/chat/completions and /v1/messages
+                                      # (+ /count_tokens) in bytes; 0 → built-in 32 MiB. Fixed caps elsewhere: 8 MiB for
                                       # /v1/embeddings and /v1/rerank, 1 MiB for any other /v1 route
 trust_proxy_headers: false            # honour X-Forwarded-Host/-Proto when deriving the public base URL
 block_private_targets: false          # refuse outbound hook/probe calls to loopback + RFC-1918 (SSRF defence)
