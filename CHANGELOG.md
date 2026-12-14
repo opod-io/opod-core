@@ -7,6 +7,13 @@ the last section.
 
 ## Unreleased
 
+- **Several doors no longer send a worker several times its slots (T10.34).** Each front — the leader and every live
+  `--role gateway` door — admits against its share of a worker's or gang's slots (and of its KV bound): the slots
+  divided by the fronts, rounded up, at least 1. 8 slots behind the leader and one door are 4 per front; 4 slots behind
+  the leader and two doors are 2 per front. A door reads the door list from the spend snapshot it already polls
+  (`GET /admin/v1/spend` `gateways`); a door that stops pushing leaves the count within about 55 s, and until then the requests
+  past a survivor's share wait in its queue instead of being refused. `/gatewayz` `admission.slot_scope` reads `split`
+  and `slot_fronts` gives the count; `worker_slots_overcommit_max` is gone. Feature `admission_door_share`.
 - **A worker's token no longer crosses the network, and a worker accepts only a signed request (T10.24).** Every
   leader→worker call signed HMAC and also sent the worker token as `Authorization: Bearer`, in clear text on the
   plain-HTTP pod network, and a worker accepted that bearer unless `OPOD_REJECT_BEARER=1`. No caller sends the header

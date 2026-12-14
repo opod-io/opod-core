@@ -28,9 +28,12 @@ const SpendPollEvery = 10 * time.Second
 
 // Snapshot is the leader's answer.
 type Snapshot struct {
-	TS         int64 `json:"ts"`
-	Doors      int   `json:"doors"`
-	LagBoundMS int   `json:"lag_bound_ms"`
+	TS    int64 `json:"ts"`
+	Doors int   `json:"doors"`
+	// Gateways are the doors the leader heard from within its live window.
+	// A door divides each worker's slots by them plus the leader (Fronts).
+	Gateways   []string `json:"gateways,omitempty"`
+	LagBoundMS int      `json:"lag_bound_ms"`
 }
 
 // Spend polls the snapshot and keeps the last good one.
@@ -44,6 +47,10 @@ type Spend struct {
 	snap    Snapshot
 	at      time.Time
 	lastErr string
+
+	// OnFronts is called after a poll that changed the set of doors the leader
+	// counts: the door's slot share changed with it (PLAN T10.34).
+	OnFronts func()
 }
 
 func NewSpend(leaderURL, token string) *Spend {
@@ -78,9 +85,51 @@ func (s *Spend) Poll(ctx context.Context) error {
 		return err
 	}
 	s.mu.Lock()
+	changed := !sameDoors(s.snap.Gateways, snap.Gateways)
 	s.snap, s.at, s.lastErr = snap, s.now(), ""
 	s.mu.Unlock()
+	if changed && s.OnFronts != nil {
+		s.OnFronts()
+	}
 	return nil
+}
+
+// Fronts is how many fronts share each worker's slots, as this door last
+// heard it: the leader (it serves /v1 itself) plus every live door, this one
+// included even before the leader has heard its first push. A door that died
+// leaves the leader's live window within 45 s and this count at the next poll,
+// so within about 55 s. Fail-static: a door that cannot reach the leader keeps
+// the last count it had.
+func (s *Spend) Fronts(self string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 1 // the leader
+	seenSelf := false
+	for _, gw := range s.snap.Gateways {
+		n++
+		seenSelf = seenSelf || gw == self
+	}
+	if !seenSelf {
+		n++
+	}
+	return n
+}
+
+// sameDoors reports whether two door lists name the same doors, in any order.
+func sameDoors(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	in := make(map[string]bool, len(a))
+	for _, x := range a {
+		in[x] = true
+	}
+	for _, x := range b {
+		if !in[x] {
+			return false
+		}
+	}
+	return true
 }
 
 // Age is how old the held snapshot is, and the bound the leader published.

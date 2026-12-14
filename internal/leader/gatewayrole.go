@@ -84,7 +84,8 @@ func (s *Server) StartGatewayRole(ctx context.Context) error {
 	}
 	s.front.mirror.Trust(trust)
 	// The workers' slot counts ride the mirrored registry; this door counts
-	// its own dispatches against them (ADR-091, /gatewayz slot_scope).
+	// its own dispatches against its share of them (ADR-091, PLAN T10.34,
+	// /gatewayz slot_scope).
 	s.front.mirror.OnSlots = func(id string, n int) {
 		if old, _ := s.slotsOfKey(id); old == n {
 			return
@@ -98,6 +99,9 @@ func (s *Server) StartGatewayRole(ctx context.Context) error {
 	}
 	s.front.push.Trust(trust)
 	s.front.spend.Trust(trust)
+	// A door joined or left the leader's count: this door's share of every
+	// worker's slots changed, and requests waiting for a slot look again.
+	s.front.spend.OnFronts = s.capacityChanged
 	// A door never receives a heartbeat, so the heartbeat-AGE rule is not a
 	// liveness rule for it — it is a clock on how long ago the LEADER last saw
 	// the worker, copied with the row. While the leader restarts (every rollout,
@@ -174,8 +178,9 @@ func (s *Server) gatewayz(w http.ResponseWriter, _ *http.Request) {
 	rpm += s.load.sum(&s.load.reqRing, &s.load.reqSec, now)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"role": "leader",
-		// doors counts the leader's own front, so it is never 0 — and it is the
-		// same number the spend snapshot divides a key's rate by.
+		// doors counts the live doors, at least 1, and is the number the spend
+		// snapshot carries. The leader's own front is not in it: the fronts
+		// that share each worker's slots are admission.slot_fronts.
 		"doors":           live,
 		"doors_reporting": reporting + 1,
 		// The per-door averages are what an autoscaler compares against a
@@ -199,21 +204,26 @@ func (s *Server) gatewayz(w http.ResponseWriter, _ *http.Request) {
 // door class order is strict, two flows of one class are served within one
 // request of each other, and no worker gets more requests than its slots.
 // Across N doors a flow that reaches every door can be served up to N times as
-// often as a flow of its class that reaches one, a lower class held at one
-// door can be served while a higher class waits at another, and a worker can
-// be sent up to N times its slots at once (the excess waits in its engine's
-// queue). With one door every bound is exact. Doors do not coordinate.
+// often as a flow of its class that reaches one, and a lower class held at one
+// door can be served while a higher class waits at another. Doors do not
+// coordinate per request.
+//
+// Worker slots are split instead (PLAN T10.34): each front — the leader and
+// every live door — admits against its share of a worker's or gang's slots,
+// the slots divided by the fronts and rounded up, so together they send a
+// worker at most its slots plus fronts − 1. A request that finds this front's
+// share full waits in this front's queue even when another front has room.
 func (s *Server) admissionFairness(doors int) map[string]any {
 	if doors < 1 {
 		doors = 1
 	}
 	out := map[string]any{
-		"classes":                     s.admission.config().classed,
-		"scope":                       "per_door",
-		"flow_share_skew_max":         doors,
-		"class_order_across_doors":    doors == 1,
-		"slot_scope":                  "per_door",
-		"worker_slots_overcommit_max": doors,
+		"classes":                  s.admission.config().classed,
+		"scope":                    "per_door",
+		"flow_share_skew_max":      doors,
+		"class_order_across_doors": doors == 1,
+		"slot_scope":               "split",
+		"slot_fronts":              s.frontCount(),
 	}
 	for k, v := range s.admissionGovernance() {
 		out[k] = v

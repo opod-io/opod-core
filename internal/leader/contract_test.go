@@ -181,6 +181,8 @@ var contractFeatureFloor = []string{
 	"trace_sample_ratio",
 	// T34.1: X-Opod-Admission-Cap on admitted chat, X-Opod-Admission: shed on the gate's 503
 	"admission_cap_header",
+	// T10.34: every front admits against its share of a worker's slots
+	"admission_door_share",
 }
 
 // contractEngineNames is the engine half of the additive-only rule: every id

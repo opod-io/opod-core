@@ -1809,9 +1809,14 @@ Mechanisms a manager drives through this surface:
   workers and `opod_admission_ungoverned_workers` counts them. With no classes in the policy every request is
   `standard` with share 1, on the same gate. Only `/v1/chat/completions` passes the gate; embeddings and rerank do
   not. A hedged request counts one slot in the pool and occupies one per replica on the workers. Each
-  `--role gateway` door counts only its own dispatches against the slots it mirrors from the leader's registry, so
-  with N doors a worker can be sent up to N times its slots (`/gatewayz` `slot_scope: per_door`,
-  `worker_slots_overcommit_max`). Metrics: `opod_admission_in_flight{model,class}`, `opod_admission_slots{model}`,
+  front — the leader and every live `--role gateway` door — admits against its SHARE of a worker's or gang's slots
+  (and of its KV bound): the number divided by the fronts, rounded up, at least 1 (`admission_slots.go` `frontShare`,
+  feature `admission_door_share`, PLAN T10.34). A door mirrors the slots from the leader's registry and learns the
+  door list from the spend snapshot it polls every 10 s; the leader counts a door live for 45 s after its last push,
+  so a door that dies leaves every count within ~55 s, and meanwhile the requests past a survivor's share wait in its
+  queue, never refused. Together the fronts send a worker at most its slots plus fronts − 1 (`/gatewayz`
+  `admission.slot_scope: split`, `slot_fronts`). The cost: a request whose worker is full for this front waits even
+  when another front has room on it. Metrics: `opod_admission_in_flight{model,class}`, `opod_admission_slots{model}`,
   `opod_worker_slots{node}` beside `opod_router_inflight{node}`, `opod_admission_held{class}`,
   `opod_admission_shed_total{class,reason}`, `opod_admission_slot_waits_total{class}`, and the wait itself,
   `opod_admission_wait_seconds{class}` (every admitted request; 0 when a slot was free). The time to first token and

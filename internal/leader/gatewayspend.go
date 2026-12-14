@@ -144,6 +144,14 @@ func (g *gatewayFront) doors(now time.Time) (n int, names []string) {
 	return len(names), names
 }
 
+// fronts is how many fronts share each worker's slots (PLAN T10.34): the
+// leader, which serves /v1 itself behind the same Service, plus every door
+// heard from within gatewayLiveFor. doors() counts the doors alone.
+func (g *gatewayFront) fronts(now time.Time) int {
+	_, names := g.doors(now)
+	return 1 + len(names)
+}
+
 // seenDoors is every door the leader has EVER heard from with the age of its
 // last push, live or not. doors() deliberately hides a door that went quiet
 // (the live count must not count a dead door); this is where it is still
@@ -227,7 +235,14 @@ func (s *Server) pushUsage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	// The door first, the rows second: an empty push is a heartbeat and must
 	// still count, and a door whose rows are all duplicates is no less alive.
+	before := s.gateways.fronts(now)
 	s.gateways.beat(req.Gateway, req.InFlight, req.RPM1m, now)
+	if s.gateways.fronts(now) != before {
+		// A new door takes its share of every worker's slots now (T10.34).
+		// A door that goes quiet leaves by the clock, and the next worker
+		// heartbeat re-reads the waiting pools with the larger share.
+		s.capacityChanged()
+	}
 	accepted, duplicate := 0, 0
 	for _, row := range req.Rows {
 		if !s.gateways.note(req.Gateway, row.ID, now) {

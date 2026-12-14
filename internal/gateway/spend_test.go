@@ -43,3 +43,45 @@ func TestAnUnreachableLeaderLeavesTheLastSnapshotStanding(t *testing.T) {
 		t.Errorf("a door must be able to say how stale it is and why: age=%v bound=%v doors=%d err=%q", age, bound, doors, lastErr)
 	}
 }
+
+// PLAN T10.34: a door's slot share divides by the leader plus every live door,
+// itself included before the leader has heard it; a poll that changes the door
+// list says so (OnFronts), one that does not stays quiet.
+func TestADoorCountsTheFrontsItSharesSlotsWith(t *testing.T) {
+	ctx := context.Background()
+	var body atomic.Value
+	body.Store(`{"ts":1,"doors":1,"lag_bound_ms":10000}`)
+	leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, body.Load().(string))
+	}))
+	defer leader.Close()
+	s := NewSpend(leader.URL, "tok")
+	var signals atomic.Int32
+	s.OnFronts = func() { signals.Add(1) }
+
+	if n := s.Fronts("door-a"); n != 2 {
+		t.Errorf("before any poll: the leader and this door, got %d", n)
+	}
+	if err := s.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.Fronts("door-a"); n != 2 || signals.Load() != 0 {
+		t.Errorf("no doors heard yet: the leader and this door, no signal; got %d, %d signals", n, signals.Load())
+	}
+	body.Store(`{"ts":2,"doors":2,"gateways":["door-a","door-b"],"lag_bound_ms":10000}`)
+	if err := s.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.Fronts("door-a"); n != 3 || signals.Load() != 1 {
+		t.Errorf("the leader and two doors: 3 fronts and one signal; got %d, %d signals", n, signals.Load())
+	}
+	if err := s.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if signals.Load() != 1 {
+		t.Errorf("the same door list must not signal again: %d", signals.Load())
+	}
+	if n := s.Fronts("door-c"); n != 4 {
+		t.Errorf("a door the leader has not heard yet counts itself: got %d", n)
+	}
+}
