@@ -84,6 +84,18 @@ nfpms:
 
 checksum:
   name_template: 'checksums.txt'
+# The release's signature (T10.33): checksums.txt is signed keyless with cosign,
+# bound to this repository's release workflow through GitHub's OIDC identity
+# (the workflow has id-token: write), so there is no key to keep. The bundle,
+# checksums.txt.sigstore.json, is published beside it; installer/install.sh and
+# `opod update` check it whenever cosign is installed.
+signs:
+  - id: checksums-cosign
+    cmd: cosign
+    artifacts: checksum
+    signature: '${artifact}.sigstore.json'
+    args: ['sign-blob', '--bundle=${signature}', '${artifact}', '--yes']
+    output: true
 
 snapshot:
   version_template: '{{ incpatch .Version }}-snapshot'

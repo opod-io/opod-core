@@ -64,6 +64,21 @@ cosign download attestation ghcr.io/opod-io/opod-worker-llamacpp-nvidia:<version
   | jq -r .payload | base64 -d | jq .predicate
 ```
 
+The **binaries** on a release are covered the same way from the first release after v0.4.8: the release
+workflow signs `checksums.txt` keyless with cosign and publishes the bundle beside it as
+`checksums.txt.sigstore.json`. `installer/install.sh` and `opod update` check it whenever `cosign` is on the
+machine and refuse a missing or bad signature; without cosign they install on the checksum and print how to
+check by hand:
+
+```bash
+# checksums.txt and checksums.txt.sigstore.json, downloaded from the release page
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/opod-io/opod-core/\.github/workflows/release\.yml@refs/(tags/v[0-9].*|heads/main)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
+sha256sum -c --ignore-missing checksums.txt   # then the archive against the signed list
+```
+
 Two honest limits. Images built outside that workflow — a local `images/build.sh` run for development —
 are **not signed**, and `build.sh` refuses to push from a dirty tree so such builds stay on the machine
 that made them. And garbling (used by the commercial control plane, not by this repo) raises the cost of

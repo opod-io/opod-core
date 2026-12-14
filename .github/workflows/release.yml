@@ -27,6 +27,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # GoReleaser's `signs` runs cosign to sign checksums.txt keyless (T10.33);
+      # id-token: write above is what makes that identity. v2.4.1, the same
+      # cosign the images workflow pins, already writes the --bundle format.
+      - uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.4.1'
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:

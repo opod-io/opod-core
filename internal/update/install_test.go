@@ -18,6 +18,13 @@ import (
 // checksums.txt only when withSums.
 func fakeRelease(t *testing.T, platform string, withSums bool) *httptest.Server {
 	t.Helper()
+	return fakeSignedRelease(t, platform, withSums, nil)
+}
+
+// fakeSignedRelease is fakeRelease that also serves checksums.txt's bundle
+// when bundle returns one: it is given the checksums.txt the release serves.
+func fakeSignedRelease(t *testing.T, platform string, withSums bool, bundle func(sums []byte) []byte) *httptest.Server {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
@@ -31,12 +38,15 @@ func fakeRelease(t *testing.T, platform string, withSums bool) *httptest.Server 
 	archive := buf.Bytes()
 	sum := sha256.Sum256(archive)
 	asset := "opod-" + platform + ".tar.gz"
+	sums := []byte(hex.EncodeToString(sum[:]) + "  " + asset + "\n")
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/"+asset):
 			_, _ = w.Write(archive)
 		case strings.HasSuffix(r.URL.Path, "/checksums.txt") && withSums:
-			_, _ = w.Write([]byte(hex.EncodeToString(sum[:]) + "  " + asset + "\n"))
+			_, _ = w.Write(sums)
+		case strings.HasSuffix(r.URL.Path, "/"+bundleName) && bundle != nil:
+			_, _ = w.Write(bundle(sums))
 		default:
 			http.NotFound(w, r)
 		}
@@ -61,8 +71,10 @@ func TestInstallRefusesAReleaseWithNoChecksums(t *testing.T) {
 	}
 }
 
-// The same release WITH a matching checksums.txt installs.
+// The same release WITH a matching checksums.txt installs where cosign is not
+// installed, and says how to check the signature by hand (T10.33).
 func TestInstallVerifiesAndInstalls(t *testing.T) {
+	noCosign(t)
 	srv := fakeRelease(t, "linux-amd64", true)
 	defer srv.Close()
 	target := filepath.Join(t.TempDir(), "opod")
@@ -76,7 +88,7 @@ func TestInstallVerifiesAndInstalls(t *testing.T) {
 	if b, _ := os.ReadFile(target); !strings.Contains(string(b), "echo new") {
 		t.Fatalf("not installed: %q", b)
 	}
-	if !strings.Contains(strings.Join(lines, "\n"), "checksum verified") {
+	if got := strings.Join(lines, "\n"); !strings.Contains(got, "checksum verified") || !strings.Contains(got, "cosign is not installed") {
 		t.Fatalf("progress: %v", lines)
 	}
 }

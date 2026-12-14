@@ -50,6 +50,9 @@ jobs:
           ./opod version
           ./opod help
 
+      - name: installer checks (checksum and cosign signature, T10.33)
+        run: bash installer/install_test.sh
+
   lint:
     name: lint
     runs-on: ubuntu-24.04

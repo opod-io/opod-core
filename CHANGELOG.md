@@ -7,6 +7,13 @@ the last section.
 
 ## Unreleased
 
+- **The installer and `opod update` check the release's signature when cosign is installed (T10.33).** A checksum
+  from the same release as the archive proved the download was whole, not who published it. From the first release
+  after v0.4.8 the release workflow signs `checksums.txt` keyless with cosign (`checksums.txt.sigstore.json` beside
+  it). With `cosign` on PATH, `installer/install.sh` and `opod update` verify it against the release workflow's
+  identity and refuse a missing or bad signature; releases up to v0.4.8 install on their checksum as before. Without
+  cosign both install on the checksum and print one line saying how to check by hand. `installer/install_test.sh`
+  holds the rules and runs in CI.
 - **Several doors no longer send a worker several times its slots (T10.34).** Each front — the leader and every live
   `--role gateway` door — admits against its share of a worker's or gang's slots (and of its KV bound): the slots
   divided by the fronts, rounded up, at least 1. 8 slots behind the leader and one door are 4 per front; 4 slots behind

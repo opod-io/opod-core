@@ -641,7 +641,7 @@ When a new release is published on GitHub, update in one command:
 opod update
 ```
 
-This checks the latest release, downloads the right binary for your platform, verifies the SHA-256 against the published `checksums.txt`, and replaces the binary in place. After it finishes:
+This checks the latest release, downloads the right binary for your platform, verifies the SHA-256 against the published `checksums.txt` (and, when `cosign` is installed, that list's signature for releases after v0.4.8), and replaces the binary in place. After it finishes:
 
 ```bash
 opod down

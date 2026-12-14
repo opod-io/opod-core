@@ -679,7 +679,7 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://127.0.0.1:8080?t
 3. Looks for an inference engine on PATH (`llama-server`, `vllm`, `trtllm-serve`, `mlx_lm.server`, `ollama`) and, when none is there, names the one to install for your machine
 4. When Ollama is the engine, detects the broken Homebrew `ollama` formula on macOS and tells you how to fix it
 5. Fetches the **latest release** binary from GitHub Releases
-6. Verifies SHA-256 against `checksums.txt`
+6. Verifies SHA-256 against `checksums.txt` and, when `cosign` is installed, the signature of `checksums.txt` (releases after v0.4.8; a missing or bad signature is refused — see SECURITY.md)
 7. Installs to `~/.local/bin/opod` (or `/usr/local/bin/opod` with sudo)
 8. Creates `~/.opod/catalog/` for your own catalog overrides (the bundled catalog is embedded in the binary)
 9. Prints next steps + tells you if PATH needs updating

@@ -98,6 +98,10 @@ func installFrom(base, version, platform, target string, report func(format stri
 	if err := download(base+"/checksums.txt", sumPath); err != nil {
 		return fmt.Errorf("checksums.txt for %s could not be read (%w) — refusing to install a binary nobody can verify; install that version by hand from %s/releases/tag/%s after checking its sha256", version, err, RepoURL, version)
 	}
+	// The checksum list is trusted only as far as its signature (T10.33).
+	if err := verifySignature(base, version, sumPath, tmpdir, report); err != nil {
+		return err
+	}
 	expected, found := LookupChecksum(sumPath, asset)
 	if !found {
 		return fmt.Errorf("checksums.txt for %s does not list %s — refusing to install unverified binary", version, asset)

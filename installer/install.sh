@@ -20,6 +20,15 @@
 set -eu
 
 REPO="opod-io/opod-core"
+
+# The release signature (T10.33). Releases newer than LAST_UNSIGNED sign
+# checksums.txt keyless with cosign from the release workflow. With cosign on
+# PATH the installer checks it and refuses a missing or bad signature; without
+# cosign it installs on the checksum and says how to check by hand. The Go
+# updater (internal/update/signature.go) holds the same three values.
+LAST_UNSIGNED="v0.4.8"
+SIGNER_IDENTITY='^https://github\.com/opod-io/opod-core/\.github/workflows/release\.yml@refs/(tags/v[0-9].*|heads/main)$'
+SIGNER_ISSUER="https://token.actions.githubusercontent.com"
 VERSION="${OPOD_VERSION:-latest}"
 INSTALL_DIR="${OPOD_INSTALL_DIR:-}"
 SKIP_ENGINE="${OPOD_SKIP_ENGINE:-0}"
@@ -257,13 +266,59 @@ resolve_install_dir() {
 
 # ---- download + verify ----
 
+# newer_than A B: true when version A is newer than version B (vX.Y.Z, an
+# optional -suffix ignored). A version that is not three numbers counts as
+# newer, so it is held to the stricter rule.
+newer_than() {
+    a="${1#v}"; a="${a%%-*}"; b="${2#v}"; b="${b%%-*}"
+    case "$a" in ''|*[!0-9.]*) return 0 ;; esac
+    case "$b" in ''|*[!0-9.]*) return 0 ;; esac
+    a="$a.0.0"; b="$b.0.0"
+    for i in 1 2 3; do
+        x=$(printf '%s' "$a" | cut -d. -f"$i"); y=$(printf '%s' "$b" | cut -d. -f"$i")
+        if [ "${x:-0}" -gt "${y:-0}" ]; then return 0; fi
+        if [ "${x:-0}" -lt "${y:-0}" ]; then return 1; fi
+    done
+    return 1
+}
+
+# verify_signature checks checksums.txt against its Sigstore bundle when cosign
+# is installed and the release is signed; it exits on a missing or bad one.
+verify_signature() {
+    if ! command -v cosign >/dev/null 2>&1; then
+        note "signature not checked: cosign is not installed. To check it by hand, download checksums.txt and checksums.txt.sigstore.json from https://github.com/${REPO}/releases/tag/${VERSION}, then: cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity-regexp '${SIGNER_IDENTITY}' --certificate-oidc-issuer ${SIGNER_ISSUER} checksums.txt"
+        return
+    fi
+    if ! newer_than "$VERSION" "$LAST_UNSIGNED"; then
+        note "${VERSION} was released before signatures (newer than ${LAST_UNSIGNED} are signed): checked by its checksum only"
+        return
+    fi
+    if ! curl -fsSL "$SIG_URL" -o "$tmp_dir/checksums.txt.sigstore.json" 2>/dev/null; then
+        err "the signature of ${VERSION}'s checksums.txt could not be fetched: refusing to install"
+        err "  every release after ${LAST_UNSIGNED} is signed: ${SIG_URL}"
+        exit 1
+    fi
+    if cosign verify-blob --bundle "$tmp_dir/checksums.txt.sigstore.json" \
+        --certificate-identity-regexp "$SIGNER_IDENTITY" \
+        --certificate-oidc-issuer "$SIGNER_ISSUER" \
+        "$tmp_dir/checksums.txt" >"$tmp_dir/cosign.log" 2>&1; then
+        ok "signature verified (cosign: ${REPO}'s release workflow)"
+    else
+        err "signature check FAILED for ${VERSION}'s checksums.txt — refusing to install"
+        sed 's/^/  /' "$tmp_dir/cosign.log" >&2
+        exit 1
+    fi
+}
+
 download_binary() {
     URL="https://github.com/${REPO}/releases/download/${VERSION}/opod-${PLATFORM}.tar.gz"
     SUM_URL="https://github.com/${REPO}/releases/download/${VERSION}/checksums.txt"
+    SIG_URL="${SUM_URL}.sigstore.json"
 
     if [ "$DRY_RUN" = "1" ]; then
         note "[dry-run] would download ${URL}"
         note "[dry-run] would verify sha256 against ${SUM_URL}"
+        note "[dry-run] would check its signature ${SIG_URL} when cosign is installed"
         return
     fi
 
@@ -284,6 +339,8 @@ download_binary() {
     # no checksums.txt, no line for this artifact, no sha256 tool or a
     # different digest all stop here (the Go updater refuses the same way).
     if curl -fsSL "$SUM_URL" -o "$tmp_dir/checksums.txt" 2>/dev/null; then
+        # The checksum list is trusted only as far as its signature.
+        verify_signature
         # Prefer sha256sum (Linux coreutils), fall back to shasum (macOS).
         if command -v sha256sum >/dev/null 2>&1; then
             sha_cmd="sha256sum"
