@@ -7,6 +7,13 @@ the last section.
 
 ## Unreleased
 
+- **An expert-parallel gang can run a pipeline across machines (T18.7).** A mixture-of-experts model too big for
+  one machine could keep its experts spread only by running the all-to-all every layer over the network. With
+  `pp` equal to the part count, each part is one pipeline stage on vLLM's multi-node launcher and its tensor group
+  (every device of the part) is its expert group: the all-to-all stays inside each machine and one pipeline handoff
+  per token crosses the wire. `pp` other than the part count, one device per part, and a `tp` other than the part's
+  devices are refused by name. Feature `shard_expert_pipeline`. Read from vLLM v0.33.0's source; not run on
+  hardware yet.
 - **The installer and `opod update` check the release's signature when cosign is installed (T10.33).** A checksum
   from the same release as the archive proved the download was whole, not who published it. From the first release
   after v0.4.8 the release workflow signs `checksums.txt` keyless with cosign (`checksums.txt.sigstore.json` beside

@@ -22,6 +22,23 @@ package scheduler
 // One part holding every device is the in-machine shape: one process,
 // `--data-parallel-size <devices> --enable-expert-parallel`, nothing to dial.
 //
+// With a pipeline (PLAN T18.7) the experts stay INSIDE each machine and only
+// the pipeline crosses: one stage per part, the stage's tensor group every
+// device of its part, and that tensor group is its expert group. vLLM builds
+// one expert group per pipeline stage (parallel_state.py: EP = DP × PCP × TP
+// inside a stage), so the all-to-all every layer stays on the machine's own
+// links and one pipeline handoff per token crosses the wire. It is vLLM's
+// multi-node launcher, not the data-parallel one:
+//
+//	--tensor-parallel-size <devices per part>
+//	--pipeline-parallel-size <parts>
+//	--enable-expert-parallel
+//	--nnodes <parts> --node-rank <r> --master-addr <rank0> --master-port <P>
+//	--headless                         every part but rank 0
+//
+// Read from vLLM v0.33.0 (the image's base), not run yet. Data parallel beside
+// a pipeline is refused: how its ranks land on machines was not read.
+//
 // What was run, not read: a two-part gang of one card each across two
 // machines over plain ethernet formed with exactly these flags on vLLM 0.27.1
 // and answered — each rank holding half of a 32-expert model. The one-process
@@ -56,20 +73,21 @@ const (
 
 // expertSplit is an expert gang's arithmetic: ranks parts of DevicesPerRank
 // devices each, tensor-parallel TP inside a part, every tensor group one
-// attention data-parallel rank. There is no pipeline in an expert gang.
+// attention data-parallel rank — or, with a pipeline, one stage per part.
 type expertSplit struct {
 	TP    int // devices per data-parallel rank (1 = attention on every device)
-	DP    int // data-parallel ranks over the whole gang
-	Local int // data-parallel ranks on one part
+	DP    int // data-parallel ranks over the whole gang (1 with a pipeline)
+	Local int // data-parallel ranks on one part (1 with a pipeline)
+	PP    int // pipeline stages, one per part; 0 or 1 = no pipeline
 }
 
 // expertSplit resolves Parallelism for an expert gang of the given parts.
 func (p Parallelism) expertSplit(parts int) (expertSplit, error) {
 	k := max(1, p.DevicesPerRank)
-	tp := max(1, p.TP)
 	if p.PP > 1 {
-		return expertSplit{}, fmt.Errorf("pp=%d: an expert-parallel gang has no pipeline — its experts are spread over every rank instead", p.PP)
+		return p.expertPipelineSplit(parts, k)
 	}
+	tp := max(1, p.TP)
 	if k%tp != 0 {
 		return expertSplit{}, fmt.Errorf("tp=%d must divide the %d GPUs each part holds: an expert gang's tensor group stays inside one part", tp, k)
 	}
@@ -77,6 +95,28 @@ func (p Parallelism) expertSplit(parts int) (expertSplit, error) {
 		return expertSplit{}, fmt.Errorf("an expert gang needs at least one part")
 	}
 	return expertSplit{TP: tp, DP: parts * k / tp, Local: k / tp}, nil
+}
+
+// expertPipelineSplit is the expert gang with a pipeline (PLAN T18.7): one
+// stage per part, the stage's tensor group — and so its expert group — every
+// device of the part. Every other layout is refused by name: a stage spread
+// over two parts would put its expert all-to-all on the wire, which is the
+// shape this one exists to avoid.
+func (p Parallelism) expertPipelineSplit(parts, k int) (expertSplit, error) {
+	if p.PP != parts {
+		return expertSplit{}, fmt.Errorf("pp=%d over %d parts: an expert gang with a pipeline runs one stage per part, so each stage's expert group stays inside one machine — use pp=%d", p.PP, parts, parts)
+	}
+	if k < 2 {
+		return expertSplit{}, fmt.Errorf("pp=%d with 1 GPU per part: each stage's expert group would be one card and no expert would be spread — give each part 2 or more GPUs, or drop the pipeline", p.PP)
+	}
+	tp := p.TP
+	if tp <= 0 {
+		tp = k
+	}
+	if tp != k {
+		return expertSplit{}, fmt.Errorf("tp=%d with pp=%d: a stage's tensor group is its expert group and spans its part's %d GPUs — use tp=%d (data parallel beside a pipeline is not supported)", tp, p.PP, k, k)
+	}
+	return expertSplit{TP: k, DP: 1, Local: 1, PP: parts}, nil
 }
 
 // checkExpertCreate refuses an expert create the backend cannot run, before
@@ -198,14 +238,14 @@ func (o *Orchestrator) createShardedVLLMExpert(ctx context.Context, entry models
 		}
 		created = append(created, row)
 		o.Log.Info("expert rank started", "model", entry.ID, "gang", gangID, "rank", rank, "node", w.ID,
-			"dp_start", rank*split.Local, "dp_local", split.Local)
+			"dp_start", rank*split.Local, "dp_local", split.Local, "pp_stage", rank)
 	}
 
 	if err := o.Store.Placements().Upsert(ctx, store.Placement{NodeID: "local", ModelID: entry.ID, Status: "ready", LastSeen: time.Now()}); err != nil {
 		o.Log.Warn("placement upsert failed for expert gang", "model", entry.ID, "err", err)
 	}
 	o.Log.Info("expert gang up", "model", entry.ID, "gang", gangID, "parts", len(workers),
-		"dp", split.DP, "tp", split.TP, "ep", split.DP*split.TP, "coordinator", created[0].Address,
+		"dp", split.DP, "tp", split.TP, "pp", max(1, split.PP), "ep_per_stage", split.DP*split.TP, "coordinator", created[0].Address,
 		"note", "vLLM is loading and forming the data-parallel group — the coordinator reads starting until its API answers")
 	return nil
 }
@@ -248,6 +288,9 @@ func vllmExpertCommand(r vllmExpertRank) string {
 		"--trust-remote-code",
 		"--gpu-memory-utilization " + agent.MemFractionVar,
 	}
+	if r.Split.PP > 1 {
+		return vllmExpertPipelineCommand(r, args)
+	}
 	if r.Split.TP > 1 {
 		args = append(args, "--tensor-parallel-size "+strconv.Itoa(r.Split.TP))
 	}
@@ -268,6 +311,36 @@ func vllmExpertCommand(r vllmExpertRank) string {
 	if r.Extra != "" {
 		args = append(args, r.Extra)
 	}
+	return vllmExpertLine(r, args)
+}
+
+// vllmExpertPipelineCommand is one stage of an expert gang with a pipeline:
+// vLLM's multi-node launcher, rank 0's address the rendezvous every stage
+// dials (RPCPort is its port), rank 0 serving the API and the others headless.
+func vllmExpertPipelineCommand(r vllmExpertRank, args []string) string {
+	args = append(args,
+		"--tensor-parallel-size "+strconv.Itoa(r.Split.TP),
+		"--pipeline-parallel-size "+strconv.Itoa(r.Split.PP),
+		"--enable-expert-parallel",
+		"--nnodes "+strconv.Itoa(r.Split.PP),
+		"--node-rank "+strconv.Itoa(r.Rank),
+		"--master-addr "+r.Rank0Addr,
+		"--master-port "+strconv.Itoa(r.RPCPort),
+	)
+	if r.Rank == 0 {
+		args = append(args, "--host "+r.Host, "--port "+strconv.Itoa(r.ServePort))
+	} else {
+		args = append(args, "--headless")
+	}
+	if r.Extra != "" {
+		args = append(args, r.Extra)
+	}
+	return vllmExpertLine(r, args)
+}
+
+// vllmExpertLine prefixes a rank's arguments with the shell that sets its
+// environment: Gloo's interface pin, the memory fraction, the flag overrides.
+func vllmExpertLine(r vllmExpertRank, args []string) string {
 	pre := gangIfnameShell + agent.MemFractionShell("vllm")
 	if r.Overrides != "" {
 		pre += r.Overrides + " "

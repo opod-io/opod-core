@@ -230,7 +230,9 @@ type CreateShardsRequest struct {
 	// Expert asks for expert parallelism (feature shard_expert, PLAN T18.5):
 	// every part runs vLLM's own data-parallel ranks with the model's experts
 	// spread over every device of the gang, and the head serves the API. TP
-	// is then the tensor width inside one part and PP must be unset. A leader
+	// is then the tensor width inside one part; PP is unset, or the part count
+	// for experts inside each machine and a pipeline across (feature
+	// shard_expert_pipeline, PLAN T18.7). A leader
 	// older than the field ignores it, which is why a manager reads the
 	// feature before it asks.
 	Expert bool `json:"expert,omitempty"`

@@ -183,6 +183,8 @@ var contractFeatureFloor = []string{
 	"admission_cap_header",
 	// T10.34: every front admits against its share of a worker's slots
 	"admission_door_share",
+	// T18.7: an expert gang with one pipeline stage per part
+	"shard_expert_pipeline",
 }
 
 // contractEngineNames is the engine half of the additive-only rule: every id

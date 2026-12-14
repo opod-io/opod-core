@@ -325,6 +325,13 @@ func contractFeatures() map[string]bool {
 		// field and would form a tensor/pipeline gang, so a manager must not
 		// ask it for one.
 		"shard_expert": true,
+		// An expert gang may carry pp = its part count (PLAN T18.7): one
+		// pipeline stage per part on vLLM's multi-node launcher, the stage's
+		// tensor group (tp = the part's devices) its expert group, so the
+		// all-to-all stays inside each machine and only the pipeline crosses.
+		// Without this key a leader refuses pp on an expert gang, so a manager
+		// must not ask for it.
+		"shard_expert_pipeline": true,
 		// A worker states the accelerators it was GIVEN (hardware_json.
 		// GivenDevices): read from inside its own sandbox, so under a device
 		// plugin it is the subset handed to the container, each by PCI address

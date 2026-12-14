@@ -475,8 +475,16 @@ spreads the mixture-of-experts model's experts over all of them. Rank 0 runs
 --data-parallel-address <rank 0> --data-parallel-rpc-port <port>` and serves the API — it is the coordinator
 row the router dials; every other part runs the same line with `--headless --data-parallel-start-rank
 <part × local>`. One part is the in-machine shape: `--data-parallel-size <devices> --enable-expert-parallel`,
-nothing to dial. `pp` is refused (an expert gang has no pipeline), `tp` must divide a part's devices, and any
-other `sharding.engine` is refused before anything is torn down. Each rank gets `VLLM_HOST_IP` (its own
+nothing to dial. `tp` must divide a part's devices, and any other `sharding.engine` is refused before anything
+is torn down. **With a pipeline** (`pp` = the part count, feature `shard_expert_pipeline`, PLAN T18.7) the experts
+stay inside each machine and only the pipeline crosses: each part is one stage on vLLM's multi-node launcher,
+`--tensor-parallel-size <devices> --pipeline-parallel-size <parts> --enable-expert-parallel --nnodes <parts>
+--node-rank <r> --master-addr <rank 0> --master-port <port>`, rank 0 serving and the others `--headless`. vLLM
+builds one expert group per stage, so the all-to-all every layer stays on the machine's own links and one handoff
+per token crosses the wire. Refused by name: `pp` other than the part count (a stage on two machines would put its
+all-to-all on the wire), one device per part (no expert to spread), and `tp` other than the part's devices (data
+parallel beside a pipeline — how vLLM lands those ranks on machines was not read). Read from vLLM v0.33.0, not
+run yet. Each rank gets `VLLM_HOST_IP` (its own
 address); the collective libraries' interface pins come from the worker's own environment, which whoever
 renders the worker sets — the line only makes Gloo follow `NCCL_SOCKET_IFNAME` when Gloo's own pin is unset. The two-part shape is what ran on two one-card machines over ethernet; the
 one-process shape has not run on a machine with several cards yet.

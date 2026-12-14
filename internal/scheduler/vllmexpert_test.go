@@ -116,16 +116,21 @@ func TestExpertGangStartsTheProvenRanks(t *testing.T) {
 // at global rank r × k. A tensor width inside the part divides both.
 func TestExpertSplitArithmetic(t *testing.T) {
 	for _, c := range []struct {
-		par              Parallelism
-		parts            int
-		tp, dp, local    int
-		wantErr, errText string
+		par               Parallelism
+		parts             int
+		tp, dp, local, pp int
+		wantErr, errText  string
 	}{
 		{par: Parallelism{Expert: true}, parts: 2, tp: 1, dp: 2, local: 1},
 		{par: Parallelism{Expert: true, DevicesPerRank: 4}, parts: 2, tp: 1, dp: 8, local: 4},
 		{par: Parallelism{Expert: true, DevicesPerRank: 4, TP: 2}, parts: 2, tp: 2, dp: 4, local: 2},
 		{par: Parallelism{Expert: true, DevicesPerRank: 8}, parts: 1, tp: 1, dp: 8, local: 8},
-		{par: Parallelism{Expert: true, PP: 2}, parts: 2, errText: "no pipeline"},
+		// T18.7: experts inside each machine, a pipeline across them.
+		{par: Parallelism{Expert: true, DevicesPerRank: 2, PP: 2}, parts: 2, tp: 2, dp: 1, local: 1, pp: 2},
+		{par: Parallelism{Expert: true, DevicesPerRank: 4, TP: 4, PP: 3}, parts: 3, tp: 4, dp: 1, local: 1, pp: 3},
+		{par: Parallelism{Expert: true, DevicesPerRank: 2, PP: 2}, parts: 4, errText: "one stage per part"},
+		{par: Parallelism{Expert: true, PP: 2}, parts: 2, errText: "1 GPU per part"},
+		{par: Parallelism{Expert: true, DevicesPerRank: 4, TP: 2, PP: 2}, parts: 2, errText: "use tp=4"},
 		{par: Parallelism{Expert: true, DevicesPerRank: 2, TP: 4}, parts: 2, errText: "must divide"},
 	} {
 		s, err := c.par.expertSplit(c.parts)
@@ -135,8 +140,8 @@ func TestExpertSplitArithmetic(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || s.TP != c.tp || s.DP != c.dp || s.Local != c.local {
-			t.Errorf("%+v over %d parts = %+v %v, want tp %d dp %d local %d", c.par, c.parts, s, err, c.tp, c.dp, c.local)
+		if err != nil || s.TP != c.tp || s.DP != c.dp || s.Local != c.local || s.PP != c.pp {
+			t.Errorf("%+v over %d parts = %+v %v, want tp %d dp %d local %d pp %d", c.par, c.parts, s, err, c.tp, c.dp, c.local, c.pp)
 		}
 	}
 
@@ -202,5 +207,61 @@ func TestExpertGangHeadIsRankZero(t *testing.T) {
 	}
 	if c := w0.commands(); len(c) != 1 || !strings.Contains(c[0], "--headless --data-parallel-start-rank 1") {
 		t.Errorf("the other part is rank 1: %v", c)
+	}
+}
+
+// PLAN T18.7: two machines of two cards, the experts inside each machine and a
+// pipeline across them. Each part is one stage on vLLM's multi-node launcher:
+// tensor 2 (the stage's expert group), pipeline 2, rank 0 the rendezvous and
+// the API, rank 1 headless. No data-parallel flag reaches either: the expert
+// all-to-all must not cross the wire.
+func TestExpertGangWithAPipelineKeepsExpertsInsideEachMachine(t *testing.T) {
+	w0, w1 := newFakeWorker(t, 0), newFakeWorker(t, 0)
+	o, ids := expertFixture(t, w0, w1)
+	if err := o.CreateSharded(context.Background(), vllmEntry(), "g0", 0, ids, Parallelism{Expert: true, PP: 2, DevicesPerRank: 2}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	r0, r1 := w0.commands(), w1.commands()
+	if len(r0) != 1 || len(r1) != 1 {
+		t.Fatalf("one process per part: %v / %v", r0, r1)
+	}
+	rank0Host := hostOf(w0.srv.Listener.Addr().String())
+	for _, c := range []string{r0[0], r1[0]} {
+		for _, want := range []string{"--tensor-parallel-size 2 ", "--pipeline-parallel-size 2 ", "--enable-expert-parallel ",
+			"--nnodes 2 ", "--master-addr " + rank0Host + " ", "--master-port 13345"} {
+			if !strings.Contains(c, want) {
+				t.Errorf("every stage carries %q: %s", want, c)
+			}
+		}
+		if strings.Contains(c, "--data-parallel") {
+			t.Errorf("no data parallel beside the pipeline: %s", c)
+		}
+	}
+	if !strings.Contains(r0[0], "--node-rank 0 ") || !strings.Contains(r0[0], "--host "+rank0Host+" --port 9100") || strings.Contains(r0[0], "--headless") {
+		t.Errorf("stage 0 is node rank 0 and serves the API: %s", r0[0])
+	}
+	if !strings.Contains(r1[0], "--node-rank 1 ") || !strings.Contains(r1[0], "--headless") || strings.Contains(r1[0], "--port ") {
+		t.Errorf("stage 1 is node rank 1 and headless: %s", r1[0])
+	}
+}
+
+// A pipeline that would put one stage on two machines — its expert group's
+// all-to-all on the wire — is refused before anything starts, as is data
+// parallel beside a pipeline.
+func TestAnExpertGroupThatWouldCrossAStageBoundaryIsRefused(t *testing.T) {
+	ws := []*startedProcs{newFakeWorker(t, 0), newFakeWorker(t, 0), newFakeWorker(t, 0), newFakeWorker(t, 0)}
+	o, ids := expertFixture(t, ws...)
+	err := o.CreateSharded(context.Background(), vllmEntry(), "g0", 0, ids, Parallelism{Expert: true, PP: 2, DevicesPerRank: 2})
+	if !errors.Is(err, ErrUnplaceable) || !strings.Contains(err.Error(), "one stage per part") {
+		t.Fatalf("pp 2 over four parts puts each stage on two machines: want a refusal, got %v", err)
+	}
+	err = o.CreateSharded(context.Background(), vllmEntry(), "g0", 0, ids[:2], Parallelism{Expert: true, PP: 2, DevicesPerRank: 2, TP: 1})
+	if !errors.Is(err, ErrUnplaceable) || !strings.Contains(err.Error(), "use tp=2") {
+		t.Fatalf("data parallel beside the pipeline: want a refusal naming tp=2, got %v", err)
+	}
+	for _, w := range ws {
+		if n := len(w.commands()); n != 0 {
+			t.Errorf("a refused expert create starts nothing, started %d", n)
+		}
 	}
 }

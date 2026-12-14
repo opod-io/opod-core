@@ -227,8 +227,9 @@ type Parallelism struct {
 	Head string
 	// Expert asks for expert parallelism (vllmexpert.go): a mixture-of-experts
 	// model's experts spread over every device of the gang, attention
-	// data-parallel beside them. TP is then the tensor width inside one part
-	// and PP must be unset — the split is expertSplit's, not resolve's.
+	// data-parallel beside them. TP is then the tensor width inside one part;
+	// PP is unset, or the part count for experts inside each machine and a
+	// pipeline across them (T18.7) — the split is expertSplit's, not resolve's.
 	Expert bool
 }
 
