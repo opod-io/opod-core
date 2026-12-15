@@ -10,18 +10,42 @@ import (
 // its share of a worker's slots, so N fronts together cannot send a worker N
 // times its slots.
 
-func TestDoorShareDividesSlotsRoundingUp(t *testing.T) {
-	for _, c := range []struct{ slots, fronts, want int }{
-		{8, 1, 8}, // the leader alone holds every slot
-		{8, 2, 4},
-		{4, 3, 2}, // rounded up: a front never gets less than its fair part
-		{1, 3, 1}, // at least 1, or a front could never use the worker
-		{5, 2, 3},
-		{0, 2, 0}, // no slots stated stays none (ungoverned is decided elsewhere)
-	} {
-		if got := doorShare(c.slots, c.fronts); got != c.want {
-			t.Errorf("doorShare(%d slots, %d fronts) = %d, want %d", c.slots, c.fronts, got, c.want)
+// The shares of every front add up to the worker's slots exactly, each front
+// gets n/fronts or one more, and the extra slots land on different fronts for
+// different workers. Only a worker with fewer slots than fronts is
+// overcommitted, by 1 per front.
+func TestDoorShareSplitsSlotsExactly(t *testing.T) {
+	keys := []string{"w1", "w2", "node-a", "node-b", "gang/llama/g0", "gang/llama/g1", "x", "y"}
+	for fronts := 1; fronts <= 5; fronts++ {
+		for n := 0; n <= 20; n++ {
+			extraAt := map[int]bool{}
+			for _, key := range keys {
+				sum := 0
+				for rank := range fronts {
+					got := doorShare(n, rank, fronts, key)
+					sum += got
+					if n >= fronts && got != n/fronts && got != n/fronts+1 {
+						t.Errorf("doorShare(%d slots, front %d of %d, %q) = %d, want %d or %d", n, rank, fronts, key, got, n/fronts, n/fronts+1)
+					}
+					if n >= fronts && got == n/fronts+1 {
+						extraAt[rank] = true
+					}
+				}
+				want := n
+				if n > 0 && n < fronts {
+					want = fronts // every front keeps 1
+				}
+				if sum != want {
+					t.Errorf("%d slots over %d fronts (%q): shares add up to %d, want %d", n, fronts, key, sum, want)
+				}
+			}
+			if n >= fronts && fronts > 1 && n%fronts != 0 && len(extraAt) < 2 {
+				t.Errorf("%d slots over %d fronts: the extra slots always land on the same front %v", n, fronts, extraAt)
+			}
 		}
+	}
+	if got := doorShare(8, 0, 1, "w1"); got != 8 {
+		t.Errorf("the leader alone holds every slot, got %d", got)
 	}
 }
 
@@ -72,19 +96,25 @@ func TestALeaderAdmitsItsShareAndGrowsWhenADoorLeaves(t *testing.T) {
 	}
 }
 
-func TestFourSlotsAndThreeFrontsGiveTwoEach(t *testing.T) {
+func TestFourSlotsAndThreeFrontsAddUpToFour(t *testing.T) {
 	srv := slottedLeader(t, 4, PolicyAdmission{})
 	now := time.Now()
 	srv.gateways.beat("door-1", 0, 0, now)
 	srv.gateways.beat("door-2", 0, 0, now)
 	srv.capacityChanged()
-	if c := srv.capacityFor(context.Background(), "m"); c.slots != 2 {
-		t.Fatalf("4 slots over the leader and two doors: 2 each, got %d", c.slots)
+	// The leader is front 0; 4 slots over 3 fronts are 2, 1, 1 in some
+	// rotation, so the leader holds 1 or 2 and the three hold 4 together.
+	want := doorShare(4, 0, 3, "w1")
+	if total := want + doorShare(4, 1, 3, "w1") + doorShare(4, 2, 3, "w1"); total != 4 {
+		t.Fatalf("the three fronts' shares of 4 slots add up to %d", total)
 	}
-	if n, ok := srv.routerSlots("w1"); !ok || n != 2 {
+	if c := srv.capacityFor(context.Background(), "m"); c.slots != want {
+		t.Fatalf("4 slots over the leader and two doors: the leader's share is %d, got %d", want, c.slots)
+	}
+	if n, ok := srv.routerSlots("w1"); !ok || n != want {
 		t.Errorf("the router's picker reads the same share: %d %v", n, ok)
 	}
-	if f := srv.admissionFairness(2); f["slot_scope"] != "split" || f["slot_fronts"] != 3 {
-		t.Errorf("/gatewayz states the split and the fronts: %v", f)
+	if f := srv.admissionFairness(2); f["slot_scope"] != "split" || f["slot_front"] != 0 || f["slot_fronts"] != 3 {
+		t.Errorf("/gatewayz states the split, this front and the fronts: %v", f)
 	}
 }

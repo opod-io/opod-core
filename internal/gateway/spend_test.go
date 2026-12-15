@@ -44,9 +44,9 @@ func TestAnUnreachableLeaderLeavesTheLastSnapshotStanding(t *testing.T) {
 	}
 }
 
-// PLAN T10.34: a door's slot share divides by the leader plus every live door,
-// itself included before the leader has heard it; a poll that changes the door
-// list says so (OnFronts), one that does not stays quiet.
+// PLAN T10.34: a door's place among the fronts — the leader first, then the
+// live doors by id, itself included before the leader has heard it; a poll
+// that changes the door list says so (OnFronts), one that does not stays quiet.
 func TestADoorCountsTheFrontsItSharesSlotsWith(t *testing.T) {
 	ctx := context.Background()
 	var body atomic.Value
@@ -59,21 +59,24 @@ func TestADoorCountsTheFrontsItSharesSlotsWith(t *testing.T) {
 	var signals atomic.Int32
 	s.OnFronts = func() { signals.Add(1) }
 
-	if n := s.Fronts("door-a"); n != 2 {
-		t.Errorf("before any poll: the leader and this door, got %d", n)
+	if r, n := s.Position("door-a"); r != 1 || n != 2 {
+		t.Errorf("before any poll: the leader and this door (front 1 of 2), got %d of %d", r, n)
 	}
 	if err := s.Poll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := s.Fronts("door-a"); n != 2 || signals.Load() != 0 {
-		t.Errorf("no doors heard yet: the leader and this door, no signal; got %d, %d signals", n, signals.Load())
+	if r, n := s.Position("door-a"); r != 1 || n != 2 || signals.Load() != 0 {
+		t.Errorf("no doors heard yet: the leader and this door, no signal; got %d of %d, %d signals", r, n, signals.Load())
 	}
 	body.Store(`{"ts":2,"doors":2,"gateways":["door-a","door-b"],"lag_bound_ms":10000}`)
 	if err := s.Poll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := s.Fronts("door-a"); n != 3 || signals.Load() != 1 {
-		t.Errorf("the leader and two doors: 3 fronts and one signal; got %d, %d signals", n, signals.Load())
+	if r, n := s.Position("door-a"); r != 1 || n != 3 || signals.Load() != 1 {
+		t.Errorf("the leader and two doors: front 1 of 3 and one signal; got %d of %d, %d signals", r, n, signals.Load())
+	}
+	if r, n := s.Position("door-b"); r != 2 || n != 3 {
+		t.Errorf("door-b sorts after door-a: front 2 of 3, got %d of %d", r, n)
 	}
 	if err := s.Poll(ctx); err != nil {
 		t.Fatal(err)
@@ -81,7 +84,7 @@ func TestADoorCountsTheFrontsItSharesSlotsWith(t *testing.T) {
 	if signals.Load() != 1 {
 		t.Errorf("the same door list must not signal again: %d", signals.Load())
 	}
-	if n := s.Fronts("door-c"); n != 4 {
-		t.Errorf("a door the leader has not heard yet counts itself: got %d", n)
+	if r, n := s.Position("door-0"); r != 1 || n != 4 {
+		t.Errorf("a door the leader has not heard yet counts itself, in id order: front 1 of 4, got %d of %d", r, n)
 	}
 }

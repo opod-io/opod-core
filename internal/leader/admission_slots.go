@@ -17,11 +17,15 @@ package leader
 //     dispatches against them.
 //   - the DOOR SHARE (PLAN T10.34, feature "admission_door_share"): every front
 //     — the leader and each live door — admits against its share of a worker's
-//     or gang's bounded number, that number divided by the fronts, rounded up,
-//     at least 1 (frontShare). Fronts do not coordinate per request; they agree
-//     on the count. Without the share N fronts could send a worker N times its
-//     slots. Rounding up keeps a worker usable from every front, so the total
-//     can pass the slots by at most fronts − 1 requests per worker.
+//     or gang's bounded number, split EXACTLY among the fronts (frontShare):
+//     each gets the number divided by the fronts, and the remainder goes one
+//     each to the fronts next in order from a starting front picked by the
+//     worker's key, so it lands on different fronts for different workers.
+//     Fronts do not coordinate per request; they agree on the order (the
+//     leader first, then the live doors by id), so their shares add up to the
+//     worker's number. Only a worker with fewer slots than fronts is
+//     overcommitted: every front keeps 1, or a front could never use it.
+//     Without the share N fronts could send a worker N times its slots.
 //
 //   - the KV BOUND (PLAN T23.11, feature "admission_kv_bound"): an engine's
 //     slots say how many requests it will RUN at once, not how many its KV
@@ -44,6 +48,7 @@ package leader
 
 import (
 	"context"
+	"hash/fnv"
 	"sort"
 	"time"
 
@@ -109,34 +114,50 @@ func (s *Server) admitSlotsOfKey(key string) (n int, kv, ok bool) {
 		return 0, false, false
 	}
 	if k, known := kvRequests(s.workerKVPool(key), s.plan.endpointContext()); known && k < n {
-		return s.frontShare(k), true, true
+		return s.frontShare(key, k), true, true
 	}
-	return s.frontShare(n), false, true
+	return s.frontShare(key, n), false, true
 }
 
-// frontCount is how many fronts share each worker's slots: on a door, the
-// leader's live door list as last polled (gateway.Spend.Fronts); on the
-// leader, itself plus its live doors.
-func (s *Server) frontCount() int {
+// frontPosition is where this front stands among the fronts that share each
+// worker's slots: on a door, its place in the leader's live door list as last
+// polled (gateway.Spend.Position); the leader is always front 0 of itself plus
+// its live doors.
+func (s *Server) frontPosition() (rank, fronts int) {
 	if s.front != nil {
-		return s.front.spend.Fronts(s.front.id)
+		return s.front.spend.Position(s.front.id)
 	}
-	return s.gateways.fronts(time.Now())
+	return 0, s.gateways.fronts(time.Now())
 }
 
-// frontShare is this front's share of n slots (PLAN T10.34).
-func (s *Server) frontShare(n int) int {
-	return doorShare(n, s.frontCount())
+// frontShare is this front's share of the n slots of the worker or gang
+// router key names (PLAN T10.34).
+func (s *Server) frontShare(key string, n int) int {
+	rank, fronts := s.frontPosition()
+	return doorShare(n, rank, fronts, key)
 }
 
-// doorShare divides n slots among fronts, rounded up and at least 1: a front
-// that got 0 could never send a worker a request, and rounding down would
-// leave slots no front may use.
-func doorShare(n, fronts int) int {
+// doorShare is front rank's share of n slots split among fronts. Every front
+// gets n / fronts; the n % fronts left over go one each to the fronts that
+// follow a starting front picked from key, so across many workers the extra
+// slots spread over every front instead of always landing on the first. The
+// shares of all fronts add up to n. With fewer slots than fronts every front
+// gets 1: a front with 0 could never send this worker a request.
+func doorShare(n, rank, fronts int, key string) int {
 	if n <= 0 || fronts <= 1 {
 		return n
 	}
-	return max((n+fronts-1)/fronts, 1)
+	if n < fronts {
+		return 1
+	}
+	h := fnv.New32a()
+	h.Write([]byte(key))
+	start := int(h.Sum32() % uint32(fronts))
+	share := n / fronts
+	if (rank-start+fronts)%fronts < n%fronts {
+		share++
+	}
+	return share
 }
 
 // routerSlots is the router's SlotSource: the bounded number.
@@ -184,7 +205,7 @@ func (s *Server) slotsOf(ctx context.Context, model string) (slots, ungoverned i
 		}
 		holders[router.GangKey(key.Model, key.Gang)] = true
 		if k, kv := s.gangSlots(key, coord); k > 0 {
-			slots += s.frontShare(k)
+			slots += s.frontShare(router.GangKey(key.Model, key.Gang), k)
 			kvBound = kvBound || kv
 		} else {
 			ungoverned++

@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -94,25 +95,23 @@ func (s *Spend) Poll(ctx context.Context) error {
 	return nil
 }
 
-// Fronts is how many fronts share each worker's slots, as this door last
-// heard it: the leader (it serves /v1 itself) plus every live door, this one
-// included even before the leader has heard its first push. A door that died
-// leaves the leader's live window within 45 s and this count at the next poll,
-// so within about 55 s. Fail-static: a door that cannot reach the leader keeps
-// the last count it had.
-func (s *Spend) Fronts(self string) int {
+// Position is where this door stands among the fronts that share each
+// worker's slots, as it last heard them (PLAN T10.34): the leader (it serves
+// /v1 itself) is front 0, then every live door sorted by id, this one included
+// even before the leader has heard its first push. Every front computes the
+// same order from the same list, so their shares of a worker add up to its
+// slots. A door that died leaves the leader's live window within 45 s and this
+// list at the next poll, so within about 55 s. Fail-static: a door that cannot
+// reach the leader keeps the last list it had.
+func (s *Spend) Position(self string) (rank, fronts int) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	n := 1 // the leader
-	seenSelf := false
-	for _, gw := range s.snap.Gateways {
-		n++
-		seenSelf = seenSelf || gw == self
+	doors := append([]string(nil), s.snap.Gateways...)
+	s.mu.RUnlock()
+	if !slices.Contains(doors, self) {
+		doors = append(doors, self)
 	}
-	if !seenSelf {
-		n++
-	}
-	return n
+	slices.Sort(doors)
+	return 1 + slices.Index(doors, self), 1 + len(doors)
 }
 
 // sameDoors reports whether two door lists name the same doors, in any order.

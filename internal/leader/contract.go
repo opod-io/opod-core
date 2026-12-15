@@ -446,9 +446,9 @@ func contractFeatures() map[string]bool {
 		// worker queues the excess inside the engine.
 		"admission_kv_bound": true,
 		// Every front — the leader and each live --role gateway door — admits
-		// against its share of a worker's or gang's slots: the slots divided by
-		// the fronts, rounded up, at least 1 (PLAN T10.34). /gatewayz says
-		// admission.slot_scope: split and slot_fronts. Without this key each
+		// against its share of a worker's or gang's slots, split exactly by the
+		// fronts' order (PLAN T10.34). /gatewayz says admission.slot_scope:
+		// split, slot_front and slot_fronts. Without this key each
 		// door counted the whole slots, so N doors could send N times them.
 		"admission_door_share": true,
 		// A vLLM or SGLang worker's heartbeat load carries engine_ttft_p50_ms,

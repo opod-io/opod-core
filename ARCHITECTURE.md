@@ -1818,12 +1818,15 @@ Mechanisms a manager drives through this surface:
   `standard` with share 1, on the same gate. Only `/v1/chat/completions` passes the gate; embeddings and rerank do
   not. A hedged request counts one slot in the pool and occupies one per replica on the workers. Each
   front — the leader and every live `--role gateway` door — admits against its SHARE of a worker's or gang's slots
-  (and of its KV bound): the number divided by the fronts, rounded up, at least 1 (`admission_slots.go` `frontShare`,
+  (and of its KV bound), split exactly: the fronts agree on an order — the leader first, then the live doors by id —
+  each gets the number divided by the fronts, and the remainder goes one each to the fronts after a start hashed from
+  the worker's key, so the shares add up to the number (`admission_slots.go` `frontShare`,
   feature `admission_door_share`, PLAN T10.34). A door mirrors the slots from the leader's registry and learns the
   door list from the spend snapshot it polls every 10 s; the leader counts a door live for 45 s after its last push,
   so a door that dies leaves every count within ~55 s, and meanwhile the requests past a survivor's share wait in its
-  queue, never refused. Together the fronts send a worker at most its slots plus fronts − 1 (`/gatewayz`
-  `admission.slot_scope: split`, `slot_fronts`). The cost: a request whose worker is full for this front waits even
+  queue, never refused. Together the fronts send a worker at most its slots; only a worker with fewer slots than fronts
+  gets 1 from each, and for up to one 10 s poll after the door list changes two fronts can disagree by a slot
+  (`/gatewayz` `admission.slot_scope: split`, `slot_front`, `slot_fronts`). The cost: a request whose worker is full for this front waits even
   when another front has room on it. Metrics: `opod_admission_in_flight{model,class}`, `opod_admission_slots{model}`,
   `opod_worker_slots{node}` beside `opod_router_inflight{node}`, `opod_admission_held{class}`,
   `opod_admission_shed_total{class,reason}`, `opod_admission_slot_waits_total{class}`, and the wait itself,
