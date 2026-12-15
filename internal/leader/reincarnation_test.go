@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,11 +44,12 @@ func TestNewBootIDDropsThePreviousIncarnation(t *testing.T) {
 	}
 	defer st.Close()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	// The worker's own /v1/process/stop: the shard teardown reaches it.
-	stops := 0
+	// The worker's own /v1/process/stop: the shard teardown reaches it. The
+	// handler runs on the server's goroutine, so the count is atomic.
+	var stops atomic.Int32
 	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/process/stop") {
-			stops++
+			stops.Add(1)
 		}
 		w.WriteHeader(200)
 	}))
@@ -92,30 +94,43 @@ func TestNewBootIDDropsThePreviousIncarnation(t *testing.T) {
 	if pl, _ := st.Placements().GetByNode(ctx, "n1"); len(pl) != 0 {
 		t.Fatalf("new boot id: placements of the previous process must be gone, got %v", pl)
 	}
+	// The teardown runs off the heartbeat (reincarnated's goroutine): it
+	// stops each part's process, deletes the rows, then records shard.stale.
+	// Wait for its last step; the stop and the row delete came before it.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		sh, _ := st.Shards().GetByModel(ctx, "m")
-		if len(sh) == 0 {
+		if len(sh) == 0 && eventSeen(ctx, t, st, "shard.stale") {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("new boot id: the shard group with a part on the node must be removed, still %v", sh)
+			t.Fatalf("new boot id: the shard group with a part on the node must be removed and journalled (shard.stale), still %v", sh)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if stops == 0 {
+	if stops.Load() == 0 {
 		t.Fatal("the teardown must ask the worker to stop the recorded process")
 	}
 	n, _ := st.Nodes().Get(ctx, "n1")
 	if n.BootID != "boot-b" {
 		t.Fatalf("row carries the new boot id: %q", n.BootID)
 	}
-	events, _ := st.EventLog().After(ctx, 0, 100)
-	seen := map[string]bool{}
+	if !eventSeen(ctx, t, st, "node.reincarnated") {
+		t.Fatal("event node.reincarnated expected")
+	}
+}
+
+// eventSeen reports whether the journal holds an event of the type.
+func eventSeen(ctx context.Context, t *testing.T, st store.Store, typ string) bool {
+	t.Helper()
+	events, err := st.EventLog().After(ctx, 0, 100)
+	if err != nil {
+		t.Fatalf("read the journal: %v", err)
+	}
 	for _, e := range events {
-		seen[e.Type] = true
+		if e.Type == typ {
+			return true
+		}
 	}
-	if !seen["node.reincarnated"] || !seen["shard.stale"] {
-		t.Fatalf("events node.reincarnated + shard.stale expected, got %v", seen)
-	}
+	return false
 }

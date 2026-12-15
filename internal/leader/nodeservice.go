@@ -310,15 +310,24 @@ func (s *Server) HeartbeatNode(ctx context.Context, req HeartbeatRequest, caller
 		s.prefix.forget(req.ID) // a new process holds a new cache
 	}
 	s.prefix.apply(req.ID, req.KVBlocks)
-	if incarnation(n.BootID, req.BootID) == incarnationNew {
-		// The process behind the id changed between heartbeats (a container
-		// restarted in place: same pod, same address — the case no address
-		// heuristic catches). R10.1.
-		previous := n.BootID
-		n.BootID = req.BootID
+	// The process behind the id changed between heartbeats (a container
+	// restarted in place: same pod, same address — the case no address
+	// heuristic catches). R10.1.
+	previous, reincarnation := n.BootID, incarnation(n.BootID, req.BootID) == incarnationNew
+	if reincarnation || (n.BootID == "" && req.BootID != "") {
+		n.BootID = req.BootID // a row from before the field adopts the process it now names
+	}
+	// A targeted write, never the row read above: a drain (or undrain) that
+	// lands between that read and this write must not be undone by it. It
+	// comes before the teardown, as in RegisterNode: the teardown reads the
+	// node row to tell a worker replaced since it started, and a boot id
+	// written after it started read as exactly that, so its stop was skipped
+	// by timing (PLAN T10.37).
+	if err := s.store.Nodes().Heartbeat(ctx, n.ID, time.Now(), n.BootID); err != nil {
+		return err
+	}
+	if reincarnation {
 		s.reincarnated(ctx, *n, previous)
-	} else if n.BootID == "" && req.BootID != "" {
-		n.BootID = req.BootID // a row from before the field: adopt the process it now names
 	}
 	if v, again := s.reconcileNodes.LoadAndDelete(req.ID); again {
 		why, _ := v.(string)
@@ -328,11 +337,6 @@ func (s *Server) HeartbeatNode(ctx context.Context, req HeartbeatRequest, caller
 		go s.reconcileShardsOn(*n, why)
 	} else if partDown {
 		go s.reconcileShardsOn(*n, whyPartProcessDown)
-	}
-	// A targeted write, never the row read above: a drain (or undrain) that
-	// lands between that read and this write must not be undone by it.
-	if err := s.store.Nodes().Heartbeat(ctx, n.ID, time.Now(), n.BootID); err != nil {
-		return err
 	}
 	// Whatever this heartbeat changes — a lost worker alive again, an engine
 	// reporting again, a placement now ready — held requests look again once

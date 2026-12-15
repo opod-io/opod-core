@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **A worker that restarts in place has its old gang part stopped every time, not by timing (T10.37).** A heartbeat
+  with a new boot id started the teardown of that worker's gang rows before it saved the new boot id. The teardown
+  reads the node row to tell a worker replaced while it runs, so a save that landed between its two reads skipped the
+  stop of the old part. The heartbeat now saves the boot id first, as a register already did.
+
 ## v0.4.10 — 2026-12-14
 
 v0.4.9 was tagged but never released: its release run stopped before building, because the action that installs
