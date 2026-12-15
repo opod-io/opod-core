@@ -27,18 +27,25 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # GoReleaser is installed BEFORE cosign is on PATH: the action checks
+      # GoReleaser's own signature with whatever cosign it finds, and v2.4.1
+      # cannot read that bundle without --new-bundle-format (the v0.4.9 run
+      # failed there, before building anything).
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: latest
+          install-only: true
+
       # GoReleaser's `signs` runs cosign to sign checksums.txt keyless (T10.33);
       # id-token: write above is what makes that identity. v2.4.1, the same
-      # cosign the images workflow pins, already writes the --bundle format.
+      # cosign the images workflow pins, writes the standard Sigstore bundle
+      # with --new-bundle-format (.goreleaser.yaml).
       - uses: sigstore/cosign-installer@v3
         with:
           cosign-release: 'v2.4.1'
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
-        with:
-          version: latest
-          args: release --clean
+        run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Optional, only needed if you want the Homebrew formula bumped

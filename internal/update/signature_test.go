@@ -18,12 +18,15 @@ func noCosign(t *testing.T) {
 
 // fakeCosign stands in for cosign for one test. Its "bundle" is a copy of the
 // blob it signs: verify-blob passes only when the bundle matches exactly the
-// checksums.txt it is given, the property a real bundle has.
+// checksums.txt it is given, the property a real bundle has. Like cosign v2.4
+// to v2.6 reading the standard bundle the release writes, it refuses one read
+// without --new-bundle-format.
 func fakeCosign(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	script := `#!/bin/sh
 [ "$1" = verify-blob ] || { echo "unexpected: $*" >&2; exit 2; }
+case " $* " in *" --new-bundle-format "*) ;; *) echo "Error: bundle does not contain cert for verification, please provide public key" >&2; exit 1 ;; esac
 while [ $# -gt 1 ]; do [ "$1" = --bundle ] && b=$2; shift; done
 cmp -s "$b" "$1" && exit 0
 echo "Error: none of the expected identities matched what was in the certificate" >&2

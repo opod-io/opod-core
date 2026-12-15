@@ -72,7 +72,9 @@ func verifySignature(base, version, sumPath, dir string, report func(format stri
 	if err := download(base+"/"+bundleName, bundle); err != nil {
 		return fmt.Errorf("the signature of %s's checksums.txt could not be read (%w) — refusing to install: every release after %s is signed", version, err, LastUnsigned)
 	}
-	out, err := exec.Command(cosign, "verify-blob", "--bundle", bundle,
+	// --new-bundle-format: the release writes the standard Sigstore bundle;
+	// cosign v2.4 to v2.6 read it only with the flag, v3 with or without.
+	out, err := exec.Command(cosign, "verify-blob", "--new-bundle-format", "--bundle", bundle,
 		"--certificate-identity-regexp", SignerIdentity,
 		"--certificate-oidc-issuer", SignerIssuer, sumPath).CombinedOutput()
 	if err != nil {
@@ -85,6 +87,6 @@ func verifySignature(base, version, sumPath, dir string, report func(format stri
 // VerifyCommand is how a person checks a release's signature by hand, with
 // checksums.txt and its bundle downloaded beside each other.
 func VerifyCommand(version string) string {
-	return fmt.Sprintf("download checksums.txt and %s from %s/releases/tag/%s, then: cosign verify-blob --bundle %s --certificate-identity-regexp '%s' --certificate-oidc-issuer %s checksums.txt",
+	return fmt.Sprintf("download checksums.txt and %s from %s/releases/tag/%s, then: cosign verify-blob --new-bundle-format --bundle %s --certificate-identity-regexp '%s' --certificate-oidc-issuer %s checksums.txt",
 		bundleName, RepoURL, version, bundleName, SignerIdentity, SignerIssuer)
 }

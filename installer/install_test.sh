@@ -44,6 +44,7 @@ EOF
 cat > "$work/cosign" <<'EOF'
 #!/bin/sh
 [ "$1" = verify-blob ] || { echo "unexpected: $*" >&2; exit 2; }
+case " $* " in *" --new-bundle-format "*) ;; *) echo "Error: bundle does not contain cert for verification, please provide public key" >&2; exit 1 ;; esac
 while [ $# -gt 1 ]; do [ "$1" = --bundle ] && b=$2; shift; done
 cmp -s "$b" "$1" && exit 0
 echo "Error: none of the expected identities matched what was in the certificate" >&2

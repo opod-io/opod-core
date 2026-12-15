@@ -286,7 +286,7 @@ newer_than() {
 # is installed and the release is signed; it exits on a missing or bad one.
 verify_signature() {
     if ! command -v cosign >/dev/null 2>&1; then
-        note "signature not checked: cosign is not installed. To check it by hand, download checksums.txt and checksums.txt.sigstore.json from https://github.com/${REPO}/releases/tag/${VERSION}, then: cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity-regexp '${SIGNER_IDENTITY}' --certificate-oidc-issuer ${SIGNER_ISSUER} checksums.txt"
+        note "signature not checked: cosign is not installed. To check it by hand, download checksums.txt and checksums.txt.sigstore.json from https://github.com/${REPO}/releases/tag/${VERSION}, then: cosign verify-blob --new-bundle-format --bundle checksums.txt.sigstore.json --certificate-identity-regexp '${SIGNER_IDENTITY}' --certificate-oidc-issuer ${SIGNER_ISSUER} checksums.txt"
         return
     fi
     if ! newer_than "$VERSION" "$LAST_UNSIGNED"; then
@@ -298,7 +298,9 @@ verify_signature() {
         err "  every release after ${LAST_UNSIGNED} is signed: ${SIG_URL}"
         exit 1
     fi
-    if cosign verify-blob --bundle "$tmp_dir/checksums.txt.sigstore.json" \
+    # --new-bundle-format: the release writes the standard Sigstore bundle;
+    # cosign v2.4 to v2.6 read it only with the flag, v3 with or without.
+    if cosign verify-blob --new-bundle-format --bundle "$tmp_dir/checksums.txt.sigstore.json" \
         --certificate-identity-regexp "$SIGNER_IDENTITY" \
         --certificate-oidc-issuer "$SIGNER_ISSUER" \
         "$tmp_dir/checksums.txt" >"$tmp_dir/cosign.log" 2>&1; then

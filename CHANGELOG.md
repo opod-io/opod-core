@@ -7,9 +7,11 @@ the last section.
 
 ## Unreleased
 
-## v0.4.9 — 2026-12-14
+## v0.4.10 — 2026-12-14
 
-The first signed release: `checksums.txt` carries a Sigstore bundle, and the installer and `opod update` check it when
+v0.4.9 was tagged but never released: its release run stopped before building, because the action that installs
+GoReleaser checked GoReleaser's own signature with the cosign pinned for signing, which could not read it. v0.4.10 is
+the same code with the release workflow and the bundle format fixed. The first signed release: `checksums.txt` carries a Sigstore bundle, and the installer and `opod update` check it when
 cosign is installed. Several front doors split each worker's slots exactly instead of each filling them (on the
 design-partner cell 4 slots behind the leader and two doors: the engine queued 0, where v0.4.8 queued up to 8). A worker
 accepts only a signed request and its token no longer crosses the network. Also: speculative decoding (EAGLE-3, MTP),
@@ -28,8 +30,9 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
   after v0.4.8 the release workflow signs `checksums.txt` keyless with cosign (`checksums.txt.sigstore.json` beside
   it). With `cosign` on PATH, `installer/install.sh` and `opod update` verify it against the release workflow's
   identity and refuse a missing or bad signature; releases up to v0.4.8 install on their checksum as before. Without
-  cosign both install on the checksum and print one line saying how to check by hand. `installer/install_test.sh`
-  holds the rules and runs in CI.
+  cosign both install on the checksum and print one line saying how to check by hand. The bundle is the standard
+  Sigstore format (`--new-bundle-format`), so checking it needs cosign v2.4 or newer; an older cosign fails the check
+  and the install is refused. `installer/install_test.sh` holds the rules and runs in CI.
 - **Several doors no longer send a worker several times its slots (T10.34).** Each front — the leader and every live
   `--role gateway` door — admits against its share of a worker's or gang's slots (and of its KV bound): the slots
   split exactly, so together the fronts never send a worker more than its slots. 8 slots behind the leader and one door

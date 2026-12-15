@@ -94,7 +94,7 @@ signs:
     cmd: cosign
     artifacts: checksum
     signature: '${artifact}.sigstore.json'
-    args: ['sign-blob', '--bundle=${signature}', '${artifact}', '--yes']
+    args: ['sign-blob', '--new-bundle-format', '--bundle=${signature}', '${artifact}', '--yes']
     output: true
 
 snapshot:
