@@ -83,15 +83,30 @@ func TestLoopSurvivesAHeartbeat401WhileRegisterIsAccepted(t *testing.T) {
 	f := newFakeLeader(t)
 	f.set(200, 401) // the leader restarted: heartbeats refused, re-register accepted
 	a := newAgent(f)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if err := a.Loop(ctx); err != context.DeadlineExceeded {
+	done := make(chan error, 1)
+	go func() { done <- a.Loop(ctx) }()
+	// Wait for the count, not for a fixed window: a loaded machine (a full
+	// `make check`) may fit only a couple of 2 ms beats into tens of ms
+	// (PLAN T10.36). More 401s than MaxRefusedRegisters, each answered by an
+	// accepted re-register, must not end the loop.
+	want := MaxRefusedRegisters + 2
+	registers := func() int { f.mu.Lock(); defer f.mu.Unlock(); return f.registers }
+	deadline := time.Now().Add(10 * time.Second)
+	for registers() < want && time.Now().Before(deadline) {
+		select {
+		case err := <-done:
+			t.Fatalf("a 401 storm on heartbeats with a working re-register never exits: %v (after %d registers)", err, registers())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; err != context.Canceled {
 		t.Fatalf("a 401 storm on heartbeats with a working re-register never exits: %v", err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.registers < MaxRefusedRegisters+2 {
-		t.Fatalf("re-registered on every 401 (%d registers)", f.registers)
+	if got := registers(); got < want {
+		t.Fatalf("re-registered on every 401: want ≥ %d registers within 10 s, got %d", want, got)
 	}
 }
 
