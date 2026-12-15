@@ -7,6 +7,15 @@ the last section.
 
 ## Unreleased
 
+## v0.4.9 — 2026-12-14
+
+The first signed release: `checksums.txt` carries a Sigstore bundle, and the installer and `opod update` check it when
+cosign is installed. Several front doors split each worker's slots exactly instead of each filling them (on the
+design-partner cell 4 slots behind the leader and two doors: the engine queued 0, where v0.4.8 queued up to 8). A worker
+accepts only a signed request and its token no longer crosses the network. Also: speculative decoding (EAGLE-3, MTP),
+long context past the native window, reasoning output, mixture-of-experts switches and an expert gang with a pipeline,
+llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
+
 - **An expert-parallel gang can run a pipeline across machines (T18.7).** A mixture-of-experts model too big for
   one machine could keep its experts spread only by running the all-to-all every layer over the network. With
   `pp` equal to the part count, each part is one pipeline stage on vLLM's multi-node launcher and its tensor group
