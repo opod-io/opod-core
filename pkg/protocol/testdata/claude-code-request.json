@@ -1,0 +1,54 @@
+{
+  "model": "qwen3-coder",
+  "max_tokens": 32000,
+  "stream": true,
+  "metadata": {"user_id": "user_0000_account__session_00000000-0000-0000-0000-000000000000"},
+  "system": [
+    {"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude.", "cache_control": {"type": "ephemeral"}},
+    {"type": "text", "text": "You are an interactive CLI tool that helps users with software engineering tasks.", "cache_control": {"type": "ephemeral"}}
+  ],
+  "thinking": {"type": "adaptive"},
+  "output_config": {"effort": "high"},
+  "context_management": {"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]},
+  "tools": [
+    {
+      "name": "Read",
+      "description": "Reads a file from the local filesystem.",
+      "input_schema": {
+        "type": "object",
+        "properties": {"file_path": {"type": "string", "description": "The absolute path to the file to read"}},
+        "required": ["file_path"],
+        "additionalProperties": false,
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "Bash",
+      "description": "Executes a given bash command.",
+      "input_schema": {
+        "type": "object",
+        "properties": {"command": {"type": "string"}, "timeout": {"type": "number"}},
+        "required": ["command"]
+      },
+      "cache_control": {"type": "ephemeral"}
+    }
+  ],
+  "messages": [
+    {"role": "user", "content": [
+      {"type": "text", "text": "<system-reminder>The date is 2026-12-15.</system-reminder>"},
+      {"type": "text", "text": "What does main.go print?", "cache_control": {"type": "ephemeral"}}
+    ]},
+    {"role": "assistant", "content": [
+      {"type": "thinking", "thinking": "I should read main.go first.", "signature": "EqQBCkYIBxgCKkBrandomsignaturebytes=="},
+      {"type": "text", "text": "Let me read it."},
+      {"type": "tool_use", "id": "toolu_01A", "name": "Read", "input": {"file_path": "/src/main.go"}},
+      {"type": "tool_use", "id": "toolu_01B", "name": "Read", "input": {"file_path": "/src/screenshot.png"}}
+    ]},
+    {"role": "user", "content": [
+      {"type": "tool_result", "tool_use_id": "toolu_01A", "content": [{"type": "text", "text": "package main\nfunc main() { println(\"hi\") }"}], "cache_control": {"type": "ephemeral"}},
+      {"type": "tool_result", "tool_use_id": "toolu_01B", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}]}
+    ]},
+    {"role": "system", "content": "The user switched to plan mode."},
+    {"role": "user", "content": "And what would change if it printed twice?"}
+  ]
+}

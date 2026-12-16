@@ -50,7 +50,7 @@ func TestANonStreamedAnswerIsDeliveredBeforeItsUsageRow(t *testing.T) {
 		{"anthropic", `{"model":"m","messages":[{"role":"user","content":"hi"}]}`, `"type":"message"`,
 			func(h *Handler) http.HandlerFunc {
 				return func(w http.ResponseWriter, r *http.Request) {
-					aw := NewAnthropicWriter(w, "m")
+					aw := NewAnthropicWriter(w, "m", false)
 					defer aw.Finish()
 					h.ChatCompletions(aw, r)
 				}

@@ -7,6 +7,21 @@ the last section.
 
 ## Unreleased
 
+- **Claude Code runs on `/v1/messages` (GW14).** The Anthropic translator refused what Claude Code sends every turn.
+  It now serves `thinking` (`enabled` or `adaptive`): the engine's reasoning comes back as `thinking` blocks, streamed
+  and not, with an empty `signature` because no engine can sign. `output_config.effort` becomes the chat
+  `reasoning_effort` (`max` and `xhigh` become `high`) and `output_config.format` becomes `response_format`.
+  `role: "system"` turns inside `messages` become system messages in place. A `tool_result` may carry base64 images
+  (Claude Code sends one when it reads an image file): the tool message keeps the text and says
+  `[image attached below]`, and the images go in the user message that follows, because most engines take text only
+  in a tool message. `cache_control`, `context_management`,
+  signed `thinking` and `redacted_thinking` blocks of earlier turns (left out of the history) and unknown top-level
+  fields are accepted and ignored. Still refused `400` by name, because they change the answer: server tools (a tool
+  `type` other than `custom`), `mcp_servers`, `container`, documents and image URLs. A streamed answer whose usage
+  arrives in its own chunk after the finish now carries it in `message_delta`.
+- **The Anthropic ↔ chat translator is a public package, `pkg/protocol`.** `MessagesToChat`, `ChatToMessage`,
+  `NewMessagesStream` and the Anthropic error envelope moved out of `internal/api`, standard library only, so a
+  gateway in front of a chat-only server can translate an Anthropic caller the same way the leader does.
 - **Each front keeps one request ready in the engine (T10.34).** v0.4.10 split a worker's slots exactly among the
   leader and its doors, and a slot then idled for a front's dispatch round trip after every request. Each front now
   admits its share plus one, so together they send a worker at most its slots plus one per front. On the

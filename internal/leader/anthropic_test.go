@@ -38,9 +38,9 @@ func TestAnthropicRoutesAnswerInAnthropicShape(t *testing.T) {
 	}
 
 	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
-		resp, out := post(path, `{"model":"m","max_tokens":8,"thinking":{"type":"enabled","budget_tokens":64},"messages":[{"role":"user","content":"hi"}]}`)
+		resp, out := post(path, `{"model":"m","max_tokens":8,"mcp_servers":[{"type":"url","url":"https://mcp.example.com","name":"x"}],"messages":[{"role":"user","content":"hi"}]}`)
 		if resp.StatusCode != http.StatusBadRequest || errType(out) != "invalid_request_error" {
-			t.Errorf("%s with thinking: %d %v", path, resp.StatusCode, out)
+			t.Errorf("%s with mcp_servers: %d %v", path, resp.StatusCode, out)
 		}
 		resp, out = post(path, `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`)
 		if resp.StatusCode != http.StatusServiceUnavailable || errType(out) != "overloaded_error" || resp.Header.Get("Retry-After") == "" {

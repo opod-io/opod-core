@@ -9,102 +9,8 @@ import (
 	"testing"
 
 	"github.com/opod-io/opod-core/internal/engines"
+	"github.com/opod-io/opod-core/pkg/protocol"
 )
-
-// A Messages request with every translated field becomes the chat request an
-// OpenAI-shaped client would have sent (T19.3).
-func TestAnthropicRequestTranslates(t *testing.T) {
-	chat, model, stream, aerr := AnthropicToChat([]byte(`{
-		"model":"m","max_tokens":64,"stream":true,"temperature":0.2,"top_p":0.9,"top_k":40,
-		"stop_sequences":["END"],"metadata":{"user_id":"u-7"},
-		"system":[{"type":"text","text":"Be brief."},{"type":"text","text":"Use tools."}],
-		"tools":[{"name":"get_weather","description":"Weather now","input_schema":{"type":"object","properties":{"city":{"type":"string"}}}}],
-		"tool_choice":{"type":"any","disable_parallel_tool_use":true},
-		"messages":[
-			{"role":"user","content":[{"type":"text","text":"What is this, and the weather?"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0"}}]},
-			{"role":"assistant","content":[{"type":"text","text":"Checking."},{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{"city":"Paris"}}]},
-			{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"18C"}]},{"type":"text","text":"Thanks"}]}
-		]}`), false)
-	if aerr != nil || model != "m" || !stream {
-		t.Fatalf("translate: %v model=%q stream=%v", aerr, model, stream)
-	}
-	var got struct {
-		Messages []struct {
-			Role       string          `json:"role"`
-			Content    json.RawMessage `json:"content"`
-			ToolCalls  json.RawMessage `json:"tool_calls"`
-			ToolCallID string          `json:"tool_call_id"`
-		} `json:"messages"`
-		MaxTokens         int             `json:"max_tokens"`
-		Stream            bool            `json:"stream"`
-		Stop              []string        `json:"stop"`
-		TopK              int             `json:"top_k"`
-		User              string          `json:"user"`
-		Tools             json.RawMessage `json:"tools"`
-		ToolChoice        json.RawMessage `json:"tool_choice"`
-		ParallelToolCalls *bool           `json:"parallel_tool_calls"`
-	}
-	if err := json.Unmarshal(chat, &got); err != nil {
-		t.Fatal(err)
-	}
-	roles := []string{}
-	for _, m := range got.Messages {
-		roles = append(roles, m.Role)
-	}
-	if strings.Join(roles, ",") != "system,user,assistant,tool,user" {
-		t.Fatalf("roles %v in %s", roles, chat)
-	}
-	if string(got.Messages[0].Content) != `"Be brief.\n\nUse tools."` {
-		t.Errorf("system = %s", got.Messages[0].Content)
-	}
-	if !strings.Contains(string(got.Messages[1].Content), `"url":"data:image/png;base64,iVBORw0"`) {
-		t.Errorf("image part = %s", got.Messages[1].Content)
-	}
-	if !strings.Contains(string(got.Messages[2].ToolCalls), `"id":"toolu_1"`) || !strings.Contains(string(got.Messages[2].ToolCalls), `"arguments":"{\"city\":\"Paris\"}"`) {
-		t.Errorf("tool call = %s", got.Messages[2].ToolCalls)
-	}
-	if got.Messages[3].ToolCallID != "toolu_1" || string(got.Messages[3].Content) != `"18C"` {
-		t.Errorf("tool result = %+v", got.Messages[3])
-	}
-	if got.MaxTokens != 64 || !got.Stream || got.Stop[0] != "END" || got.TopK != 40 || got.User != "u-7" {
-		t.Errorf("scalars = %+v", got)
-	}
-	if !strings.Contains(string(got.Tools), `"parameters":{"type":"object"`) || string(got.ToolChoice) != `"required"` || got.ParallelToolCalls == nil || *got.ParallelToolCalls {
-		t.Errorf("tools %s choice %s parallel %v", got.Tools, got.ToolChoice, got.ParallelToolCalls)
-	}
-
-	// count_tokens: no max_tokens needed, a one-token unstreamed generation.
-	chat, _, stream, aerr = AnthropicToChat([]byte(`{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`), true)
-	if aerr != nil || stream || !strings.Contains(string(chat), `"max_tokens":1`) || strings.Contains(string(chat), `"stream"`) {
-		t.Fatalf("count: %v stream=%v %s", aerr, stream, chat)
-	}
-}
-
-// What this endpoint cannot serve is refused in Anthropic's envelope, naming
-// the field — never accepted and ignored.
-func TestAnthropicRequestRefusals(t *testing.T) {
-	msgs := `"messages":[{"role":"user","content":"hi"}]`
-	for name, body := range map[string]string{
-		"no max_tokens":    `{"model":"m",` + msgs + `}`,
-		"thinking":         `{"model":"m","max_tokens":5,"thinking":{"type":"enabled","budget_tokens":1024},` + msgs + `}`,
-		"server tool":      `{"model":"m","max_tokens":5,"tools":[{"type":"web_search_20250305","name":"web_search"}],` + msgs + `}`,
-		"image by url":     `{"model":"m","max_tokens":5,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"https://x/y.png"}}]}]}`,
-		"document":         `{"model":"m","max_tokens":5,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","data":"x"}}]}]}`,
-		"mcp_servers":      `{"model":"m","max_tokens":5,"mcp_servers":[],` + msgs + `}`,
-		"unknown field":    `{"model":"m","max_tokens":5,"frobnicate":1,` + msgs + `}`,
-		"no messages":      `{"model":"m","max_tokens":5,"messages":[]}`,
-		"bad role":         `{"model":"m","max_tokens":5,"messages":[{"role":"system","content":"hi"}]}`,
-		"tool_use in user": `{"model":"m","max_tokens":5,"messages":[{"role":"user","content":[{"type":"tool_use","id":"t","name":"n","input":{}}]}]}`,
-	} {
-		_, _, _, aerr := AnthropicToChat([]byte(body), false)
-		if aerr == nil || aerr.Status != http.StatusBadRequest || aerr.Type != "invalid_request_error" {
-			t.Errorf("%s: %+v, want a 400 invalid_request_error", name, aerr)
-		}
-	}
-	if _, _, _, aerr := AnthropicToChat([]byte(`{"model":"m","max_tokens":5,"thinking":{"type":"disabled"},`+msgs+`}`), false); aerr != nil {
-		t.Errorf("thinking disabled is accepted: %v", aerr)
-	}
-}
 
 // toolEngine answers a sentence and one tool call in fragments, as vLLM
 // streams them, then its usage.
@@ -123,17 +29,17 @@ func (e *toolEngine) Chat(_ context.Context, _ engines.ChatRequest) (<-chan engi
 }
 
 // serveMessages runs a Messages body through the chat handler the way the
-// leader does: translated in, the answer rewritten on the way out.
+// leader does (the translation itself is tested in pkg/protocol): translated in, the answer rewritten on the way out.
 func serveMessages(t *testing.T, h *Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	chat, model, _, aerr := AnthropicToChat([]byte(body), false)
-	if aerr != nil {
-		t.Fatal(aerr)
+	req, perr := protocol.MessagesToChat([]byte(body), false)
+	if perr != nil {
+		t.Fatal(perr)
 	}
 	rec := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
-	r = WithRequestBody(r.WithContext(WithProtocol(r.Context(), ProtocolAnthropic)), chat)
-	aw := NewAnthropicWriter(rec, model)
+	r = WithRequestBody(r.WithContext(WithProtocol(r.Context(), ProtocolAnthropic)), req.Chat)
+	aw := NewAnthropicWriter(rec, req.Model, req.Thinking)
 	h.ChatCompletions(aw, r)
 	aw.Finish()
 	return rec
@@ -229,12 +135,53 @@ func TestAnthropicAnswerStreamed(t *testing.T) {
 	}
 }
 
+// thinkingEngine is a reasoning model: its parser splits the thinking out of
+// the answer (T33.2), and the chat stream relays it as reasoning_content.
+type thinkingEngine struct{ cancelEngine }
+
+func (e *thinkingEngine) Chat(_ context.Context, _ engines.ChatRequest) (<-chan engines.StreamEvent, error) {
+	out := make(chan engines.StreamEvent, 4)
+	out <- engines.StreamEvent{Reasoning: "Two plus two."}
+	out <- engines.StreamEvent{Delta: "4"}
+	out <- engines.StreamEvent{Done: true, Reason: "stop", Usage: &engines.Usage{PromptTokens: 9, CompletionTokens: 6, TotalTokens: 15}}
+	close(out)
+	return out, nil
+}
+
+// A caller that asks for thinking (Claude Code sends adaptive thinking every
+// turn) gets the engine's reasoning as a thinking block, streamed and not; one
+// that does not ask gets the answer alone (GW14).
+func TestAnthropicThinkingThroughTheChatPath(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		absent           string
+	}{
+		{"streamed", `{"model":"m","max_tokens":64,"stream":true,"thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"2+2?"}]}`,
+			`"delta":{"thinking":"Two plus two.","type":"thinking_delta"}`, ""},
+		{"aggregated", `{"model":"m","max_tokens":64,"thinking":{"type":"enabled","budget_tokens":1024},"messages":[{"role":"user","content":"2+2?"}]}`,
+			`"content":[{"signature":"","thinking":"Two plus two.","type":"thinking"},{"text":"4","type":"text"}]`, ""},
+		{"not asked", `{"model":"m","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"2+2?"}]}`,
+			`"text_delta"`, "thinking"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{Engine: &thinkingEngine{}, Store: usageTestStore(t), Default: "m"}
+			rec := serveMessages(t, h, tc.body)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
+				t.Fatalf("status %d, want %s in\n%s", rec.Code, tc.want, rec.Body)
+			}
+			if tc.absent != "" && strings.Contains(rec.Body.String(), tc.absent) {
+				t.Errorf("%q in an answer that did not ask for it:\n%s", tc.absent, rec.Body)
+			}
+		})
+	}
+}
+
 // An error the chat path writes reaches the caller in Anthropic's envelope,
 // with Anthropic's type for its status.
 func TestAnthropicErrorEnvelope(t *testing.T) {
 	for status, typ := range map[int]string{404: "not_found_error", 503: "overloaded_error", 429: "rate_limit_error", 400: "invalid_request_error", 502: "api_error"} {
 		rec := httptest.NewRecorder()
-		aw := NewAnthropicWriter(rec, "m")
+		aw := NewAnthropicWriter(rec, "m", false)
 		writeJSONError(aw, status, "whatever", "the reason")
 		aw.Finish()
 		var e struct {

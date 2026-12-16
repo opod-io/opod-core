@@ -426,7 +426,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 ### Inference
 
 - OpenAI-compatible API (`/v1/chat/completions`, `/v1/embeddings`, `/v1/models`) and `/v1/rerank` (ADR-084)
-- **Anthropic Messages** (`/v1/messages`, `/v1/messages/count_tokens`) on every chat model, translated to the chat path (ADR-092 §1): text, base64 images, tools and streaming; extended thinking, server tools, documents and image URLs are refused `400` with the field named
+- **Anthropic Messages** (`/v1/messages`, `/v1/messages/count_tokens`) on every chat model, translated to the chat path (ADR-092 §1) by the public `pkg/protocol` package: text, base64 images, tools, streaming and thinking (the engine's reasoning comes back as `thinking` blocks), so Claude Code runs on it; server tools, `mcp_servers`, `container`, documents and image URLs are refused `400` with the field named
 - **Vertex AI custom container** (`OPOD_VERTEX=1`): the leader also answers Vertex's predict and health routes (`AIP_PREDICT_ROUTE`, `AIP_HEALTH_ROUTE`) and Vertex's gRPC `PredictionService` (`ChatCompletions`, `RawPredict`, `StreamRawPredict`) on its own port. Vertex's IAM authenticates the caller, so the HTTP routes take no key; usage rows say protocol `vertex` / `grpc-vertex`
 - SSE streaming with proper client-disconnect handling (no goroutine leaks; bounded drain on cancel)
 - Vision (image input) on multimodal models — `image_url` content parts on `/v1/chat/completions` (or Anthropic base64 image blocks) reach an Ollama or vLLM engine. A catalog model without `vision`, or an engine not proven to take images (SGLang, llama.cpp, MLX-LM, TensorRT-LLM), is refused `400` naming `image_url` — never answered about the text alone
@@ -584,8 +584,12 @@ Anything else that speaks the OpenAI shape works without a snippet — point it 
 (LangChain and LlamaIndex, for example, take `openai_api_base`). A tool that speaks the **Anthropic
 Messages** shape (Claude Code among them) points at the same base URL: `POST /v1/messages` and
 `/v1/messages/count_tokens` are served on every chat model, translated to the chat path (ADR-092 §1). Text,
-base64 images, tools and streaming work; extended thinking, server tools, documents and image URLs are refused
-400 with the field named.
+base64 images, tools, streaming and thinking work: a reasoning model's thinking comes back as `thinking` blocks,
+`output_config.effort` becomes the chat `reasoning_effort`, and `cache_control`, `context_management`, signed
+thinking from earlier turns and unknown fields are accepted and ignored. Server tools (web search, code execution,
+computer, bash, text editor), `mcp_servers`, `container`, documents and image URLs are refused 400 with the field
+named. An image inside a tool result (Claude Code reading an image file) reaches the engine as an image in the user
+message after the tool result, so it needs a model and engine that take images.
 
 ---
 
@@ -1388,7 +1392,7 @@ print(resp.choices[0].message.content)
 | `POST` | `/v1/rerank` | `{model, query, documents, top_n, return_documents}` → `results` most relevant first, each `{index, relevance_score, document.text}`. Served by a reranker model on vLLM, SGLang, or llama.cpp started with `--reranking`; Ollama and MLX-LM have no rerank route and answer `501 rerank_not_supported` (ADR-084) |
 | `GET` | `/v1/models` | Lists the models a request can be answered for now: installed on the leader, or held by a worker that takes new work. A model held only by drained or lost workers is not listed; one that is merely asleep (sleeping workers, or a plan that scales to zero) is, because a request for it is how it wakes (`503` + `Retry-After`) |
 
-| `POST` | `/v1/messages` | Anthropic Messages (streamed or not) on every chat model, translated to the chat path: system, text and base64 images, `tool_use` / `tool_result`, tools and `tool_choice`. Extended thinking, server tools, documents and image URLs are refused `400` in Anthropic's envelope (ADR-092 §1). Usage rows say protocol `anthropic` |
+| `POST` | `/v1/messages` | Anthropic Messages (streamed or not) on every chat model, translated to the chat path (`pkg/protocol`): system, text and base64 images, `tool_use` / `tool_result`, tools and `tool_choice`, `thinking` (the engine's reasoning as `thinking` blocks) and `output_config`. `cache_control`, `context_management` and unknown fields are ignored; server tools, `mcp_servers`, `container`, documents and image URLs are refused `400` in Anthropic's envelope (ADR-092 §1). Usage rows say protocol `anthropic` |
 | `POST` | `/v1/messages/count_tokens` | Anthropic's token count for a Messages body |
 | `POST` / `GET` | `AIP_PREDICT_ROUTE` / `AIP_HEALTH_ROUTE` | Only with `OPOD_VERTEX=1`: Vertex AI's predict (`{instances, parameters}` → `{predictions}`) and health routes, no key (Vertex's IAM authenticates). Vertex's gRPC `PredictionService` is served on the same port over HTTP/2 |
 

@@ -1,7 +1,7 @@
 package leader
 
 // Anthropic Messages on the leader (ADR-092 §1, PLAN T19.3): the request is
-// translated to a chat request (api/anthropic.go) and served by the same path
+// translated to a chat request (pkg/protocol) and served by the same path
 // as /v1/chat/completions — the plan's one model, admission, the router,
 // the usage row (protocol "anthropic") — and the answer is
 // translated back on the way out.
@@ -14,19 +14,20 @@ import (
 	"time"
 
 	"github.com/opod-io/opod-core/internal/api"
+	"github.com/opod-io/opod-core/pkg/protocol"
 )
 
 // dispatchAnthropicMessages serves POST /v1/messages.
 func (s *Server) dispatchAnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(api.WithArrival(r.Context(), time.Now()))
-	chat, model, ok := s.anthropicChat(w, r, false)
+	req, ok := s.anthropicChat(w, r, false)
 	if !ok {
 		return
 	}
-	aw := api.NewAnthropicWriter(w, model)
+	aw := api.NewAnthropicWriter(w, req.Model, req.Thinking)
 	defer aw.Finish()
-	r = api.WithRequestBody(r.WithContext(api.WithProtocol(r.Context(), api.ProtocolAnthropic)), chat)
-	s.routeOneOpenAI(aw, r, model, chat)
+	r = api.WithRequestBody(r.WithContext(api.WithProtocol(r.Context(), api.ProtocolAnthropic)), req.Chat)
+	s.routeOneOpenAI(aw, r, req.Model, req.Chat)
 }
 
 // dispatchAnthropicCount serves POST /v1/messages/count_tokens. The leader has
@@ -37,20 +38,20 @@ func (s *Server) dispatchAnthropicMessages(w http.ResponseWriter, r *http.Reques
 // other request.
 func (s *Server) dispatchAnthropicCount(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(api.WithArrival(r.Context(), time.Now()))
-	chat, model, ok := s.anthropicChat(w, r, true)
+	req, ok := s.anthropicChat(w, r, true)
 	if !ok {
 		return
 	}
 	rec := &bufferedWriter{header: http.Header{}, status: http.StatusOK}
-	r = api.WithRequestBody(r.WithContext(api.WithProtocol(r.Context(), api.ProtocolAnthropic)), chat)
-	s.routeOneOpenAI(rec, r, model, chat)
+	r = api.WithRequestBody(r.WithContext(api.WithProtocol(r.Context(), api.ProtocolAnthropic)), req.Chat)
+	s.routeOneOpenAI(rec, r, req.Model, req.Chat)
 	for k, v := range rec.header {
 		if k != "Content-Length" && k != "Content-Type" {
 			w.Header()[k] = v
 		}
 	}
 	if rec.status >= 300 {
-		aw := api.NewAnthropicWriter(w, model)
+		aw := api.NewAnthropicWriter(w, req.Model, false)
 		aw.WriteHeader(rec.status)
 		_, _ = aw.Write(rec.body.Bytes())
 		aw.Finish()
@@ -62,7 +63,7 @@ func (s *Server) dispatchAnthropicCount(w http.ResponseWriter, r *http.Request) 
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(rec.body.Bytes(), &out); err != nil {
-		api.WriteAnthropicError(w, &api.AnthropicError{Status: http.StatusBadGateway, Type: "api_error", Message: "the engine's answer could not be read: " + err.Error()})
+		api.WriteAnthropicError(w, &protocol.Error{Status: http.StatusBadGateway, Type: "api_error", Message: "the engine's answer could not be read: " + err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"input_tokens": out.Usage.PromptTokens})
@@ -71,25 +72,25 @@ func (s *Server) dispatchAnthropicCount(w http.ResponseWriter, r *http.Request) 
 // anthropicChat reads a Messages body and translates it, answering the
 // refusal itself when it cannot. "auto" (or no model) is this leader's default
 // model, as it is on the chat route.
-func (s *Server) anthropicChat(w http.ResponseWriter, r *http.Request, count bool) ([]byte, string, bool) {
+func (s *Server) anthropicChat(w http.ResponseWriter, r *http.Request, count bool) (protocol.Request, bool) {
 	body, err := io.ReadAll(r.Body)
 	_ = r.Body.Close()
 	if err != nil {
-		aw := api.NewAnthropicWriter(w, "")
+		aw := api.NewAnthropicWriter(w, "", false)
 		writeBodyReadError(aw, err)
 		aw.Finish()
-		return nil, "", false
+		return protocol.Request{}, false
 	}
-	chat, model, _, aerr := api.AnthropicToChat(body, count)
-	if aerr != nil {
-		api.WriteAnthropicError(w, aerr)
-		return nil, "", false
+	req, perr := protocol.MessagesToChat(body, count)
+	if perr != nil {
+		api.WriteAnthropicError(w, perr)
+		return protocol.Request{}, false
 	}
-	if (model == "" || isAutoModel(model)) && s.cfg.Router.DefaultModel != "" {
-		model = s.cfg.Router.DefaultModel
-		chat = setModel(chat, model)
+	if (req.Model == "" || isAutoModel(req.Model)) && s.cfg.Router.DefaultModel != "" {
+		req.Model = s.cfg.Router.DefaultModel
+		req.Chat = setModel(req.Chat, req.Model)
 	}
-	return chat, model, true
+	return req, true
 }
 
 // bufferedWriter holds an answer for a caller that rewrites it whole.
