@@ -17,14 +17,14 @@ package leader
 //     dispatches against them.
 //   - the DOOR SHARE (PLAN T10.34, feature "admission_door_share"): every front
 //     — the leader and each live door — admits against its share of a worker's
-//     or gang's bounded number, split EXACTLY among the fronts (frontShare):
-//     each gets the number divided by the fronts, and the remainder goes one
-//     each to the fronts next in order from a starting front picked by the
-//     worker's key, so it lands on different fronts for different workers.
-//     Fronts do not coordinate per request; they agree on the order (the
-//     leader first, then the live doors by id), so their shares add up to the
-//     worker's number. Only a worker with fewer slots than fronts is
-//     overcommitted: every front keeps 1, or a front could never use it.
+//     or gang's bounded number, split EXACTLY among the fronts, plus one
+//     request ready in the engine per front (frontShare, frontReady): each
+//     gets the number divided by the fronts, the remainder goes one each to
+//     the fronts next in order from a starting front picked by the worker's
+//     key, and every front adds one. Fronts do not coordinate per request;
+//     they agree on the order (the leader first, then the live doors by id),
+//     so together they send a worker at most its number plus one per front
+//     (a worker with fewer slots than fronts: one per front, plus one).
 //     Without the share N fronts could send a worker N times its slots.
 //
 //   - the KV BOUND (PLAN T23.11, feature "admission_kv_bound"): an engine's
@@ -137,18 +137,19 @@ func (s *Server) frontShare(key string, n int) int {
 	return doorShare(n, rank, fronts, key)
 }
 
-// doorShare is front rank's share of n slots split among fronts. Every front
-// gets n / fronts; the n % fronts left over go one each to the fronts that
-// follow a starting front picked from key, so across many workers the extra
-// slots spread over every front instead of always landing on the first. The
-// shares of all fronts add up to n. With fewer slots than fronts every front
-// gets 1: a front with 0 could never send this worker a request.
+// doorShare is front rank's share of n slots split among fronts, plus ONE
+// request ready in the engine (frontReady). Every front gets n / fronts; the
+// n % fronts left over go one each to the fronts that follow a starting front
+// picked from key, so across many workers the extra slots spread over every
+// front instead of always landing on the first. Those shares add up to n;
+// with fewer slots than fronts every front's is 1, or it could never send this
+// worker a request. A lone front keeps n: nothing is split.
 func doorShare(n, rank, fronts int, key string) int {
 	if n <= 0 || fronts <= 1 {
 		return n
 	}
 	if n < fronts {
-		return 1
+		return 1 + frontReady
 	}
 	h := fnv.New32a()
 	h.Write([]byte(key))
@@ -157,8 +158,19 @@ func doorShare(n, rank, fronts int, key string) int {
 	if (rank-start+fronts)%fronts < n%fronts {
 		share++
 	}
-	return share
+	return share + frontReady
 }
+
+// frontReady is the one request past its share each front may hand a split
+// worker, so the engine holds the next request when one ends: with the share
+// alone a slot idled for a front's dispatch round trip. Together the fronts
+// send a worker at most its slots plus one per front, a bounded queue in the
+// engine where a per-door count allowed slots × fronts. Measured on the
+// design-partner cell (PLAN T10.34, 2026-12-15; 4 slots, 3 fronts, 18 streams):
+// the share alone served 3,205–3,339 requests with TTFT p95 669–679 ms; share
+// + 1 served 3,629 with p95 506 ms and at most 3 waiting in the engine; the
+// per-door count 3,562, p95 492 ms, 8 waiting.
+const frontReady = 1
 
 // routerSlots is the router's SlotSource: the bounded number.
 func (s *Server) routerSlots(key string) (int, bool) {

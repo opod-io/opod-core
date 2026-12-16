@@ -10,11 +10,11 @@ import (
 // its share of a worker's slots, so N fronts together cannot send a worker N
 // times its slots.
 
-// The shares of every front add up to the worker's slots exactly, each front
-// gets n/fronts or one more, and the extra slots land on different fronts for
-// different workers. Only a worker with fewer slots than fronts is
-// overcommitted, by 1 per front.
-func TestDoorShareSplitsSlotsExactly(t *testing.T) {
+// The shares of every front add up to the worker's slots plus one ready
+// request per front (frontReady), each front gets n/fronts + 1 or one more, and
+// the remainder lands on different fronts for different workers. A worker with
+// fewer slots than fronts gives every front 1 + 1.
+func TestDoorShareSplitsSlotsExactlyPlusOneReady(t *testing.T) {
 	keys := []string{"w1", "w2", "node-a", "node-b", "gang/llama/g0", "gang/llama/g1", "x", "y"}
 	for fronts := 1; fronts <= 5; fronts++ {
 		for n := 0; n <= 20; n++ {
@@ -24,16 +24,19 @@ func TestDoorShareSplitsSlotsExactly(t *testing.T) {
 				for rank := range fronts {
 					got := doorShare(n, rank, fronts, key)
 					sum += got
-					if n >= fronts && got != n/fronts && got != n/fronts+1 {
-						t.Errorf("doorShare(%d slots, front %d of %d, %q) = %d, want %d or %d", n, rank, fronts, key, got, n/fronts, n/fronts+1)
+					if fronts > 1 && n >= fronts && got != n/fronts+frontReady && got != n/fronts+frontReady+1 {
+						t.Errorf("doorShare(%d slots, front %d of %d, %q) = %d, want %d or %d", n, rank, fronts, key, got, n/fronts+frontReady, n/fronts+frontReady+1)
 					}
-					if n >= fronts && got == n/fronts+1 {
+					if fronts > 1 && n >= fronts && got == n/fronts+frontReady+1 {
 						extraAt[rank] = true
 					}
 				}
 				want := n
-				if n > 0 && n < fronts {
-					want = fronts // every front keeps 1
+				switch {
+				case fronts > 1 && n >= fronts:
+					want = n + fronts*frontReady
+				case fronts > 1 && n > 0:
+					want = fronts * (1 + frontReady) // every front keeps 1, plus one ready
 				}
 				if sum != want {
 					t.Errorf("%d slots over %d fronts (%q): shares add up to %d, want %d", n, fronts, key, sum, want)
@@ -59,18 +62,18 @@ func TestALeaderAdmitsItsShareAndGrowsWhenADoorLeaves(t *testing.T) {
 	srv.gateways.beat("door-1", 0, 0, time.Now())
 	srv.capacityChanged()
 
-	if c := srv.capacityFor(ctx, "m"); c.slots != 4 {
-		t.Fatalf("8 slots, the leader and one door: this front's share is 4, got %d", c.slots)
+	if c := srv.capacityFor(ctx, "m"); c.slots != 4+frontReady {
+		t.Fatalf("8 slots, the leader and one door: this front's share is 4 + %d ready, got %d", frontReady, c.slots)
 	}
 	var held []func()
-	for range 4 {
+	for range 4 + frontReady {
 		held = append(held, admitNow(t, srv, classStandard, "f"))
 	}
 	out := make(chan admitted, 1)
-	admitAs(srv, ctx, "fifth", classStandard, "f", out)
+	admitAs(srv, ctx, "next", classStandard, "f", out)
 	select {
 	case a := <-out:
-		t.Fatalf("a fifth request on a share of 4 must wait, got %+v", a)
+		t.Fatalf("a request past a share of 4 + %d must wait, got %+v", frontReady, a)
 	case <-time.After(150 * time.Millisecond):
 	}
 
@@ -96,17 +99,17 @@ func TestALeaderAdmitsItsShareAndGrowsWhenADoorLeaves(t *testing.T) {
 	}
 }
 
-func TestFourSlotsAndThreeFrontsAddUpToFour(t *testing.T) {
+func TestFourSlotsAndThreeFrontsAddUpToFourPlusOneEach(t *testing.T) {
 	srv := slottedLeader(t, 4, PolicyAdmission{})
 	now := time.Now()
 	srv.gateways.beat("door-1", 0, 0, now)
 	srv.gateways.beat("door-2", 0, 0, now)
 	srv.capacityChanged()
 	// The leader is front 0; 4 slots over 3 fronts are 2, 1, 1 in some
-	// rotation, so the leader holds 1 or 2 and the three hold 4 together.
+	// rotation, each plus one ready, so the three hold 4 + 3 together.
 	want := doorShare(4, 0, 3, "w1")
-	if total := want + doorShare(4, 1, 3, "w1") + doorShare(4, 2, 3, "w1"); total != 4 {
-		t.Fatalf("the three fronts' shares of 4 slots add up to %d", total)
+	if total := want + doorShare(4, 1, 3, "w1") + doorShare(4, 2, 3, "w1"); total != 7 {
+		t.Fatalf("the three fronts' shares of 4 slots add up to 4 + one ready each = 7, got %d", total)
 	}
 	if c := srv.capacityFor(context.Background(), "m"); c.slots != want {
 		t.Fatalf("4 slots over the leader and two doors: the leader's share is %d, got %d", want, c.slots)

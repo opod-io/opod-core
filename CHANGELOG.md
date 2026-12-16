@@ -7,6 +7,12 @@ the last section.
 
 ## Unreleased
 
+- **Each front keeps one request ready in the engine (T10.34).** v0.4.10 split a worker's slots exactly among the
+  leader and its doors, and a slot then idled for a front's dispatch round trip after every request. Each front now
+  admits its share plus one, so together they send a worker at most its slots plus one per front. On the
+  design-partner cell (4 slots, 3 fronts, 18 streams) that served 3,629 requests with TTFT p95 506 ms and at most 3
+  waiting in the engine, where the exact split served 3,205–3,339 at 669–679 ms and v0.4.8's per-door count 3,562 at
+  492 ms with 8 waiting. 4 slots over the leader and two doors are now 3, 2 and 2.
 - **A worker that restarts in place has its old gang part stopped every time, not by timing (T10.37).** A heartbeat
   with a new boot id started the teardown of that worker's gang rows before it saved the new boot id. The teardown
   reads the node row to tell a worker replaced while it runs, so a save that landed between its two reads skipped the

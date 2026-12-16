@@ -447,7 +447,7 @@ func contractFeatures() map[string]bool {
 		"admission_kv_bound": true,
 		// Every front — the leader and each live --role gateway door — admits
 		// against its share of a worker's or gang's slots, split exactly by the
-		// fronts' order (PLAN T10.34). /gatewayz says admission.slot_scope:
+		// fronts' order, plus one ready (PLAN T10.34). /gatewayz says admission.slot_scope:
 		// split, slot_front and slot_fronts. Without this key each
 		// door counted the whole slots, so N doors could send N times them.
 		"admission_door_share": true,

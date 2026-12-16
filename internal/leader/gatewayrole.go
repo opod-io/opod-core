@@ -210,10 +210,11 @@ func (s *Server) gatewayz(w http.ResponseWriter, _ *http.Request) {
 //
 // Worker slots are split instead (PLAN T10.34): each front — the leader and
 // every live door — admits against its share of a worker's or gang's slots,
-// split exactly by the fronts' order (slot_front of slot_fronts), so together
-// they send a worker at most its slots — only a worker with fewer slots than
-// fronts gets 1 from each. A request that finds this front's share full waits
-// in this front's queue even when another front has room.
+// split exactly by the fronts' order (slot_front of slot_fronts), plus one
+// request ready in the engine per front (frontReady), so together they send a
+// worker at most its slots plus one per front. A request that finds this
+// front's share full waits in this front's queue even when another front has
+// room.
 func (s *Server) admissionFairness(doors int) map[string]any {
 	if doors < 1 {
 		doors = 1
