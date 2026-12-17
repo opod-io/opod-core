@@ -20,7 +20,12 @@ the last section.
   `POST /admin/v1/nodes/kv-blocks` (feature `kv_block_stream`; a leader without it gets them on the heartbeat), the
   leader streams every change to its doors on `GET /admin/v1/prefix-blocks` (feature `prefix_index_relay`; a full
   copy first, a door silent from its leader for 30 s empties its copy, `/loadz` `prefix_index.relay_age_s`), and
-  every router counts a request it just sent as held by that worker or gang for 2 s. Every new store is capped: the
+  every router counts a request it just sent as held by that worker or gang for 2 s. Measured on the same cell after
+  the change (two vLLM workers, 32 documents through a leader and two doors in turn, two seeds): 92.5–93.2 % in
+  cache through the doors against 87.4–87.6 % through the leader alone, 20,386–20,501 requests against
+  18,036–18,048, TTFT p95 90–91 ms against 108–111 ms; a burst of one new prompt landed on one worker 10 times
+  of 10; the doors' memory stayed at 75–99 MiB over 30 minutes; a door credited a vLLM gang's head with the
+  blocks it holds. Every new store is capped: the
   relay log at 60 s, 16,384 records and 262,144 hashes, the marks at 4,096.
 - **Claude Code runs on `/v1/messages` (GW14).** The Anthropic translator refused what Claude Code sends every turn.
   It now serves `thinking` (`enabled` or `adaptive`): the engine's reasoning comes back as `thinking` blocks, streamed
