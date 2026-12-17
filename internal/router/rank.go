@@ -108,27 +108,18 @@ func (r *Router) rankCandidates(ctx context.Context, model string, cands []candi
 	// and — with a peer tier — a sibling's: a warm cache outweighs a little
 	// load, a peer-warm one less of it.
 	hits := r.blockCredits(ctx, ids, func(id string) bool { return byBlocks[id] })
-	if r.log != nil && hits != nil {
-		// What the block index credited each candidate with (debug: one line
-		// per pick that had a chain), so an operator can see why a candidate
-		// that holds the prompt did or did not win.
-		per := make([]string, 0, len(cands))
-		for _, c := range cands {
-			h := hits[c.blocks]
-			per = append(per, fmt.Sprintf("%s:card=%d,cpu=%d,peer=%d,credit=%.2f", c.key, h.blocks, h.cpu, h.peer, h.credit))
-		}
-		r.log.Debug("prefix block credits", "model", model, "chain", len(prefixBlocksFrom(ctx)), "candidates", strings.Join(per, " "))
-	}
 	warm := false // some candidate holds blocks of this prompt, or can fetch them from a peer
 	chain, now := prefixBlocksFrom(ctx), time.Now()
+	var per []string // the debug line below, one entry per candidate
 	for _, c := range cands {
 		sat, sc := r.candRank(c)
 		var hit blockHit
 		if c.blocks != "" {
 			hit = hits[c.blocks]
 		}
+		reported := hit.blocks
 		if hits != nil {
-			hit = r.withSentLocked(hit, c.key, chain, now) // what this router just sent it
+			hit = r.withSentLocked(hit, c.key, chain, now) // what this router just sent it (ADR-130 §3)
 		}
 		if hit.kind != "" {
 			warm = true
@@ -136,6 +127,17 @@ func (r *Router) rankCandidates(ctx context.Context, model string, cands []candi
 		// A worker slower than its siblings (slow.go) ranks as that many more
 		// requests in flight: a penalty, never saturation.
 		rank[c.key] = candidateRank{sat, sc - hit.credit + r.slowPenaltyLocked(model, c.key)}
+		if r.log != nil && hits != nil {
+			per = append(per, fmt.Sprintf("%s:card=%d,sent=%d,cpu=%d,peer=%d,credit=%.2f,load=%.2f,saturated=%t",
+				c.key, reported, hit.blocks-reported, hit.cpu, hit.peer, hit.credit, sc, sat))
+		}
+	}
+	if len(per) > 0 {
+		// What decided each candidate's place (debug: one line per pick that had
+		// a chain): the blocks its engine reported, those this router just sent
+		// it, the credit, the load, and saturation — so an operator can see why
+		// a candidate that holds the prompt did or did not win.
+		r.log.Debug("prefix block credits", "model", model, "chain", len(chain), "candidates", strings.Join(per, " "))
 	}
 	r.mu.RUnlock()
 
