@@ -27,7 +27,9 @@ the last section.
   admits its share plus one, so together they send a worker at most its slots plus one per front. On the
   design-partner cell (4 slots, 3 fronts, 18 streams) that served 3,629 requests with TTFT p95 506 ms and at most 3
   waiting in the engine, where the exact split served 3,205–3,339 at 669–679 ms and v0.4.8's per-door count 3,562 at
-  492 ms with 8 waiting. 4 slots over the leader and two doors are now 3, 2 and 2.
+  492 ms with 8 waiting. 4 slots over the leader and two doors are now 3, 2 and 2. A leader with no doors admits a
+  worker's slots plus one too: on the same worker and load it served 3,562–3,657 requests with TTFT p95 402–415 ms,
+  where its exact slots served 3,340–3,353 at 445–448 ms. `opod_admission_slots` and `/gatewayz` count the extra one.
 - **A worker that restarts in place has its old gang part stopped every time, not by timing (T10.37).** A heartbeat
   with a new boot id started the teardown of that worker's gang rows before it saved the new boot id. The teardown
   reads the node row to tell a worker replaced while it runs, so a save that landed between its two reads skipped the

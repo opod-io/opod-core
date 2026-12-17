@@ -1827,11 +1827,13 @@ Mechanisms a manager drives through this surface:
   door list from the spend snapshot it polls every 10 s; the leader counts a door live for 45 s after its last push,
   so a door that dies leaves every count within ~55 s, and meanwhile the requests past a survivor's share wait in its
   queue, never refused. Together the fronts send a worker at most its slots plus one per front (a worker with fewer
-  slots than fronts: 1 + 1 from each), and for up to one 10 s poll after the door list changes two fronts can disagree by a slot
+  slots than fronts: 1 + 1 from each; a leader with no doors splits nothing and admits the slots + 1), and for up to one 10 s poll after the door list changes two fronts can disagree by a slot
   (`/gatewayz` `admission.slot_scope: split`, `slot_front`, `slot_fronts`). The cost: a request whose worker is full for this front waits even
   when another front has room on it. Measured on the design-partner cell (2026-12-15; 4 slots, 3 fronts, 18 streams):
   the share alone served 3,205–3,339 requests, TTFT p95 669–679 ms; share + 1 served 3,629, p95 506 ms, at most 3 waiting
-  in the engine; the per-door count of v0.4.8 3,562, p95 492 ms, 8 waiting. Metrics: `opod_admission_in_flight{model,class}`, `opod_admission_slots{model}`,
+  in the engine; the per-door count of v0.4.8 3,562, p95 492 ms, 8 waiting. A leader with no doors idled the same way
+  (2026-12-16, same worker and load): its exact slots served 3,340–3,353, p95 445–448 ms; slots + 1 served 3,562–3,657,
+  p95 402–415 ms. Metrics: `opod_admission_in_flight{model,class}`, `opod_admission_slots{model}`,
   `opod_worker_slots{node}` beside `opod_router_inflight{node}`, `opod_admission_held{class}`,
   `opod_admission_shed_total{class,reason}`, `opod_admission_slot_waits_total{class}`, and the wait itself,
   `opod_admission_wait_seconds{class}` (every admitted request; 0 when a slot was free). The time to first token and

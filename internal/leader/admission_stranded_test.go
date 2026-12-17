@@ -55,13 +55,15 @@ func returns(t *testing.T, srv *Server, id string, slots int) {
 // streams hang for 30 s. Those 4 took A's slots with them; they must not hold
 // B's. When B's own 4 complete, the 4 waiting requests are granted on B at
 // once — counted model-wide they waited for A's dying streams instead.
+// Each worker reports 4 − frontReady slots, so with the request a lone leader
+// keeps ready in each engine (PLAN T10.34) it holds the drill's 4.
 func TestSlotGateARequestOnADepartedWorkerHoldsNoSlotOfTheRest(t *testing.T) {
-	srv := slottedLeader(t, 4, PolicyAdmission{HoldMs: 60000})
+	srv := slottedLeader(t, 4-frontReady, PolicyAdmission{HoldMs: 60000})
 	ctx := context.Background()
 	if err := srv.store.Nodes().Upsert(ctx, store.Node{ID: "w2", Hostname: "w2", State: "ready", Address: "127.0.0.1:2", WorkerToken: "wtok2", LastHeartbeat: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	beat(t, srv, "w2", 4)
+	beat(t, srv, "w2", 4-frontReady)
 	var onA, onB []func()
 	for i := 0; i < 4; i++ {
 		onA = append(onA, admitOn(t, srv, "w1"))
@@ -107,7 +109,7 @@ func TestSlotGateARequestOnADepartedWorkerHoldsNoSlotOfTheRest(t *testing.T) {
 		t.Fatalf("in flight after A's streams ended: want 4 (on B), got %d", n)
 	}
 	// A back with its 4 slots: the pool admits exactly 8 again.
-	returns(t, srv, "w1", 4)
+	returns(t, srv, "w1", 4-frontReady)
 	var more []func()
 	for i := 0; i < 4; i++ {
 		more = append(more, admitOn(t, srv, "w1"))
@@ -126,13 +128,14 @@ func TestSlotGateARequestOnADepartedWorkerHoldsNoSlotOfTheRest(t *testing.T) {
 }
 
 // A worker that leaves and comes back while its requests still run counts
-// them again: they are on its slots, not stranded.
+// them again: they are on its slots, not stranded. It reports 2 − frontReady
+// slots: with its ready request (PLAN T10.34) it holds 2.
 func TestSlotGateAReturningWorkerCountsItsRequestsAgain(t *testing.T) {
-	srv := slottedLeader(t, 2, PolicyAdmission{HoldMs: 60000})
+	srv := slottedLeader(t, 2-frontReady, PolicyAdmission{HoldMs: 60000})
 	r1 := admitOn(t, srv, "w1")
 	r2 := admitOn(t, srv, "w1")
 	leaves(t, srv, "w1")
-	returns(t, srv, "w1", 2)
+	returns(t, srv, "w1", 2-frontReady)
 	out := make(chan admitted, 1)
 	admitAs(srv, context.Background(), "third", classStandard, "a", out)
 	waitHeld(t, srv, 1)

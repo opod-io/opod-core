@@ -100,6 +100,23 @@ func none(t *testing.T, out <-chan admitted, why string) {
 	}
 }
 
+// fillReady takes the requests past a worker's slots that a lone leader hands
+// its engine (frontReady, PLAN T10.34), so a test of the gate's queue starts
+// from a worker whose slots AND ready request are all in flight. It returns
+// their release.
+func fillReady(t *testing.T, srv *Server, class int, flow string) func() {
+	t.Helper()
+	var rels []func()
+	for range frontReady {
+		rels = append(rels, admitNow(t, srv, class, flow))
+	}
+	return func() {
+		for _, r := range rels {
+			r()
+		}
+	}
+}
+
 func inUse(srv *Server) int {
 	g := &srv.admission.gate
 	g.mu.Lock()
@@ -117,11 +134,12 @@ func TestSlotGateBusyWorkerHoldsTheNextRequest(t *testing.T) {
 	}
 	r1 := admitNow(t, srv, classStandard, "a")
 	r2 := admitNow(t, srv, classStandard, "a")
+	ready := fillReady(t, srv, classStandard, "a")
 	out := make(chan admitted, 1)
-	admitAs(srv, context.Background(), "third", classStandard, "a", out)
+	admitAs(srv, context.Background(), "next", classStandard, "a", out)
 	waitHeld(t, srv, 1)
-	none(t, out, "both slots are in flight")
-	if n := inUse(srv); n != 2 {
+	none(t, out, "both slots and the ready request are in flight")
+	if n := inUse(srv); n != 2+frontReady {
 		t.Fatalf("in flight must stay at the slot count, have %d", n)
 	}
 	r1()
@@ -129,15 +147,16 @@ func TestSlotGateBusyWorkerHoldsTheNextRequest(t *testing.T) {
 	if a.why != "" {
 		t.Fatalf("a freed slot serves the held request, got %q", a.why)
 	}
-	if n := inUse(srv); n != 2 {
+	if n := inUse(srv); n != 2+frontReady {
 		t.Fatalf("the freed slot went to the held request: in flight %d", n)
 	}
 	r1() // a release is once only
-	if n := inUse(srv); n != 2 {
+	if n := inUse(srv); n != 2+frontReady {
 		t.Fatalf("a second call of the same release must change nothing: in flight %d", n)
 	}
 	r2()
 	a.release()
+	ready()
 	if n := inUse(srv); n != 0 {
 		t.Fatalf("every slot is back: in flight %d", n)
 	}
@@ -150,6 +169,8 @@ func TestSlotGateCompletionReleasesOneCriticalFirst(t *testing.T) {
 		{Name: "critical", HoldMs: 5000}, {Name: "standard", HoldMs: 5000}, {Name: "sheddable", HoldMs: 5000},
 	}})
 	busy := admitNow(t, srv, classStandard, "x")
+	ready := fillReady(t, srv, classStandard, "x")
+	defer ready()
 	out := make(chan admitted, 3)
 	for i, w := range []struct {
 		name  string
@@ -184,13 +205,15 @@ func TestSlotGateSheddableBorrowsIdleSlotsAndLeavesAReserve(t *testing.T) {
 	s1 := admitNow(t, srv, classSheddable, "batch")
 	s2 := admitNow(t, srv, classSheddable, "batch")
 	s3 := admitNow(t, srv, classSheddable, "batch") // past its share of 1: nothing higher waits
+	ready := fillReady(t, srv, classSheddable, "batch")
+	defer ready()
 	shed := make(chan admitted, 1)
 	admitAs(srv, context.Background(), "fourth sheddable", classSheddable, "batch", shed)
 	waitHeld(t, srv, 1)
 	none(t, shed, "one slot per worker stays free for the classes above")
 	c1 := admitNow(t, srv, classCritical, "p") // the reserved slot, at once
-	if n := inUse(srv); n != 4 {
-		t.Fatalf("three sheddable and one critical in flight, have %d", n)
+	if n := inUse(srv); n != 4+frontReady {
+		t.Fatalf("three sheddable, the ready request and one critical in flight, have %d", n)
 	}
 	crit := make(chan admitted, 1)
 	admitAs(srv, context.Background(), "second critical", classCritical, "p", crit)
@@ -218,6 +241,8 @@ func TestSlotGateSheddableBorrowsIdleSlotsAndLeavesAReserve(t *testing.T) {
 func TestSlotGateFairWithinAClassUnderSaturation(t *testing.T) {
 	srv := slottedLeader(t, 1, PolicyAdmission{HoldMs: 5000})
 	busy := admitNow(t, srv, classStandard, "x")
+	ready := fillReady(t, srv, classStandard, "x")
+	defer ready()
 	out := make(chan admitted, 7)
 	n := int64(0)
 	for _, f := range []string{"big", "big", "big", "small", "big", "small", "big"} {
@@ -253,6 +278,8 @@ func TestSlotGateNoClassesIsOneStandardClass(t *testing.T) {
 	}
 	r1 := admitNow(t, srv, classSheddable, "batch")
 	r2 := admitNow(t, srv, classSheddable, "batch") // share 1: no half-cap without classes
+	ready := fillReady(t, srv, classSheddable, "batch")
+	defer ready()
 	out := make(chan admitted, 1)
 	admitAs(srv, context.Background(), "critical key", classCritical, "p", out)
 	waitHeld(t, srv, 1)
@@ -288,6 +315,8 @@ func TestSlotGateUngovernedWorkerIsUnbounded(t *testing.T) {
 	// The worker states its slots on its next heartbeat: governed from then on.
 	beat(t, srv, "w1", 1)
 	r := admitNow(t, srv, classStandard, "a")
+	ready := fillReady(t, srv, classStandard, "a")
+	defer ready()
 	out := make(chan admitted, 1)
 	admitAs(srv, context.Background(), "second", classStandard, "a", out)
 	waitHeld(t, srv, 1)
@@ -309,6 +338,7 @@ func TestSlotGateUngovernedWorkerIsUnbounded(t *testing.T) {
 func TestSlotGateZeroBudgetWaitsWhenBusyShedsWhenUnavailable(t *testing.T) {
 	srv := slottedLeader(t, 1, PolicyAdmission{})
 	busy := admitNow(t, srv, classStandard, "a")
+	ready := fillReady(t, srv, classStandard, "a")
 	out := make(chan admitted, 2)
 	admitAs(srv, context.Background(), "waits", classStandard, "a", out)
 	waitHeld(t, srv, 1)
@@ -328,6 +358,7 @@ func TestSlotGateZeroBudgetWaitsWhenBusyShedsWhenUnavailable(t *testing.T) {
 		t.Fatalf("a no-budget wait is shed with the unavailable reason when nothing serves, got %q", b.why)
 	}
 	a.release()
+	ready()
 	if srv.admission.held.Load() != 0 {
 		t.Fatal("nothing is left held")
 	}
@@ -362,6 +393,8 @@ func TestSlotGateDispatchReturnsTheSlotOnCompletion(t *testing.T) {
 func TestSlotGateWaitersAreTheQueueDepth(t *testing.T) {
 	srv := slottedLeader(t, 1, PolicyAdmission{HoldMs: 5000})
 	busy := admitNow(t, srv, classStandard, "a")
+	ready := fillReady(t, srv, classStandard, "a")
+	defer ready()
 	out := make(chan admitted, 2)
 	admitAs(srv, context.Background(), "one", classStandard, "a", out)
 	admitAs(srv, context.Background(), "two", classStandard, "a", out)

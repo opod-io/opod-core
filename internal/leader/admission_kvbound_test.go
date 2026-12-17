@@ -37,7 +37,8 @@ func beatKV(t *testing.T, srv *Server, id string, slots int, pool int64) {
 }
 
 // T23.11 · admission counts the smaller of a worker's slots and the requests
-// its KV pool holds at the endpoint's context — and says which.
+// its KV pool holds at the endpoint's context — and says which. A lone leader
+// admits that bound plus its one ready request (frontReady, PLAN T10.34).
 func TestAdmissionTakesTheKVBoundWhenSmaller(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -63,16 +64,16 @@ func TestAdmissionTakesTheKVBoundWhenSmaller(t *testing.T) {
 			srv.capacityChanged()
 
 			cv := srv.capacityFor(ctx, "m")
-			if cv.slots != c.want {
-				t.Fatalf("pool slots = %d, want %d", cv.slots, c.want)
+			if cv.slots != c.want+frontReady {
+				t.Fatalf("pool slots = %d, want %d", cv.slots, c.want+frontReady)
 			}
 			if got := srv.admissionBound(ctx, "m"); got != c.wantBound {
 				t.Fatalf("admission_bound = %q, want %q", got, c.wantBound)
 			}
 			// The picker lands requests by the same number; the registry keeps
 			// the engine's own count.
-			if n, _ := srv.routerSlots("w1"); n != c.want {
-				t.Fatalf("router slots = %d, want %d", n, c.want)
+			if n, _ := srv.routerSlots("w1"); n != c.want+frontReady {
+				t.Fatalf("router slots = %d, want %d", n, c.want+frontReady)
 			}
 			if n, _ := srv.slotsOfKey("w1"); n != c.slots {
 				t.Fatalf("the engine's own slots must stay %d on the registry, got %d", c.slots, n)
@@ -82,7 +83,8 @@ func TestAdmissionTakesTheKVBoundWhenSmaller(t *testing.T) {
 }
 
 // The gate queues at the KV bound: with 8 slots and a pool of 4 requests,
-// the fifth request waits and a completion lets it in.
+// the request after those 4 and the ready one (frontReady) waits, and a
+// completion lets it in.
 func TestGateQueuesAtTheKVBound(t *testing.T) {
 	srv := slottedLeader(t, 8, PolicyAdmission{})
 	srv.plan.mu.Lock()
@@ -92,14 +94,14 @@ func TestGateQueuesAtTheKVBound(t *testing.T) {
 	srv.capacityChanged()
 
 	var rels []func()
-	for range 4 {
+	for range 4 + frontReady {
 		rels = append(rels, admitNow(t, srv, classStandard, "f"))
 	}
 	out := make(chan admitted, 1)
-	admitAs(srv, context.Background(), "fifth", classStandard, "f", out)
+	admitAs(srv, context.Background(), "next", classStandard, "f", out)
 	select {
 	case a := <-out:
-		t.Fatalf("the fifth request passed a KV bound of 4: %+v", a)
+		t.Fatalf("a request passed a KV bound of 4 plus the ready one: %+v", a)
 	case <-time.After(150 * time.Millisecond):
 	}
 	rels[0]()
@@ -118,7 +120,8 @@ func TestGateQueuesAtTheKVBound(t *testing.T) {
 }
 
 // A gang counts its coordinator's slots lowered by the coordinator's pool, and
-// the router reads the gang key's bounded number.
+// the router reads the gang key's bounded number — plus the one request a lone
+// leader keeps ready in the engine (frontReady, PLAN T10.34).
 func TestGangSlotsTakeTheCoordinatorsKVBound(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Default()
@@ -152,18 +155,18 @@ func TestGangSlotsTakeTheCoordinatorsKVBound(t *testing.T) {
 	srv.plan.mu.Unlock()
 
 	slots, ungoverned, _, kv := srv.slotsOf(ctx, "big")
-	if slots != 2 || ungoverned != 0 || !kv {
-		t.Fatalf("gang: slots %d ungoverned %d kv %v, want 2 0 true", slots, ungoverned, kv)
+	if slots != 2+frontReady || ungoverned != 0 || !kv {
+		t.Fatalf("gang: slots %d ungoverned %d kv %v, want %d 0 true", slots, ungoverned, kv, 2+frontReady)
 	}
-	if n, ok := srv.routerSlots(router.GangKey("big", "g0")); !ok || n != 2 {
+	if n, ok := srv.routerSlots(router.GangKey("big", "g0")); !ok || n != 2+frontReady {
 		t.Fatalf("the router reads the gang's bounded slots: %d %v", n, ok)
 	}
 	// No context: the coordinator's own 8.
 	srv.plan.mu.Lock()
 	srv.plan.context = 0
 	srv.plan.mu.Unlock()
-	if slots, _, _, kv := srv.slotsOf(ctx, "big"); slots != 8 || kv {
-		t.Fatalf("no context: slots %d kv %v, want 8 false", slots, kv)
+	if slots, _, _, kv := srv.slotsOf(ctx, "big"); slots != 8+frontReady || kv {
+		t.Fatalf("no context: slots %d kv %v, want %d false", slots, kv, 8+frontReady)
 	}
 }
 

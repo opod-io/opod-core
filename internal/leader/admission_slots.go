@@ -143,10 +143,14 @@ func (s *Server) frontShare(key string, n int) int {
 // picked from key, so across many workers the extra slots spread over every
 // front instead of always landing on the first. Those shares add up to n;
 // with fewer slots than fronts every front's is 1, or it could never send this
-// worker a request. A lone front keeps n: nothing is split.
+// worker a request. A lone front (the leader with no doors) has nothing to
+// split and gets n plus its one ready request.
 func doorShare(n, rank, fronts int, key string) int {
-	if n <= 0 || fronts <= 1 {
+	if n <= 0 {
 		return n
+	}
+	if fronts <= 1 {
+		return n + frontReady
 	}
 	if n < fronts {
 		return 1 + frontReady
@@ -169,7 +173,9 @@ func doorShare(n, rank, fronts int, key string) int {
 // design-partner cell (PLAN T10.34, 2026-12-15; 4 slots, 3 fronts, 18 streams):
 // the share alone served 3,205–3,339 requests with TTFT p95 669–679 ms; share
 // + 1 served 3,629 with p95 506 ms and at most 3 waiting in the engine; the
-// per-door count 3,562, p95 492 ms, 8 waiting.
+// per-door count 3,562, p95 492 ms, 8 waiting. A leader with no doors idled
+// the same way (2026-12-16, same worker and load): its exact slots served
+// 3,340–3,353 with p95 445–448 ms, plus one 3,562–3,657 with p95 402–415 ms.
 const frontReady = 1
 
 // routerSlots is the router's SlotSource: the bounded number.

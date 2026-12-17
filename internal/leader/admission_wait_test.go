@@ -41,7 +41,9 @@ func TestAdmissionWaitIsRecordedPerAdmittedRequest(t *testing.T) {
 	srv := slottedLeader(t, 1, PolicyAdmission{HoldMs: 5000})
 	n0, s0 := admissionWait(t, "standard")
 
-	busy := admitNow(t, srv, classStandard, "a") // a free slot: waits 0
+	busy := admitNow(t, srv, classStandard, "a")   // a free slot: waits 0
+	ready := fillReady(t, srv, classStandard, "a") // the engine's ready request: waits 0
+	defer ready()
 	out := make(chan admitted, 1)
 	admitAs(srv, context.Background(), "held", classStandard, "a", out)
 	waitHeld(t, srv, 1)
@@ -55,8 +57,8 @@ func TestAdmissionWaitIsRecordedPerAdmittedRequest(t *testing.T) {
 	a.release()
 
 	n1, s1 := admissionWait(t, "standard")
-	if n1-n0 != 2 {
-		t.Fatalf("two admitted requests, the histogram saw %d", n1-n0)
+	if n1-n0 != 2+frontReady {
+		t.Fatalf("%d admitted requests, the histogram saw %d", 2+frontReady, n1-n0)
 	}
 	if got := s1 - s0; got < held.Seconds() {
 		t.Fatalf("the waits sum to %.3fs, want ≥ %.3fs (the held one's hold)", got, held.Seconds())
@@ -71,6 +73,8 @@ func TestAdmissionWaitIsRecordedPerAdmittedRequest(t *testing.T) {
 func TestDispatchMeasuresFromArrivalBeforeTheGate(t *testing.T) {
 	srv := slottedLeader(t, 1, PolicyAdmission{HoldMs: 5000})
 	busy := admitNow(t, srv, classStandard, "a")
+	ready := fillReady(t, srv, classStandard, "a")
+	defer ready()
 
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {

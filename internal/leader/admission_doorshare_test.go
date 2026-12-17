@@ -13,7 +13,8 @@ import (
 // The shares of every front add up to the worker's slots plus one ready
 // request per front (frontReady), each front gets n/fronts + 1 or one more, and
 // the remainder lands on different fronts for different workers. A worker with
-// fewer slots than fronts gives every front 1 + 1.
+// fewer slots than fronts gives every front 1 + 1. A lone front splits nothing
+// and holds n + 1 (measured 2026-12-16: the same idle slot as a split front).
 func TestDoorShareSplitsSlotsExactlyPlusOneReady(t *testing.T) {
 	keys := []string{"w1", "w2", "node-a", "node-b", "gang/llama/g0", "gang/llama/g1", "x", "y"}
 	for fronts := 1; fronts <= 5; fronts++ {
@@ -33,6 +34,8 @@ func TestDoorShareSplitsSlotsExactlyPlusOneReady(t *testing.T) {
 				}
 				want := n
 				switch {
+				case fronts == 1 && n > 0:
+					want = n + frontReady
 				case fronts > 1 && n >= fronts:
 					want = n + fronts*frontReady
 				case fronts > 1 && n > 0:
@@ -47,15 +50,18 @@ func TestDoorShareSplitsSlotsExactlyPlusOneReady(t *testing.T) {
 			}
 		}
 	}
-	if got := doorShare(8, 0, 1, "w1"); got != 8 {
-		t.Errorf("the leader alone holds every slot, got %d", got)
+	if got := doorShare(8, 0, 1, "w1"); got != 8+frontReady {
+		t.Errorf("the leader alone holds every slot plus one ready, got %d", got)
+	}
+	if got := doorShare(0, 0, 1, "w1"); got != 0 {
+		t.Errorf("a worker that states no slots stays ungoverned (0), got %d", got)
 	}
 }
 
 // A leader with one live door admits half of a worker's 8 slots; when the
 // door leaves the live window, the next worker heartbeat grants the request
-// that was waiting — the survivor's share grew back to 8, and nothing was
-// refused meanwhile.
+// that was waiting — the survivor's share grew back to 8 + 1 ready, and
+// nothing was refused meanwhile.
 func TestALeaderAdmitsItsShareAndGrowsWhenADoorLeaves(t *testing.T) {
 	srv := slottedLeader(t, 8, PolicyAdmission{})
 	ctx := context.Background()
@@ -91,8 +97,8 @@ func TestALeaderAdmitsItsShareAndGrowsWhenADoorLeaves(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the door left the count, yet the waiting request was not granted")
 	}
-	if c := srv.capacityFor(ctx, "m"); c.slots != 8 {
-		t.Errorf("the leader alone again holds all 8 slots, got %d", c.slots)
+	if c := srv.capacityFor(ctx, "m"); c.slots != 8+frontReady {
+		t.Errorf("the leader alone again holds all 8 slots + %d ready, got %d", frontReady, c.slots)
 	}
 	for _, rel := range held {
 		rel()
