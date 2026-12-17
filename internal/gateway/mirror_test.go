@@ -146,6 +146,35 @@ func TestTheMirrorTakesTheLeadersDerivedState(t *testing.T) {
 	}
 }
 
+// The worker's registered capabilities reach the door: the router reads its
+// engine (whether to send cache_salt), role, revision and KV tier from them.
+// Without them a door sent vLLM no salt — callers shared a prefix cache that
+// cacheIsolation keeps apart — and its block chain never matched the index
+// (PLAN T28.17).
+func TestTheMirrorCarriesTheWorkersCapabilities(t *testing.T) {
+	ctx := context.Background()
+	leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/admin/v1/shards" {
+			fmt.Fprint(w, `[]`)
+			return
+		}
+		fmt.Fprint(w, `[{"ID":"n_a","Address":"10.0.0.1:8081","state":"ready","HardwareJSON":"{\"Engine\":\"vllm\",\"KVTier\":\"peer\"}"}]`)
+	}))
+	defer leader.Close()
+	st, err := store.OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := NewMirror(leader.URL, "tok", st).Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	n, _ := st.Nodes().Get(ctx, "n_a")
+	if n == nil || n.HardwareJSON != `{"Engine":"vllm","KVTier":"peer"}` {
+		t.Fatalf("the door must hold the worker's capabilities as the leader stored them: %+v", n)
+	}
+}
+
 // A door routes BY placement and, for a sharded endpoint, by shard row: the
 // machines alone are a list it cannot send one request to. Both follow the
 // leader exactly — what it stops listing leaves the door's view, because a

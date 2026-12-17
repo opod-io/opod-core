@@ -7,6 +7,12 @@ the last section.
 
 ## Unreleased
 
+- **A front door now keeps callers' prefix caches apart, as the leader does (T28.17).** A door mirrored each worker's
+  row without its registered capabilities, so it did not know the worker ran vLLM or SGLang and sent it no
+  `cache_salt`: through a door, callers that `routing.cacheIsolation` keeps apart on the leader shared one prefix
+  cache, and a prompt sent through a door and through the leader was cached twice. The door also missed each
+  worker's role (prefill / decode), plan revision and KV tier, which the router reads from the same capabilities.
+  The mirror now carries them.
 - **Front doors route by what each engine holds, and every router hears it at once (ADR-130, PLAN T28.17).** A door's
   prefix-cache block index was always empty — workers reported to the leader only — so with documents bigger than one
   worker's cache the doors kept 73–74 % of the prompt in cache where the leader alone kept 88–93 %, serving 16–20 %

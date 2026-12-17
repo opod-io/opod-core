@@ -71,6 +71,15 @@ type leaderNode struct {
 	// door holds nothing it cannot rebuild from the leader (ADR-063), and this
 	// is rebuilt on every sync like the rest of the row.
 	WorkerToken string `json:"WorkerToken"`
+	// HardwareJSON is the capabilities the worker registered: its engine, its
+	// role (prefill / decode), the plan revision it runs and its KV tier. The
+	// router reads each of them from the row (router/nodecaps.go). Without it
+	// a door knew none of them: it sent a vLLM or SGLang worker no cache_salt
+	// — so callers shared a prefix cache through a door that cacheIsolation
+	// keeps apart on the leader — and its block chain, seeded by the salt,
+	// never matched the index (design-partner cell, 2026-12-16, PLAN T28.17:
+	// 0 of 50 blocks credited on every door request).
+	HardwareJSON string `json:"HardwareJSON"`
 	// Slots is how many requests the worker's engine serves at once, as its
 	// heartbeat told the leader (ADR-091); 0 = it reports none. A door counts
 	// its own dispatches against it.
@@ -169,6 +178,7 @@ func (m *Mirror) Sync(ctx context.Context) error {
 		// lost or engine-silent is out, whatever its stored row says.
 		row := store.Node{ID: n.ID, Hostname: n.Hostname, Address: n.Address, State: n.State,
 			WorkerToken:   n.WorkerToken,
+			HardwareJSON:  n.HardwareJSON,
 			LastHeartbeat: m.now().Add(-time.Duration(n.HeartbeatAgeSeconds) * time.Second)}
 		if err := m.st.Nodes().Upsert(ctx, row); err != nil {
 			return fmt.Errorf("mirror node %s: %w", n.ID, err)
