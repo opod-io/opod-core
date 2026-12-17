@@ -30,8 +30,9 @@ type sentMark struct {
 	at     time.Time
 }
 
-// markSent records that the request in ctx went to key. Called on the success
-// path beside rememberPrefix.
+// markSent records that the request in ctx went to key. Called when the pick
+// is made, before the engine answers: a burst's later requests are picked
+// during the first one's prefill.
 func (r *Router) markSent(ctx context.Context, key string) {
 	hashes := prefixBlocksFrom(ctx)
 	if len(hashes) == 0 || key == "" {

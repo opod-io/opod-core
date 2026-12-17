@@ -105,6 +105,10 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			continue
 		}
 		NoteNode(attemptCtx, nodeID) // usage attribution: the worker this attempt dispatches to
+		// The prompt counts as held there from now until its engine says so
+		// (ADR-130 §3): marked at the pick, not when the stream opens, so the
+		// requests of a burst that are picked during this one's prefill follow it.
+		r.markSent(ctx, nodeID)
 		attemptSpan.SetAttributes(
 			attribute.String("opod.engine", eng.Name()),
 			attribute.String("opod.node_id", nodeID),
@@ -215,8 +219,6 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 				// the next turn reuses this node's KV cache.
 				r.rememberSticky(ctx, candidate, nodeID)
 				r.rememberPrefix(ctx, candidate, nodeID)
-				// Held until its engine says so (ADR-130).
-				r.markSent(ctx, nodeID)
 				break // stream opened — stop retrying
 			}
 			thisCancel()
