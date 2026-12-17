@@ -36,6 +36,7 @@ type kvLeader struct {
 	mu        sync.Mutex
 	route     bool // serves PathKVBlocks
 	conflicts int  // answer the next n batches 409
+	beatFails int  // answer the next n heartbeats 404 (a leader that restarted)
 	batches   []*nodeapi.KVBlocks
 	beats     []*nodeapi.KVBlocks
 }
@@ -65,6 +66,10 @@ func (f *kvLeader) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&hb)
 		f.beats = append(f.beats, hb.KVBlocks)
+		if f.beatFails > 0 {
+			f.beatFails--
+			http.Error(w, `{"error":"unknown node — register first"}`, http.StatusNotFound)
+		}
 	}
 }
 
@@ -158,5 +163,35 @@ func TestA409MakesTheNextBatchAFullStatement(t *testing.T) {
 	b, _ := fl.got()
 	if b[0].Cleared || !b[1].Cleared || len(b[1].Stored) != 2 {
 		t.Fatalf("after the 409 the batch restates everything held, Cleared first: %+v then %+v", b[0], b[1])
+	}
+}
+
+// A leader that restarted knows nothing of this worker. An IDLE worker sends
+// no batch that would earn the 409, so its failed heartbeat must make the next
+// batch on its own call a full statement — or its cached blocks stay missing
+// from the new leader's index until its cache happens to change.
+func TestAnIdleWorkerRestatesItsBlocksAfterAFailedHeartbeat(t *testing.T) {
+	fl := &kvLeader{route: true}
+	ts := httptest.NewServer(fl)
+	defer ts.Close()
+	tr := kvevents.NewTranslator()
+	a := pushAgent(ts.URL, ts.Client(), tr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go a.pushBlocks(ctx)
+	eventually(t, "the probe", a.blocksPushed.Load)
+	storeFrame(t, tr, 41)
+	eventually(t, "the first batch", func() bool { b, _ := fl.got(); return len(b) == 1 })
+
+	fl.mu.Lock()
+	fl.beatFails = 1
+	fl.mu.Unlock()
+	if _, err := a.Heartbeat(ctx); err == nil {
+		t.Fatal("the heartbeat must fail (404)")
+	}
+	eventually(t, "the restatement", func() bool { b, _ := fl.got(); return len(b) == 2 })
+	b, _ := fl.got()
+	if !b[1].Cleared || len(b[1].Stored) != 2 {
+		t.Fatalf("after a failed heartbeat the idle worker restates its blocks: %+v", b[1])
 	}
 }

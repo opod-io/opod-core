@@ -267,7 +267,10 @@ func (a *Agent) Heartbeat(ctx context.Context) (int, error) {
 	body, _ := json.Marshal(hb)
 	code, err := a.post(ctx, "/admin/v1/nodes/heartbeat", body)
 	a.Join.note("heartbeat", code, err)
-	if err != nil && a.Blocks != nil && !a.blocksPushed.Load() {
+	// Also when the batches go on their own call (kvpush.go): a leader that
+	// restarted holds nothing for this worker, and an idle worker sends no
+	// batch that would earn the 409 — the resync makes its next one whole.
+	if err != nil && a.Blocks != nil {
 		// The batch drained above did not land, or landed on a leader that
 		// does not know this worker (a 404 after a leader restart): either way
 		// the leader's set for us is gone or has a hole. The next heartbeat
