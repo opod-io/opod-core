@@ -125,6 +125,9 @@ func (w *workerBlocks) computed(h string) {
 type prefixIndex struct {
 	mu      sync.RWMutex
 	workers map[string]*workerBlocks
+	// relay records every change for the leader's doors (prefixrelay.go);
+	// nil on a door, which only follows one.
+	relay *relayLog
 
 	chainMu     sync.Mutex
 	chains      map[string]chainEntry // prefixCacheKey → chain
@@ -137,7 +140,7 @@ type chainEntry struct {
 }
 
 func newPrefixIndex() *prefixIndex {
-	return &prefixIndex{workers: map[string]*workerBlocks{}, chains: map[string]chainEntry{}}
+	return &prefixIndex{workers: map[string]*workerBlocks{}, chains: map[string]chainEntry{}, relay: newRelayLog()}
 }
 
 // apply folds one heartbeat's changes into the worker's set.
@@ -147,6 +150,33 @@ func (p *prefixIndex) apply(nodeID string, kb *nodeapi.KVBlocks) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.applyLocked(nodeID, kb)
+}
+
+// applyWhole applies a batch sent on its own call (feature kv_block_stream)
+// only when it continues a whole set: a batch for a worker the index holds
+// nothing for, or one after a gap, is not applied — the worker's set is
+// dropped and false asks it for a full statement. The heartbeat's batches
+// keep apply's rule (start over from the batch), as older workers expect.
+func (p *prefixIndex) applyWhole(nodeID string, kb *nodeapi.KVBlocks) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[nodeID]
+	if !kb.Cleared && (w == nil || kb.Seq != w.seq+1) {
+		if w != nil {
+			p.forgetLocked(nodeID)
+		}
+		return false
+	}
+	p.applyLocked(nodeID, kb)
+	return true
+}
+
+// applyLocked is apply with p.mu held for writing.
+func (p *prefixIndex) applyLocked(nodeID string, kb *nodeapi.KVBlocks) {
+	if p.relay != nil {
+		defer p.relay.append(nodeID, kb, time.Now())
+	}
 	w := p.workers[nodeID]
 	if w == nil || kb.Cleared || (w.seq != 0 && kb.Seq != w.seq+1) {
 		// New worker, the worker's own word, or a batch we never saw: start
@@ -205,8 +235,33 @@ func (p *prefixIndex) apply(nodeID string, kb *nodeapi.KVBlocks) {
 // forget drops everything held for a worker (removed, reincarnated, lost).
 func (p *prefixIndex) forget(nodeID string) {
 	p.mu.Lock()
-	delete(p.workers, nodeID)
+	p.forgetLocked(nodeID)
 	p.mu.Unlock()
+}
+
+func (p *prefixIndex) forgetLocked(nodeID string) {
+	if _, ok := p.workers[nodeID]; !ok {
+		return
+	}
+	delete(p.workers, nodeID)
+	if p.relay != nil {
+		p.relay.append(nodeID, nil, time.Now())
+	}
+}
+
+// clear drops every worker's set: a door taking a full copy, or one that has
+// not heard its leader for relayStale.
+func (p *prefixIndex) clear() {
+	p.mu.Lock()
+	clear(p.workers)
+	p.mu.Unlock()
+}
+
+// holdsAny: some worker's set is held.
+func (p *prefixIndex) holdsAny() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return len(p.workers) > 0
 }
 
 // leading is how many hashes of the chain, from its start, nodeID holds.
@@ -292,7 +347,14 @@ func (p *prefixIndex) ghostState() *adminapi.TierGhost {
 // calls forget for it, so without this its blocks stayed in the index for the
 // life of the leader and /loadz counted workers that no longer existed
 // (measured: two workers restarted, four reported).
+//
+// A door's copy is not pruned here: its node list is a mirror up to 10 s
+// behind the relay, so a worker the relay just named would be dropped as
+// unknown. The leader's forget records and the door's 30 s rule bound it.
 func (s *Server) prunePrefixIndex(ctx context.Context) {
+	if s.front != nil {
+		return
+	}
 	s.prefix.mu.RLock()
 	ids := make([]string, 0, len(s.prefix.workers))
 	for id := range s.prefix.workers {
@@ -333,6 +395,9 @@ func (s *Server) liveReporter(ctx context.Context) (string, int) {
 		}
 		if n, err := s.store.Nodes().Get(ctx, id); err == nil && n != nil && n.Alive(s.heartbeatMaxAge(), time.Now()) {
 			return id, size
+		}
+		if s.front != nil {
+			return "", 0 // a door's mirror may not list it yet; the relay says when it is gone
 		}
 		s.prefix.forget(id)
 	}

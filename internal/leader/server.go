@@ -85,6 +85,9 @@ type Server struct {
 	// mirror, the pusher and the spend poller it runs instead of owning a
 	// registry (T11.1). nil in a leader.
 	front *gatewayLoops
+	// relayFollow is a door's subscription to its leader's prefix index
+	// relay (prefixrelay.go, ADR-130); nil in a leader.
+	relayFollow *relayFollower
 	// usage holds every finished request's record until a receiver takes it
 	// (usagepush.go, feature usage_push). On a gateway the records go to the
 	// leader instead and this queue stays empty.
@@ -580,6 +583,7 @@ func (s *Server) routes() http.Handler {
 			r.Use(auth.RequireScopeAny("admin", "node"))
 			r.Post("/nodes/register", s.registerNode)
 			r.Post("/nodes/heartbeat", s.heartbeatNode)
+			r.Post("/nodes/kv-blocks", s.kvBlocksNode) // ADR-130, feature kv_block_stream
 		})
 
 		// Everything else is admin only.
@@ -598,6 +602,9 @@ func (s *Server) routes() http.Handler {
 			// Who the leader has heard from: a manager can show a gateway
 			// that stopped pushing, which no other surface would show.
 			r.Get("/gateways", s.listGateways)
+			// The block index, relayed to the doors (ADR-130, feature
+			// prefix_index_relay): one long-lived stream per door.
+			r.Get("/prefix-blocks", s.prefixRelay)
 			r.Post("/nodes/{id}/sleep", s.sleepWorker)   // sleep tier (build item 13)
 			r.Post("/nodes/{id}/resume", s.resumeWorker) // wake it
 			r.Delete("/nodes/{id}", s.deleteNode)

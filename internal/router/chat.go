@@ -215,6 +215,8 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 				// the next turn reuses this node's KV cache.
 				r.rememberSticky(ctx, candidate, nodeID)
 				r.rememberPrefix(ctx, candidate, nodeID)
+				// Held until its engine says so (ADR-130).
+				r.markSent(ctx, nodeID)
 				break // stream opened — stop retrying
 			}
 			thisCancel()

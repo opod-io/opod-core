@@ -148,6 +148,20 @@ func (s *Server) StartGatewayRole(ctx context.Context) error {
 	go s.front.mirror.Run(ctx, mirrorEvery)
 	go s.front.push.Run(ctx, pushEvery, 500)
 	go s.front.spend.Run(ctx)
+	// The leader's prefix-cache block index, followed (feature
+	// prefix_index_relay, ADR-130): workers report to the leader only, so
+	// without it a door routed blind to what each engine holds. A door keeps
+	// no relay of its own. The client has no overall timeout: the stream is
+	// long-lived, and a silent one is closed by the follower's own clock.
+	s.prefix.mu.Lock()
+	s.prefix.relay = nil
+	s.prefix.mu.Unlock()
+	relayHTTP := &http.Client{}
+	if trust != nil {
+		relayHTTP.Transport = trust
+	}
+	s.relayFollow = &relayFollower{leaderURL: leaderURL, token: token, http: relayHTTP}
+	go s.followRelay(ctx, s.relayFollow)
 	s.log.Info("gateway role", "id", id, "leader", leaderURL, "serves", "/v1 + probes", "admin_surface", "none")
 	return nil
 }

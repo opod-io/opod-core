@@ -7,6 +7,15 @@ the last section.
 
 ## Unreleased
 
+- **Front doors route by what each engine holds, and every router hears it at once (ADR-130, PLAN T28.17).** A door's
+  prefix-cache block index was always empty — workers reported to the leader only — so with documents bigger than one
+  worker's cache the doors kept 73–74 % of the prompt in cache where the leader alone kept 88–93 %, serving 16–20 %
+  fewer requests (design-partner cell, 2026-12-16). Now a worker posts its batches as they form, every ~100 ms, on
+  `POST /admin/v1/nodes/kv-blocks` (feature `kv_block_stream`; a leader without it gets them on the heartbeat), the
+  leader streams every change to its doors on `GET /admin/v1/prefix-blocks` (feature `prefix_index_relay`; a full
+  copy first, a door silent from its leader for 30 s empties its copy, `/loadz` `prefix_index.relay_age_s`), and
+  every router counts a request it just sent as held by that worker or gang for 2 s. Every new store is capped: the
+  relay log at 60 s, 16,384 records and 262,144 hashes, the marks at 4,096.
 - **Claude Code runs on `/v1/messages` (GW14).** The Anthropic translator refused what Claude Code sends every turn.
   It now serves `thinking` (`enabled` or `adaptive`): the engine's reasoning comes back as `thinking` blocks, streamed
   and not, with an empty `signature` because no engine can sign. `output_config.effort` becomes the chat

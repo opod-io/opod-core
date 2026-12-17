@@ -1757,6 +1757,25 @@ Mechanisms a manager drives through this surface:
   reports the blocks on its heartbeat; the leader tokenizes the gang's prompts at its coordinator (`gangReporter`),
   since the head worker's own engine is not the gang's; and the router scores the head's blocks for the gang in the
   ranking a worker gets (`rank.go`). A vLLM expert (data-parallel) gang and a llama.cpp RPC gang publish nothing.
+  **Every router hears it at once (ADR-130, PLAN T28.17).** A worker posts each batch as it forms, at most every
+  100 ms, on its own call (`POST /admin/v1/nodes/kv-blocks`, feature `kv_block_stream`, `agent/kvpush.go`), not on the
+  5 s heartbeat; a leader without the route answers 404 and the batches ride the heartbeat as before (asked again
+  every minute). The route takes only a batch that continues a whole set: an unknown worker, another process under
+  the id, the first batch after a leader restart and a batch after a gap get 409, and the next batch states
+  everything held (`Resync`). It never answers 404. **The leader relays the index to its doors** (feature
+  `prefix_index_relay`, `leader/prefixrelay.go`): it logs every change it applies and a door holds one stream of it
+  (`GET /admin/v1/prefix-blocks?since=<cursor>`, newline-delimited JSON, a keepalive every 10 s), feeding each record
+  to the same `prefixIndex.apply`. A door with no cursor, one from another leader process or one older than the log
+  gets a full copy first (a reset, then one cleared batch per node); a node the leader forgets is a forget record. A
+  door that hears nothing for 30 s closes the stream and empties its copy (a wrong index routes worse than none), and
+  its `/loadz` says `prefix_index.relay_age_s`; it does not prune its copy by its own mirrored node list, which lags
+  the relay. Before this a door's index was always empty: measured on the design-partner cell (2026-12-16; two vLLM
+  workers with 24,000 cached tokens each, 32 documents of ≈ 800 tokens through a leader and two doors in turn), the
+  cache hit was 73–74 % through the doors against 88–93 % through the leader alone, with 16–20 % fewer requests and
+  TTFT p95 23–38 % longer. **Every router marks what it just sent** (`router/sentmarks.go`): a request's leading
+  blocks count as held by the worker or gang it went to for 2 s, so a burst of one new prompt lands on one candidate
+  before any engine reports it. **Bounds** (ADR-130 §5): the relay log keeps 60 s, at most 16,384 records and
+  262,144 hashes; the marks are a ring of 4,096; a front's copy keeps the 200,000-block cap per node.
   **Peer hits** (`kv_peer_hits`): a worker started with `OPOD_KV_TIER=peer` is credited, beyond its own leading
   blocks, for the further ones the best other `peer` candidate holds, at half a block's weight
   (`router.peerBlockShare`) — local > peer > none, so load can outweigh affinity when a sibling can lend the prefix.

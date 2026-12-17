@@ -116,7 +116,8 @@ func (s *Server) auditMiddleware(next http.Handler) http.Handler {
 // auditable says whether an admin call changes state: reads and the heartbeat
 // do not (the manager polls this leader every few seconds).
 func auditable(r *http.Request) bool {
-	return r.Method != http.MethodGet && r.Method != http.MethodHead && r.URL.Path != "/admin/v1/nodes/heartbeat"
+	return r.Method != http.MethodGet && r.Method != http.MethodHead && r.URL.Path != "/admin/v1/nodes/heartbeat" &&
+		r.URL.Path != "/admin/v1/nodes/kv-blocks" // up to ten a second per worker, and no change of state an operator audits
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

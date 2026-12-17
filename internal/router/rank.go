@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/opod-io/opod-core/internal/metrics"
 )
@@ -119,11 +120,15 @@ func (r *Router) rankCandidates(ctx context.Context, model string, cands []candi
 		r.log.Debug("prefix block credits", "model", model, "chain", len(prefixBlocksFrom(ctx)), "candidates", strings.Join(per, " "))
 	}
 	warm := false // some candidate holds blocks of this prompt, or can fetch them from a peer
+	chain, now := prefixBlocksFrom(ctx), time.Now()
 	for _, c := range cands {
 		sat, sc := r.candRank(c)
 		var hit blockHit
 		if c.blocks != "" {
 			hit = hits[c.blocks]
+		}
+		if hits != nil {
+			hit = r.withSentLocked(hit, c.key, chain, now) // what this router just sent it
 		}
 		if hit.kind != "" {
 			warm = true

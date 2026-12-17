@@ -55,6 +55,7 @@ func nodeCertIdentity(ctx context.Context) auth.NodeIdentity {
 var joinPaths = map[string]bool{
 	"/admin/v1/nodes/register":  true,
 	"/admin/v1/nodes/heartbeat": true,
+	"/admin/v1/nodes/kv-blocks": true, // ADR-130: a worker's batches, the same caller as its heartbeat
 }
 
 // nodeCertGate verifies the client certificate and enforces the snapshot's mode.

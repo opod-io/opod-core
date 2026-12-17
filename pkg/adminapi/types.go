@@ -526,6 +526,11 @@ type PrefixIndex struct {
 	// CPUBlocks counts the blocks held in the workers' host-memory tiers
 	// (feature "kv_cpu_tier_hits"); 0 when no worker reports one.
 	CPUBlocks int `json:"cpu_blocks,omitempty"`
+	// RelayAgeSeconds, on a front door, is how long ago it last heard from
+	// the leader's relay of the index (feature "prefix_index_relay",
+	// ADR-130). Past 30 s the door empties its copy and routes without it.
+	// Absent on the leader and on a door that never heard the relay.
+	RelayAgeSeconds *float64 `json:"relay_age_s,omitempty"`
 }
 
 // The PolicyRouting.PrefixBlockTier values.

@@ -67,6 +67,11 @@ var LeaderContract = []ContractRoute{
 	// gateway — API key (ADR-092 §1, 2026-10-19: Anthropic Messages, translated to the chat path)
 	{Method: http.MethodPost, Path: "/v1/messages"},
 	{Method: http.MethodPost, Path: "/v1/messages/count_tokens"},
+	// ADR-130 (2026-12-16): a worker's prefix-cache batches on their own call
+	// (node scope), and the leader's relay of its block index to its doors
+	// (admin scope, newline-delimited JSON).
+	{Method: http.MethodPost, Path: "/admin/v1/nodes/kv-blocks"},
+	{Method: http.MethodGet, Path: "/admin/v1/prefix-blocks"},
 }
 
 // EnvContract is the process-environment half of the contract: every
@@ -451,6 +456,17 @@ func contractFeatures() map[string]bool {
 		// split, slot_front and slot_fronts. Without this key each
 		// door counted the whole slots, so N doors could send N times them.
 		"admission_door_share": true,
+		// ADR-130 (PLAN T28.17): a worker posts its prefix-cache batches on
+		// their own call (/admin/v1/nodes/kv-blocks) as they form, every
+		// ~100 ms, instead of on the 5 s heartbeat — and falls back to the
+		// heartbeat on a leader without the route.
+		"kv_block_stream": true,
+		// The leader streams every change to its block index to its doors
+		// (/admin/v1/prefix-blocks, newline-delimited JSON; a full copy first
+		// when a door is behind), so a door routes by what each engine holds.
+		// A door silent from its leader for 30 s empties its copy. /loadz on a
+		// door: prefix_index.relay_age_s.
+		"prefix_index_relay": true,
 		// A vLLM or SGLang worker's heartbeat load carries engine_ttft_p50_ms,
 		// the engine's own median time to first token over about the last
 		// minute (its time_to_first_token_seconds histogram), and /loadz the

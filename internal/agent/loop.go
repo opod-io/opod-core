@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -62,6 +63,9 @@ type Agent struct {
 	// Blocks is the prefix-cache translator the Server feeds (feature
 	// "kv_block_events"); nil = the worker reports no blocks.
 	Blocks *kvevents.Translator
+	// blocksPushed: the leader takes batches on their own call (kvpush.go,
+	// feature "kv_block_stream"), so the heartbeat carries none.
+	blocksPushed atomic.Bool
 	// LaunchedSlots is the slot count the worker launched its engine with
 	// (Server.LaunchedSlots), reported when the engine cannot state its own
 	// (engines.SlotReporter). nil = this worker launched nothing.
@@ -255,7 +259,7 @@ func (a *Agent) Heartbeat(ctx context.Context) (int, error) {
 	// block hashes (feature "kv_block_events"). Drained only when the post
 	// below is about to be made: a batch that is never sent is a gap the
 	// leader detects by its sequence and answers by starting over.
-	if a.Blocks != nil {
+	if a.Blocks != nil && !a.blocksPushed.Load() {
 		if kb := a.Blocks.Drain(); kb != nil {
 			hb["kv_blocks"] = kb
 		}
@@ -263,7 +267,7 @@ func (a *Agent) Heartbeat(ctx context.Context) (int, error) {
 	body, _ := json.Marshal(hb)
 	code, err := a.post(ctx, "/admin/v1/nodes/heartbeat", body)
 	a.Join.note("heartbeat", code, err)
-	if err != nil && a.Blocks != nil {
+	if err != nil && a.Blocks != nil && !a.blocksPushed.Load() {
 		// The batch drained above did not land, or landed on a leader that
 		// does not know this worker (a 404 after a leader restart): either way
 		// the leader's set for us is gone or has a hole. The next heartbeat
@@ -349,6 +353,7 @@ func (a *Agent) Loop(ctx context.Context) error {
 		a.BootID = NewBootID()
 	}
 	refused := 0 // consecutive refused re-registers
+	go a.pushBlocks(ctx)
 	if err := a.Register(ctx); err != nil {
 		a.Log.Warn("register failed", "err", err)
 	} else {

@@ -70,6 +70,13 @@ import (
 const (
 	PathRegister  = "/admin/v1/nodes/register"
 	PathHeartbeat = "/admin/v1/nodes/heartbeat"
+	// PathKVBlocks takes a KVBlocksReport as the worker's batches form
+	// (feature "kv_block_stream", ADR-130): every router hears a cached block
+	// within about 100 ms, not at the next 5 s heartbeat. 200 = applied;
+	// 409 = the leader holds no whole set for this worker (it restarted, or a
+	// batch went missing), so the next batch must be a full statement; 404 =
+	// a leader without the route, so batches ride the heartbeat as before.
+	PathKVBlocks = "/admin/v1/nodes/kv-blocks"
 )
 
 // Paths on the worker's listener (leader → worker).
@@ -387,6 +394,16 @@ type KVBlocks struct {
 	// engine does not describe it.
 	CPUStored  []string `json:"cpu_stored,omitempty"`
 	CPURemoved []string `json:"cpu_removed,omitempty"`
+}
+
+// KVBlocksReport is the body of PathKVBlocks: one batch of a worker's
+// prefix-cache changes, sent on its own call. KVBlocks nil is a probe — a
+// worker asks whether its leader takes the route before it stops sending
+// batches on the heartbeat.
+type KVBlocksReport struct {
+	ID       string    `json:"id"`
+	BootID   string    `json:"boot_id,omitempty"`
+	KVBlocks *KVBlocks `json:"kv_blocks,omitempty"`
 }
 
 // TokenizeRequest is the body of PathTokenize: the chat request whose prompt

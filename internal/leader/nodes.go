@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -229,6 +230,51 @@ func (s *Server) heartbeatNode(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// kvBlocksNode takes one batch of a worker's prefix-cache changes on its own
+// call (nodeapi.PathKVBlocks, feature kv_block_stream, ADR-130). It never
+// answers 404 — a worker reads 404 as a leader without the route — so an
+// unknown worker, another process under the id, or a batch that does not
+// continue a whole set is 409: the worker's next batch states everything.
+func (s *Server) kvBlocksNode(w http.ResponseWriter, r *http.Request) {
+	var req nodeapi.KVBlocksReport
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if err := s.checkNodeCertMatches(r, req.ID); err != nil {
+		writeJSONError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	n, err := s.store.Nodes().Get(r.Context(), req.ID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("kv-blocks: read node %s: %v", req.ID, err))
+		return
+	}
+	if n == nil {
+		writeJSONError(w, http.StatusConflict, "unknown node — register first, then send a full statement")
+		return
+	}
+	if !s.mayActAs(callerFrom(r.Context()), n.BoundKeyID) {
+		writeJSONError(w, http.StatusForbidden, "node "+req.ID+" is "+errBoundTo(n.BoundKeyID).Error())
+		return
+	}
+	if req.KVBlocks == nil {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"}) // the probe
+		return
+	}
+	if req.BootID != "" && n.BootID != "" && req.BootID != n.BootID {
+		// A new process under the id: its heartbeat records the change (and
+		// forgets the old cache) before its batches count.
+		writeJSONError(w, http.StatusConflict, "another process under this id — heartbeat first, then send a full statement")
+		return
+	}
+	if !s.prefix.applyWhole(req.ID, req.KVBlocks) {
+		writeJSONError(w, http.StatusConflict, "the index holds no whole set for this worker — send a full statement")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

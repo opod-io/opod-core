@@ -192,7 +192,11 @@ type Router struct {
 	// blockHeldCPU, when set (policy routing.prefixBlockTier cpu-lower,
 	// feature kv_cpu_tier_hits), answers the leading blocks a worker holds on
 	// its card OR in its host-memory tier; nil = the card alone.
-	blockHeldCPU  BlockHolder
+	blockHeldCPU BlockHolder
+	// sent is the ring of what this router just sent (sentmarks.go, ADR-130
+	// §3), credited like reported blocks for sentMarkTTL.
+	sentMarks     []sentMark
+	sentNext      int
 	prefixPins    map[string]stickyEntry // prefix hash|model → pinned node + expiry
 	prefixInserts int
 	// prefixDepthKiB is how deep a prompt's prefix is matched (policy
