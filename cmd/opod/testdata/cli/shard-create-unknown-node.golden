@@ -2,5 +2,5 @@ $ opod shard create m --nodes n_zz
 --- exit 2
 --- stdout
 --- stderr
-opod: the leader has no node "n_zz" (ids: opod node ls)
+opod: the leader has no node "n_zz" — the nodes it knows: n_a (opod node ls shows their state and memory)
   opod shard --help for every flag

@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -214,6 +215,19 @@ var transcripts = []transcriptCase{
 	{name: "shard-create-interrupted", args: []string{"shard", "create", "m", "2", "--gang", "g1"}, key: true, stopAfter: 800 * time.Millisecond,
 		stub: func(w http.ResponseWriter, r *http.Request) { time.Sleep(3 * time.Second) }},
 	{name: "shard-create-unknown-node", args: []string{"shard", "create", "m", "--nodes", "n_zz"}, key: true, stub: routes(map[string]string{"/admin/v1/nodes": `[{"ID":"n_a"}]`})},
+	// T24.167 — a dry run judges the shape here and sends nothing; a refusal says nothing changed.
+	{name: "shard-create-dry-run", args: []string{"shard", "create", "mimo-7b-ray", "--nodes", "n_a,n_b", "--tp", "2", "--dry-run"}, key: true, stub: routes(map[string]string{"/admin/v1/nodes": `[{"ID":"n_a"},{"ID":"n_b"}]`})},
+	{name: "shard-create-dry-run-refused", args: []string{"shard", "create", "llama-3.2-3b-sharded", "--nodes", "n_a,n_b", "--tp", "2", "--dry-run"}, key: true, stub: routes(map[string]string{"/admin/v1/nodes": `[{"ID":"n_a"},{"ID":"n_b"}]`})},
+	{name: "shard-create-dry-run-unknown-model", args: []string{"shard", "create", "m", "--nodes", "n_a", "--dry-run"}, key: true, stub: routes(map[string]string{"/admin/v1/nodes": `[{"ID":"n_a"}]`})},
+	{name: "shard-create-refused", args: []string{"shard", "create", "m", "--nodes", "n_a,n_b", "--tp", "2"}, key: true, stub: func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/admin/v1/nodes" {
+			_, _ = io.WriteString(w, `[{"ID":"n_a"},{"ID":"n_b"}]`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":{"type":"conflict","message":"refused, nothing was changed: tp=2: model m shards with llama.cpp RPC, which cuts layers across the parts and has no tensor split — drop --tp"}}`)
+	}},
 	{name: "shard-create-node-no-value", args: []string{"shard", "create", "m", "--node"}},
 	{name: "shard-create-gang-no-value", args: []string{"shard", "create", "m", "--gang"}},
 	{name: "shard-create-bogus-flag", args: []string{"shard", "create", "m", "--bogus"}},

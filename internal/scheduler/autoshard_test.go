@@ -121,12 +121,12 @@ func TestShardCountCallerWins(t *testing.T) {
 		{n: 3, nodes: []string{"a", "b"}, want: 2}, // named nodes are the shape
 		{n: 0, want: 2}, // no count = the catalog default, not a pick
 	} {
-		got, err := shardCountFor(entry, c.n, c.nodes)
+		got, err := ShardCountFor(entry, c.n, c.nodes)
 		if err != nil || got != c.want {
-			t.Errorf("shardCountFor(n=%d nodes=%v) = %d, %v; want %d", c.n, c.nodes, got, err, c.want)
+			t.Errorf("ShardCountFor(n=%d nodes=%v) = %d, %v; want %d", c.n, c.nodes, got, err, c.want)
 		}
 	}
-	if _, err := shardCountFor(models.Entry{ID: "m"}, 0, nil); err == nil {
+	if _, err := ShardCountFor(models.Entry{ID: "m"}, 0, nil); err == nil {
 		t.Error("no count and no catalog default must be refused, not picked")
 	}
 }

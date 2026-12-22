@@ -1,0 +1,6 @@
+$ opod shard create m --nodes n_a --dry-run
+--- exit 2
+--- stdout
+--- stderr
+opod: this host's catalog has no entry "m", so a dry run cannot judge it — the sharded models here: llama-3.2-3b-sharded, mimo-7b-ray, llama-3.3-70b-sharded, glm-4.5-air-sharded, step-3.7-flash-sharded, deepseek-v4-flash-sharded, glm-4.6-sharded, nemotron-3-ultra-sharded, glm-5.1-sharded, glm-5.2-sharded, kimi-k2.6-sharded (opod model ls; a leader on another host judges a real create against its own catalog)
+  opod shard --help for every flag

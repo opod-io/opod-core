@@ -262,12 +262,67 @@ func (p Parallelism) resolve(ranks int) (Parallelism, error) {
 	return Parallelism{TP: tp, PP: pp, DevicesPerRank: k}, nil
 }
 
-// shardCountFor is the whole of how a create request becomes a part count: the
+// CheckShardShape is every judgement of a gang's SHAPE — the backend, its
+// parallelism and where its weights come from — that needs no worker and no
+// network. CreateSharded runs it before anything is torn down, so a refused
+// shape leaves the model's serving gangs exactly as they were; `opod shard
+// create --dry-run` runs the same function. A refusal wraps ErrUnplaceable
+// (the leader answers 409) and its message names what was asked, why it
+// cannot run, and the shapes that can.
+func CheckShardShape(entry models.Entry, parts int, par Parallelism) error {
+	if !entry.Sharding.Required {
+		return fmt.Errorf("%w: model %s is not configured for sharding (its catalog entry has no sharding.required: true) — load it on one worker with opod model add %s, or add a sharded entry to the catalog", ErrUnplaceable, entry.ID, entry.ID)
+	}
+	if err := checkExpertCreate(entry, parts, par); err != nil {
+		return err
+	}
+	if par.Expert {
+		return nil // expertSplit judged the split
+	}
+	engine := entry.Sharding.Engine
+	if isVLLMRayBackend(engine) || isSGLangBackend(engine) {
+		if _, err := par.resolve(parts); err != nil {
+			return fmt.Errorf("%w: %s gang of %d part(s): %w — tensor sizes that fit: %s (pp is then the GPUs ÷ tp), or name neither for tp = the GPUs of one part, pp = the parts",
+				ErrUnplaceable, nonEmpty(engine, "llama.cpp"), parts, err, fittingTP(parts, par.DevicesPerRank))
+		}
+		return nil
+	}
+	// llama.cpp's RPC backend has NO tensor split — it only cuts layers.
+	// Silently ignoring tp would hand back a working-but-not-what-you-asked-for
+	// shard, the class of quiet lie this check exists to stop.
+	if par.TP > 1 {
+		return fmt.Errorf("%w: tp=%d: model %s shards with llama.cpp RPC, which cuts layers across the parts and has no tensor split — drop --tp (the %d part(s) then each hold a slice of the layers), or serve a model whose catalog entry sets sharding.engine vllm or sglang",
+			ErrUnplaceable, par.TP, entry.ID, parts)
+	}
+	// source.type=huggingface entries resolve their path by download
+	// (ensureLocalGGUF); everything else must point at a GGUF already on disk.
+	if entry.Source.Type != "huggingface" && entry.Source.Path == "" {
+		return fmt.Errorf("%w: model %s shards with llama.cpp RPC and its catalog entry names no weights — set source.path to a local GGUF file, or source.type huggingface with source.repo and source.file",
+			ErrUnplaceable, entry.ID)
+	}
+	return nil
+}
+
+// fittingTP lists the tensor sizes resolve accepts for parts × k GPUs: the
+// divisors of the total that are multiples of k.
+func fittingTP(parts, perPart int) string {
+	k := max(1, perPart)
+	total := parts * k
+	var out []string
+	for tp := k; tp <= total; tp += k {
+		if total%tp == 0 {
+			out = append(out, strconv.Itoa(tp))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// ShardCountFor is the whole of how a create request becomes a part count: the
 // named nodes, else the caller's count, else the catalog's default_shards. The
 // leader never derives a count from the fleet — picking one from worker memory
 // is the CLI's default alone (PickShards), sent here as an explicit shape. A
 // caller that computed its own shape therefore always gets exactly that shape.
-func shardCountFor(entry models.Entry, shardCount int, nodeIDs []string) (int, error) {
+func ShardCountFor(entry models.Entry, shardCount int, nodeIDs []string) (int, error) {
 	if len(nodeIDs) > 0 {
 		shardCount = len(nodeIDs)
 	}
@@ -291,18 +346,15 @@ func shardCountFor(entry models.Entry, shardCount int, nodeIDs []string) (int, e
 // answers whole requests by itself, and the router picks among their
 // coordinators. A part never spans gangs.
 func (o *Orchestrator) CreateSharded(ctx context.Context, entry models.Entry, gangID string, shardCount int, nodeIDs []string, par Parallelism) error {
-	if !entry.Sharding.Required {
-		return fmt.Errorf("model %s is not configured for sharding", entry.ID)
-	}
 	gangID, replaceModel, err := resolveGang(gangID)
 	if err != nil {
 		return err
 	}
-	shardCount, err = shardCountFor(entry, shardCount, nodeIDs)
+	shardCount, err = ShardCountFor(entry, shardCount, nodeIDs)
 	if err != nil {
 		return err
 	}
-	if err := checkExpertCreate(entry, shardCount, par); err != nil { // before the teardown: refusing replaces nothing
+	if err := CheckShardShape(entry, shardCount, par); err != nil { // before the teardown: refusing replaces nothing
 		return err
 	}
 	if err := o.checkSGLangPipeline(ctx, entry, shardCount, par); err != nil { // sglang_tied.go; also before the teardown
@@ -390,20 +442,8 @@ func (o *Orchestrator) formGang(ctx context.Context, entry models.Entry, gangID 
 	if backend := o.gangBackend(entry.Sharding.Engine, par.Expert); backend != nil {
 		return backend(ctx, entry, gangID, workers, par, ports)
 	}
-	// llama.cpp's RPC backend has NO tensor split — it only cuts layers. Silently
-	// ignoring --tp here would hand back a working-but-not-what-you-asked-for shard,
-	// which is exactly the class of quiet lie we are trying to eliminate.
-	if par.TP > 1 {
-		return fmt.Errorf("tp=%d: llama.cpp RPC sharding is layer-wise only and has no tensor split "+
-			"(tensor-parallel needs a backend that has one — set sharding.engine=vllm or sharding.engine=sglang in the catalog)", par.TP)
-	}
-
-	// source.type=huggingface entries resolve their path via auto-download
-	// below (ensureLocalGGUF); everything else must point at a GGUF already
-	// on disk.
-	if entry.Source.Type != "huggingface" && entry.Source.Path == "" {
-		return fmt.Errorf("sharded model %s requires source.path (local GGUF path)", entry.ID)
-	}
+	// The tensor split and source.path were judged by CheckShardShape before
+	// the teardown above.
 
 	rpcPortBase := entry.Sharding.RPCPortBase
 	if rpcPortBase == 0 {

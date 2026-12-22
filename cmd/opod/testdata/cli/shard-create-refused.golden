@@ -1,0 +1,8 @@
+$ opod shard create m --nodes n_a,n_b --tp 2
+--- exit 1
+--- stdout
+▶ tensor-parallel across machines (tp=2): all-reduce twice per layer over the network — expect it to be latency-bound
+▶ creating sharded model m on n_a, n_b (this may take a few minutes; Ctrl-C stops waiting and may leave a partial gang)…
+--- stderr
+opod: create sharded model m was refused, nothing was changed: tp=2: model m shards with llama.cpp RPC, which cuts layers across the parts and has no tensor split — drop --tp
+  the model's serving gangs (if any) still serve: opod shard ls

@@ -1130,6 +1130,11 @@ the default), `vllm` (a Ray cluster — real tensor *and* pipeline parallelism, 
 (SGLang's own distributed launcher, rank 0 serving the group). llama.cpp has no tensor split, so `--tp 2` on
 an RPC gang is refused and says which backends have one.
 
+Every create is checked before anything is touched — the model must be a sharded catalog entry, `--nodes` must name
+workers the leader knows, and the split must fit the backend (vLLM and SGLang need `tp × pp` = the gang's GPUs). A
+refused create answers 409, changes nothing (the model's serving gangs keep serving) and names the shapes that fit.
+`opod shard create <model> … --dry-run` runs the same check and prints what would form, sending nothing.
+
 `opod shard create <model> --nodes a,b,c` pins the parts to named workers instead of letting Opod pick; the same routes are `GET|POST|DELETE /admin/v1/shards…` for a manager.
 
 `opod shard create <model>` with no count picks one: the smallest number of equal parts that fits the live workers' free memory — 1 when the model fits one worker, never more parts than workers or than the model's layers — and prints what it picked and why; when nothing fits it refuses and names the numbers. This is a default of the command only. A count, `--nodes` or `--tp`/`--pp` you give is sent untouched, and `POST /admin/v1/shards/create` never picks: a body without a count means the catalog's `default_shards`.

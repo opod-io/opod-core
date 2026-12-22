@@ -1,0 +1,5 @@
+$ opod shard create llama-3.2-3b-sharded --nodes n_a,n_b --tp 2 --dry-run
+--- exit 1
+--- stdout
+--- stderr
+opod: would be refused, nothing was sent: tp=2: model llama-3.2-3b-sharded shards with llama.cpp RPC, which cuts layers across the parts and has no tensor split — drop --tp (the 2 part(s) then each hold a slice of the layers), or serve a model whose catalog entry sets sharding.engine vllm or sglang

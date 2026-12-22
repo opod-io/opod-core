@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **A refused gang shape no longer takes the serving gang down; `opod shard create --dry-run` (T24.167).** `--tp` on a
+  llama.cpp RPC gang, a vLLM or SGLang `tp × pp` that did not match the gang's GPUs, and a llama.cpp entry with no
+  weights were judged after the create had stopped every gang of the model, so the model stopped serving and the create
+  then failed. One shape check now runs first: a refused create answers 409 and changes nothing, and the message names
+  the backend, the tensor sizes that fit and what to change. `--dry-run` runs that check and the pick and prints what
+  would form and the command that forms it. The CLI refuses a model that is not a sharded entry, a node the leader does
+  not know (listing the ones it does) and a count that disagrees with `--nodes` before it sends anything, and a
+  successful create says how to call the model.
 - **A front door now keeps callers' prefix caches apart, as the leader does (T28.17).** A door mirrored each worker's
   row without its registered capabilities, so it did not know the worker ran vLLM or SGLang and sent it no
   `cache_salt`: through a door, callers that `routing.cacheIsolation` keeps apart on the leader shared one prefix

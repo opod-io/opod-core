@@ -1,0 +1,6 @@
+$ opod shard create mimo-7b-ray --nodes n_a,n_b --tp 2 --dry-run
+--- exit 0
+--- stdout
+✔ mimo-7b-ray would form as 2 part(s) on n_a, n_b, backend vllm, tp=2 (replaces every gang of the model) — nothing was sent
+▶ create it: opod shard create mimo-7b-ray --nodes n_a,n_b --tp 2
+--- stderr

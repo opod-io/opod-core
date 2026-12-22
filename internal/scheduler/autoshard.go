@@ -4,7 +4,7 @@ package scheduler
 //
 // It is a CLI default and nothing else. A caller that names a shape — a count,
 // a node list, a tp/pp split, or any body sent to POST /admin/v1/shards/create
-// — is never second-guessed: the admin API does not pick (shardCountFor), so a
+// — is never second-guessed: the admin API does not pick (ShardCountFor), so a
 // caller that computed its own shape and this picker can never disagree.
 
 import (
