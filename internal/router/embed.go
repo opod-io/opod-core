@@ -99,8 +99,11 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 
 	var primaryErr error
 	classified := false
+	tried := 0 // tries of this candidate already spent on a worker the model left
 	for i := 0; i < len(chain); i++ {
 		candidate := chain[i]
+		firstTry := tried
+		tried = 0
 		attemptModel := candidate
 		attemptStart := time.Now()
 
@@ -151,9 +154,9 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 		// Retry loop wraps the single candidate. Each retry produces a
 		// child span so traces show the wall-clock cost cleanly.
 		var lastErr error
-		left := false // the model left this worker between two tries
-		for retry := 0; retry <= ov.NumRetries; retry++ {
-			if retry > 0 {
+		left := 0 // the retry that found the model gone from this worker; 0 = none did
+		for retry := firstTry; retry <= ov.NumRetries; retry++ {
+			if retry > firstTry { // the wait before firstTry was spent on the last worker
 				if err := waitBackoff(attemptCtx, retry, ov.RetryBackoffMS); err != nil {
 					lastErr = err
 					break
@@ -161,9 +164,9 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 				metrics.ObserveRouterFallback(op.metric, "retry")
 			}
 			r.incInflight(nodeID, candidate)
-			if retry > 0 && !r.stillServes(attemptCtx, candidate, nodeID) {
+			if retry > firstTry && !r.stillServes(attemptCtx, candidate, nodeID) {
 				r.decInflight(nodeID, candidate)
-				left = true
+				left = retry
 				break
 			}
 			err := call.do(attemptCtx, eng, attemptModel)
@@ -198,12 +201,13 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 		// The worker was unreachable and got nothing, or the model left it while
 		// this request waited to retry: the same model, another worker.
 		next, again := r.tryNextWorker(ctx, nodeID, lastErr)
-		if left {
+		if left > 0 {
 			again = skipWorker(ctx, nodeID)
 		}
 		if again {
 			ctx = next
 			metrics.ObserveRouterFallback(op.metric, "next-worker")
+			tried = left
 			i--
 			continue
 		}

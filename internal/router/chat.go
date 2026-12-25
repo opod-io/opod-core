@@ -79,8 +79,11 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 
 	var primaryErr error
 	classified := false
+	tried := 0 // tries of this candidate already spent on a worker the model left
 	for i := 0; i < len(chain); i++ {
 		candidate := chain[i]
+		firstTry := tried
+		tried = 0
 		attempt := req
 		attempt.Model = candidate
 		attemptStart := time.Now()
@@ -144,9 +147,9 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 		// tokens it covered (-1 = no TTFT sample), for slow.go.
 		var ttft time.Duration
 		ttftTokens := -1
-		left := false // the model left this worker between two tries
-		for retry := 0; retry <= ov.NumRetries; retry++ {
-			if retry > 0 {
+		left := 0 // the retry that found the model gone from this worker; 0 = none did
+		for retry := firstTry; retry <= ov.NumRetries; retry++ {
+			if retry > firstTry { // the wait before firstTry was spent on the last worker
 				if err := waitBackoff(attemptCtx, retry, ov.RetryBackoffMS); err != nil {
 					lastErr = err
 					break
@@ -154,9 +157,9 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 				metrics.ObserveRouterFallback("chat", "retry")
 			}
 			r.incInflight(nodeID, candidate)
-			if retry > 0 && !r.stillServes(attemptCtx, candidate, nodeID) {
+			if retry > firstTry && !r.stillServes(attemptCtx, candidate, nodeID) {
 				r.decInflight(nodeID, candidate)
-				left = true
+				left = retry
 				break
 			}
 			thisCtx, thisCancel := context.WithCancel(attemptCtx)
@@ -193,7 +196,7 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			// counted above.
 			call := attempt
 			prefillNode := ""
-			if retry == 0 {
+			if retry == firstTry {
 				if kv, p, ok := r.prefillHandoff(thisCtx, candidate, nodeID, attempt); ok {
 					call.KVTransfer, prefillNode = kv, p
 				}
@@ -252,12 +255,13 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			// stream broke before the first event: the same model, another worker.
 			// So does a worker the model left while this request waited to retry.
 			next, again := r.tryNextWorker(ctx, nodeID, lastErr)
-			if left {
+			if left > 0 {
 				again = skipWorker(ctx, nodeID)
 			}
 			if again {
 				ctx = next
 				metrics.ObserveRouterFallback("chat", "next-worker")
+				tried = left
 				i--
 				continue
 			}
