@@ -276,3 +276,24 @@ func TestAWorkerKeepsTheIntelCompileCacheBesideTheWeights(t *testing.T) {
 		t.Errorf("a leader runs no engine: %q (%s)", out, models)
 	}
 }
+
+// Tenstorrent's launcher keeps converted weights under CACHE_ROOT and exits when
+// that directory is not there, so the first worker on a new host crash-looped
+// (design-partner cell, 2026-12-25).
+func TestAWorkerMakesTheVendorsCacheRoot(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	root := t.TempDir()
+	cache := filepath.Join(root, "models", "tt-cache")
+	cmd := exec.Command(bash, "-c", `sed -n '1,/^log() {/p' entrypoint.sh | sed '$d' > "$TMP/head.sh"; . "$TMP/head.sh"`)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "TMP=" + root, "HOME=" + root, "OPOD_ROLE=worker", "CACHE_ROOT=" + cache,
+		"OPOD_DATA_DIR=" + filepath.Join(root, "var"), "OPOD_MODELS_DIR=" + filepath.Join(root, "models"), "OPOD_CATALOG_DIR=" + root}
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, b)
+	}
+	if st, err := os.Stat(cache); err != nil || !st.IsDir() {
+		t.Fatalf("the cache root must exist before the vendor launcher starts: %v", err)
+	}
+}

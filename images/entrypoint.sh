@@ -43,6 +43,9 @@ export HF_HOME="${HF_HOME:-$MODELS/hf}" LLAMA_CACHE="${LLAMA_CACHE:-$MODELS/llam
 if [ "$ROLE" = worker ]; then
   export NEO_CACHE_PERSISTENT="${NEO_CACHE_PERSISTENT:-1}" NEO_CACHE_DIR="${NEO_CACHE_DIR:-$MODELS/neo_compiler_cache}"
   mkdir -p "$NEO_CACHE_DIR" || true # no cache is slower, never a reason not to start
+  # Tenstorrent's launcher keeps converted weights here and exits when the
+  # directory is missing, which it is on a host's first start.
+  if [ -n "${CACHE_ROOT:-}" ]; then mkdir -p "$CACHE_ROOT"; fi
 fi
 
 # models_dir has no env var in opod — write the config file.

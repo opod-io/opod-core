@@ -10,6 +10,8 @@ the last section.
 - **A retry that moves to another worker counts as a retry.** When the model left a worker while a request waited to
   retry (`opod.num_retries`), the next worker started a new count and a second wait, so one retry could give three
   tries. The try on the next worker now uses the retry that was waiting.
+- **The first Tenstorrent worker on a new host starts.** The vendor's launcher exits when its cache directory
+  (`CACHE_ROOT`) is missing; the worker image now creates it.
 - **`opod batch run` names the right line when one is too long.** The refusal gave the number of the line before it; it
   now gives the line an editor shows (from 1, blank lines counted).
 - **An engine that crashes takes its own processes with it.** When only an engine's main process died (an out-of-memory
