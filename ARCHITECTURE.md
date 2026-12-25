@@ -1732,14 +1732,16 @@ Mechanisms a manager drives through this surface:
   0 = not reported) and the admission class that ranked it (`opod.request.class`, noted by the gate on the request's
   route trace whenever the policy has classes; T32.47).
 - **Gateway spend** (`gateway_spend`, T11.1 slice 1, ADR-063): the leader is one BRAIN behind several front DOORS.
-  `POST /admin/v1/usage/push` takes usage rows a copied front recorded — at-least-once, deduplicated by a row id the
-  **gateway** mints, because only the gateway knows two pushes are the same request, and a retry after a response it
-  never saw must not bill twice. `GET /admin/v1/spend` serves `{ts, doors, gateways, lag_bound_ms}`: the doors the
+  `POST /admin/v1/usage/push` takes usage rows a copied front recorded — at-least-once, and a retry after a
+  response the gateway never saw must not bill twice: a door numbers its batches (`batch`, rising) and repeats an
+  unanswered one unchanged, so the leader knows a repeat by one number per door, however late it comes. Each row also
+  carries an id the **gateway** mints, checked against the last 20,000. A door sends a full batch (500 rows) as soon as
+  it has one and the rest every 5 s; a batch the leader cannot read (400, 413) is dropped and counted. `GET /admin/v1/spend` serves `{ts, doors, gateways, lag_bound_ms}`: the doors the
   leader has actually heard from (45 s of silence and a door stops counting, deliberately longer than the 10 s poll;
   with no gateway at all there is one door — the leader's own) and the 10 s lag bound, published in the snapshot
   itself rather than left in our documentation. `doors` is the gateways alone, the unit their scaler counts.
-  The dedup window is in memory on purpose: it guards a gateway's
-  retry, which happens in seconds, and a leader restart that re-accepted a row shows as a duplicate in the usage
+  Both checks are in memory on purpose: they guard a gateway's
+  retry, which happens in seconds, and a leader restart that re-accepted a batch shows as a duplicate in the usage
   export rather than as a silent double charge.
 - **Worker unload** (`worker_unload`): `POST /v1/model/unload` on the worker — the driver's `Unload`, or a
   supervisor stop of the engine process the worker launched; `noop` when not resident, `409` for a shard part

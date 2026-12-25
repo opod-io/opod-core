@@ -10,9 +10,9 @@ package leader
 // Two asynchronous halves, both fail-static, so a gateway keeps serving when
 // the leader is unreachable and the leader keeps serving when a gateway dies:
 //
-//   - usage is PUSHED here (POST /admin/v1/usage/push). At-least-once, and
-//     deduplicated by a row id the GATEWAY mints, because a retry after a
-//     half-written response must not bill twice.
+//   - usage is PUSHED here (POST /admin/v1/usage/push). At-least-once, and a
+//     retry after a half-written response must not bill twice: each batch
+//     carries the door's own number, and one already taken is a repeat.
 //   - the spend snapshot is POLLED back (GET /admin/v1/spend): the doors the
 //     leader has heard from and the lag bound ADR-063 fixes at 10 s. It once
 //     carried each key's quota and rate share as well; per-key limits left
@@ -38,12 +38,14 @@ const gatewayLiveFor = 45 * time.Second
 // from the product rather than from our documentation.
 const spendLagBoundMS = 10_000
 
-// dedupWindow is how many recent gateway row ids the leader remembers. The
-// dedup is in memory on purpose: it protects against a gateway's retry, which
-// happens within seconds, not against a leader restart — and a restart that
-// re-accepted a row is visible as a duplicate in the usage export rather than
-// as a silent double charge. Bounded so a busy endpoint cannot grow it without
-// limit.
+// dedupWindow is how many recent row ids the leader remembers, over all doors.
+// It is the second check: a repeated batch is known by its number
+// (gatewayFront.taken) at any rate, while on a busy endpoint its row ids can be
+// out of this window before the retry comes. The ids still catch a request
+// queued twice, and the retry of a door that numbers no batches (an older core).
+// Both checks are in memory on purpose: they protect against a gateway's retry,
+// not against a leader restart — a batch re-accepted across one is visible as a
+// duplicate in the usage export rather than as a silent double charge.
 const dedupWindow = 20_000
 
 type gatewayFront struct {
@@ -52,6 +54,7 @@ type gatewayFront struct {
 	load     map[string]doorLoad  // gateway id → its own live load, from the same push
 	seen     map[string]struct{}  // row ids already recorded
 	order    []string             // insertion order, for the bounded window
+	taken    map[string]int64     // gateway id → the last batch number recorded
 }
 
 // doorLoad is one door's own load as it last reported it. The leader keeps
@@ -65,7 +68,7 @@ type doorLoad struct {
 }
 
 func newGatewayFront() *gatewayFront {
-	return &gatewayFront{lastSeen: map[string]time.Time{}, load: map[string]doorLoad{}, seen: map[string]struct{}{}}
+	return &gatewayFront{lastSeen: map[string]time.Time{}, load: map[string]doorLoad{}, seen: map[string]struct{}{}, taken: map[string]int64{}}
 }
 
 // beat records that this door is alive and what it is carrying. It is called
@@ -101,6 +104,19 @@ func (g *gatewayFront) doorTotals(now time.Time) (inFlight, rpm1m int64, reporti
 		reporting++
 	}
 	return inFlight, rpm1m, reporting
+}
+
+// takeBatch reports whether this door's batch is new, and remembers it. A door
+// sends one batch at a time with rising numbers, so one at or below the last
+// recorded is a repeat.
+func (g *gatewayFront) takeBatch(gw string, batch int64) (fresh bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if batch <= g.taken[gw] {
+		return false
+	}
+	g.taken[gw] = batch
+	return true
 }
 
 // note records a door and returns whether this row id is new.
@@ -199,7 +215,10 @@ func (s *Server) listGateways(w http.ResponseWriter, _ *http.Request) {
 // minted for it; the leader's own row id stays the store's.
 type pushUsageRequest struct {
 	Gateway string `json:"gateway"`
-	Rows    []struct {
+	// Batch numbers the door's batches, rising. 0 = the door numbers none, and
+	// only its rows' ids are checked.
+	Batch int64 `json:"batch"`
+	Rows  []struct {
 		ID               string    `json:"id"`
 		TS               time.Time `json:"ts"`
 		APIKeyID         string    `json:"api_key_id"`
@@ -242,6 +261,10 @@ func (s *Server) pushUsage(w http.ResponseWriter, r *http.Request) {
 		// A door that goes quiet leaves by the clock, and the next worker
 		// heartbeat re-reads the waiting pools with the larger share.
 		s.capacityChanged()
+	}
+	if req.Batch > 0 && req.Gateway != "" && !s.gateways.takeBatch(req.Gateway, req.Batch) {
+		writeJSON(w, http.StatusOK, map[string]any{"accepted": 0, "duplicate": len(req.Rows)})
+		return
 	}
 	accepted, duplicate := 0, 0
 	for _, row := range req.Rows {

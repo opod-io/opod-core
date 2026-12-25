@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **A front door reports every request it serves, once (T32.68, T32.69).** A door sent one batch of 500 usage rows every
+  5 s, so above 100 requests a second its queue grew to 20,000 rows and then dropped the oldest. It now sends a full
+  batch as soon as it has one; 5 s is the longest a row waits. A push that got no answer is repeated as the same batch
+  under the same number (`batch` on `POST /admin/v1/usage/push`), and the leader remembers one number per door: it
+  used to remember the last 20,000 row ids over all doors, so on a busy endpoint a late retry was recorded twice. A
+  queue that overruns during a push loses only its oldest unsent rows, and a batch the leader cannot read (400, 413)
+  is dropped and counted instead of holding back every row behind it. A door and a leader of different versions work
+  together as before.
 - **A refused gang shape no longer takes the serving gang down; `opod shard create --dry-run` (T24.167).** `--tp` on a
   llama.cpp RPC gang, a vLLM or SGLang `tp × pp` that did not match the gang's GPUs, and a llama.cpp entry with no
   weights were judged after the create had stopped every gang of the model, so the model stopped serving and the create

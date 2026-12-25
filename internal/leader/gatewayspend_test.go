@@ -2,6 +2,7 @@ package leader
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -82,5 +83,52 @@ func TestADoorsRowKeepsItsCachedTokensClassAndOperation(t *testing.T) {
 	got := srv.usage.Records()
 	if len(got) != 1 || got[0].CachedTokens != 640 || got[0].Class != "batch" || got[0].Operation != "chat" || got[0].Gateway != "gw-a" {
 		t.Fatalf("records = %+v", got)
+	}
+}
+
+// T32.69: a batch whose answer was lost is recorded once however many rows came
+// in between. The leader remembered the last 20,000 row ids over all doors, so
+// a busy endpoint had forgotten them by the time the retry arrived.
+func TestARepeatedBatchIsRecordedOnceHoweverLateItComes(t *testing.T) {
+	srv, _ := gwServer(t)
+	push := func(gw string, batch int64, ids ...string) (accepted, duplicate float64) {
+		t.Helper()
+		type row struct {
+			ID      string `json:"id"`
+			Outcome string `json:"outcome"`
+		}
+		rows := make([]row, len(ids))
+		for i, id := range ids {
+			rows[i] = row{ID: id, Outcome: "ok"}
+		}
+		body, _ := json.Marshal(map[string]any{"gateway": gw, "batch": batch, "rows": rows})
+		rec := httptest.NewRecorder()
+		srv.pushUsage(rec, httptest.NewRequest(http.MethodPost, "/admin/v1/usage/push", strings.NewReader(string(body))))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("push: %d %s", rec.Code, rec.Body.String())
+		}
+		var out map[string]float64
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out["accepted"], out["duplicate"]
+	}
+	if a, d := push("gw-a", 7, "a1", "a2"); a != 2 || d != 0 {
+		t.Fatalf("first push: accepted %v duplicate %v", a, d)
+	}
+	for b := range 100 { // 50,000 rows from another door
+		ids := make([]string, 500)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("b%d-%d", b, i)
+		}
+		push("gw-b", int64(b+1), ids...)
+	}
+	if a, d := push("gw-a", 7, "a1", "a2"); a != 0 || d != 2 {
+		t.Fatalf("the retry: accepted %v duplicate %v, want 0 and 2 — it was billed twice", a, d)
+	}
+	// Another door's equal number is another batch, and the door's next one is new.
+	if a, _ := push("gw-c", 7, "c1"); a != 1 {
+		t.Fatal("two doors with the same batch number must not hide each other")
+	}
+	if a, _ := push("gw-a", 8, "a3"); a != 1 {
+		t.Fatal("the door's next batch is taken")
 	}
 }
