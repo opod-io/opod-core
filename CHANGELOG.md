@@ -7,6 +7,8 @@ the last section.
 
 ## Unreleased
 
+- **`opod batch run` names the right line when one is too long.** The refusal gave the number of the line before it; it
+  now gives the line an editor shows (from 1, blank lines counted).
 - **An engine that crashes takes its own processes with it.** When only an engine's main process died (an out-of-memory
   kill, a crash), the processes it had started lived on. vLLM's `EngineCore` kept the GPU memory, so every restart
   failed with "free memory is less than desired" until the pod was replaced. The worker now ends the whole process

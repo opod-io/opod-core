@@ -223,7 +223,11 @@ func TestReadLinesStopsAtTheLimit(t *testing.T) {
 	if err != nil || len(got) != 3 || len(sum) != 64 || len(got[1].line.Body) < 3<<20 || !bytes.HasSuffix(got[0].line.Body, []byte(`"a"}`)) {
 		t.Fatalf("lines %d sum %q err %v", len(got), sum, err)
 	}
-	if _, _, err := readLines(p, 2<<20); err == nil || !strings.Contains(err.Error(), "input line 1 ") {
-		t.Fatalf("want line 1 refused, got %v", err)
+	// The number is the one an editor shows: from 1, blank lines counted.
+	if err := os.WriteFile(p, []byte(line(1)+"\n"+line(3<<20)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readLines(p, 2<<20); err == nil || !strings.Contains(err.Error(), "input line 3 ") {
+		t.Fatalf("want line 3 refused, got %v", err)
 	}
 }

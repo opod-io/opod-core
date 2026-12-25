@@ -621,10 +621,11 @@ func readLines(path string, limit int) (out []parsedLine, sum string, err error)
 	h := sha256.New()
 	r := bufio.NewReaderSize(io.TeeReader(f, h), 1<<20)
 	var raw []byte // the line so far, reused: parseLine keeps no part of it
+	n := 1 // the line in the file, blank ones counted: what an editor shows
 	for {
 		part, err := r.ReadSlice('\n')
 		if len(raw)+len(part) > limit {
-			return nil, "", fmt.Errorf("batch: input line %d is longer than %d bytes", len(out), limit)
+			return nil, "", fmt.Errorf("batch: input line %d is longer than %d bytes", n, limit)
 		}
 		raw = append(raw, part...)
 		if errors.Is(err, bufio.ErrBufferFull) {
@@ -634,6 +635,7 @@ func readLines(path string, limit int) (out []parsedLine, sum string, err error)
 			out = append(out, parseLine(t))
 		}
 		raw = raw[:0]
+		n++
 		if err == io.EOF {
 			return out, hex.EncodeToString(h.Sum(nil)), nil
 		}
