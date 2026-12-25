@@ -68,3 +68,23 @@ func TestAWorkersEngineErrorReadsBackAsItsOwnError(t *testing.T) {
 		t.Fatalf("want a shown, not replayed, error, got %+v", last)
 	}
 }
+
+// A worker whose engine's channel closed with no end says so on both answers.
+func TestAWorkerNeverFinishesAnAnswerItsEngineDidNot(t *testing.T) {
+	short := func() <-chan engines.StreamEvent {
+		ch := make(chan engines.StreamEvent, 1)
+		ch <- engines.StreamEvent{Delta: "half"}
+		close(ch)
+		return ch
+	}
+	rec := httptest.NewRecorder()
+	writeSSE(rec, httptest.NewRequest(http.MethodPost, "/", nil), short(), "m")
+	if b := rec.Body.String(); !strings.Contains(b, engines.StreamBrokenType) || strings.Contains(b, "[DONE]") {
+		t.Errorf("stream: want a stream_broken chunk and no [DONE], got %s", b)
+	}
+	rec = httptest.NewRecorder()
+	writeAggregate(rec, short(), "m")
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("whole answer: status %d, want 502", rec.Code)
+	}
+}

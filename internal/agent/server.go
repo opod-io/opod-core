@@ -798,6 +798,9 @@ func writeSSE(w http.ResponseWriter, r *http.Request, stream <-chan engines.Stre
 			}
 		}
 	}
+	if r.Context().Err() == nil { // closed with no end and nobody left: cut short
+		sendChunk(map[string]any{"error": inBandError(engines.StreamUnfinished("engine"))})
+	}
 }
 
 // LoadRequest is one model load: the body of the worker's own
@@ -1539,12 +1542,14 @@ func writeAggregate(w http.ResponseWriter, stream <-chan engines.StreamEvent, mo
 	var logprobs engines.LogprobsAccumulator
 	var usage *engines.Usage
 	reason := "stop"
+	done := false
 	for ev := range stream {
 		if ev.Err != nil {
 			http.Error(w, "engine: "+ev.Err.Error(), http.StatusBadGateway)
 			return
 		}
 		if ev.Done {
+			done = true
 			usage = ev.Usage
 			if ev.Reason != "" {
 				reason = ev.Reason
@@ -1555,6 +1560,10 @@ func writeAggregate(w http.ResponseWriter, stream <-chan engines.StreamEvent, mo
 		logprobs.Add(ev.Logprobs)
 		text.WriteString(ev.Delta)
 		thinking.WriteString(ev.Reasoning)
+	}
+	if !done {
+		http.Error(w, "engine: "+engines.StreamUnfinished("engine").Error(), http.StatusBadGateway)
+		return
 	}
 	// A call with finish_reason "stop" is a call every client ignores, so an
 	// engine that sent no reason of its own gets the one its content implies

@@ -9,6 +9,8 @@ package api
 // row must say "error".
 
 import (
+	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -130,5 +132,42 @@ func TestABrokenStreamIsMeteredAtWhatWasDelivered(t *testing.T) {
 	row := waitForUsage(t, sink)
 	if row.Outcome != "error" || row.CompletionTokens != 3 {
 		t.Fatalf("want outcome error with the 3 delivered tokens, got outcome %q completion_tokens %d", row.Outcome, row.CompletionTokens)
+	}
+}
+
+// shortEngine is an engine whose channel closes with neither an end nor an
+// error while the caller is still there.
+type shortEngine struct{ cancelEngine }
+
+func (shortEngine) Chat(context.Context, engines.ChatRequest) (<-chan engines.StreamEvent, error) {
+	out := make(chan engines.StreamEvent, 1)
+	out <- engines.StreamEvent{Delta: "half"}
+	close(out)
+	return out, nil
+}
+
+// An answer that stops short of its end is an error to the caller and in the
+// usage row, whether the worker's body just ended or an engine's channel did
+// (PLAN T10.38). It used to be a 200 with finish_reason "stop".
+func TestAnAnswerWithNoEndIsNotASuccess(t *testing.T) {
+	url := workerAnswer(t, `data: {"choices":[{"delta":{"content":"half"}}]}`+"\n\n")
+	for name, eng := range map[string]engines.Engine{"worker": engines.MustNew("llamacpp", url, ""), "engine": &shortEngine{}} {
+		for _, stream := range []bool{true, false} {
+			sink := newUsageSink()
+			h := &Handler{Engine: eng, Store: usageTestStore(t), Usage: sink.add, Default: "m"}
+			rec := httptest.NewRecorder()
+			h.ChatCompletions(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
+				strings.NewReader(fmt.Sprintf(`{"model":"m","stream":%v,"messages":[{"role":"user","content":"hi"}]}`, stream))))
+			body := rec.Body.String()
+			if !strings.Contains(body, `"error"`) || strings.Contains(body, `"finish_reason":"stop"`) {
+				t.Errorf("%s stream=%v: want an error, got %s", name, stream, body)
+			}
+			if !stream && rec.Code != http.StatusBadGateway {
+				t.Errorf("%s: status %d, want 502", name, rec.Code)
+			}
+			if got := waitForUsage(t, sink).Outcome; got != "error" {
+				t.Errorf("%s stream=%v: usage outcome %q, want error", name, stream, got)
+			}
+		}
 	}
 }

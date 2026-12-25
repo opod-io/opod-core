@@ -123,6 +123,16 @@ func StreamBroken(engine string, err error) error {
 	return &StreamBrokenError{Engine: engine, Err: err}
 }
 
+// errNoEnd is a stream that closed cleanly without saying it was done.
+var errNoEnd = errors.New("the stream closed before the answer's end (no finish reason): what arrived is incomplete")
+
+// StreamUnfinished is the break of a stream that closed with no transport
+// error and no end: no finish reason and no end marker. Only a stream that
+// carried its end is a whole answer, so every reader of one — the drivers, and
+// whoever drains a StreamEvent channel that closed with no Done — says this
+// rather than a success.
+func StreamUnfinished(engine string) error { return StreamBroken(engine, errNoEnd) }
+
 // ErrStreamErrored classifies a stream in which the server, having answered
 // 200, sent an error event of its own — an OpenAI-shaped `data: {"error":
 // {...}}` chunk — instead of the rest of the answer. It is the server's

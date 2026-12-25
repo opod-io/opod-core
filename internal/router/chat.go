@@ -280,7 +280,7 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			defer span.End() // duration covers full streamed response
 			var tokenCount, completionTokens int
 			var firstText, lastText time.Time // the answer's first and last text events (slow.go's gap)
-			broken := false
+			whole := false                    // the stream's end was seen
 			forward := func(ev engines.StreamEvent) bool {
 				if ev.Delta != "" {
 					lastText = time.Now()
@@ -289,8 +289,8 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 					}
 					tokenCount++
 				}
-				if ev.Err != nil {
-					broken = true
+				if ev.Done {
+					whole = true
 				}
 				if ev.Usage != nil {
 					completionTokens = ev.Usage.CompletionTokens
@@ -314,6 +314,11 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 				}
 			}
 			span.SetAttributes(attribute.Int("opod.stream.events", tokenCount))
+			if !whole {
+				// It broke, or its caller left and the engine stopped sending.
+				span.SetStatus(codes.Error, "the stream ended before the answer did")
+				return
+			}
 			span.SetStatus(codes.Ok, "")
 			// Latency + throughput sample for this model = full attempt-to-
 			// done duration. Feeds reorderByLatency and `sort: throughput`.
@@ -325,15 +330,14 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			// Only an answer that ended whole is a sample — of the model's
 			// latency (reorderByLatency, `sort: throughput`) and of this
 			// worker's own against its siblings' (slow.go). A worker that cuts
-			// answers short must not look fast (PLAN T10.30).
-			if !broken {
-				r.latency.record(servedModel, time.Since(attemptStart), completionTokens)
-				var gap time.Duration
-				if tokenCount >= 2 {
-					gap = lastText.Sub(firstText) / time.Duration(tokenCount-1)
-				}
-				r.noteServed(servedModel, nodeID, ttft, ttftTokens, gap, time.Now())
+			// answers short, or whose callers leave, must not look fast
+			// (PLAN T10.30, T10.38).
+			r.latency.record(servedModel, time.Since(attemptStart), completionTokens)
+			var gap time.Duration
+			if tokenCount >= 2 {
+				gap = lastText.Sub(firstText) / time.Duration(tokenCount-1)
 			}
+			r.noteServed(servedModel, nodeID, ttft, ttftTokens, gap, time.Now())
 		}()
 		return out, nil
 	}

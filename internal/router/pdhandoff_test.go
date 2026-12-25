@@ -56,7 +56,9 @@ func newPDWorker(t *testing.T, defaults string) *pdWorker {
 			http.Error(rw, "engine: KV load failed", http.StatusInternalServerError)
 			return
 		}
-		if stream, _ := body["stream"].(bool); !stream {
+		// The prefill step is the one call read as a JSON body (ChatOnce); a
+		// decode answer is read as a stream whatever the caller asked for.
+		if !isDecodeStep(body) && body["stream"] != true {
 			rw.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(rw, `{"choices":[{"message":{"content":"x"},"finish_reason":"length"}],"kv_transfer_params":`+prefillAnswer+`}`)
 			return
@@ -66,6 +68,12 @@ func newPDWorker(t *testing.T, defaults string) *pdWorker {
 	}))
 	t.Cleanup(w.srv.Close)
 	return w
+}
+
+// isDecodeStep says whether a chat carries a prefill engine's answer.
+func isDecodeStep(body map[string]any) bool {
+	kv, _ := body["kv_transfer_params"].(map[string]any)
+	return kv["do_remote_prefill"] == true
 }
 
 func (w *pdWorker) chats() []map[string]any {
@@ -276,8 +284,8 @@ func TestASplitIsTimedOnItsPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, evErr := drainAnswer(t, stream); evErr != nil {
-		t.Fatal(evErr)
+	if text, evErr := drainAnswer(t, stream); evErr != nil || text != "decoded" {
+		t.Fatalf("answer %q, %v", text, evErr)
 	}
 	if _, kv := d.chats()[0]["kv_transfer_params"]; !kv {
 		t.Fatal("the non-streamed request must still split, or this case proves nothing")

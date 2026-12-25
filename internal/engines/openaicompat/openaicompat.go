@@ -455,7 +455,9 @@ func BuildChatBody(req engines.ChatRequest) map[string]any {
 // translates each chunk into a StreamEvent. It correctly handles servers
 // (vLLM, MLX) that send a separate usage-only chunk AFTER the finish_reason
 // chunk: the function captures finish_reason but continues reading until
-// it sees `[DONE]` or a chunk carrying Usage. It closes body and out.
+// it sees `[DONE]` or a chunk carrying Usage. A stream that closes with none of
+// the three is broken, not finished (engines.StreamUnfinished). It closes body
+// and out.
 func ConsumeStream(ctx context.Context, body io.ReadCloser, out chan<- engines.StreamEvent) {
 	consumeStream(ctx, body, out, nil)
 }
@@ -503,10 +505,11 @@ func consumeStream(ctx context.Context, body io.ReadCloser, out chan<- engines.S
 			return
 		}
 		line := sc.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		payload, ok := strings.CutPrefix(line, "data:")
+		if !ok {
 			continue
 		}
-		payload := strings.TrimPrefix(line, "data: ")
+		payload = strings.TrimPrefix(payload, " ") // SSE: one optional space
 		if payload == "[DONE]" {
 			emitFinal(nil)
 			return
@@ -592,7 +595,15 @@ func consumeStream(ctx context.Context, body io.ReadCloser, out chan<- engines.S
 		send(engines.StreamEvent{Err: engines.StreamBroken("openai", err)})
 		return
 	}
-	// stream ended without explicit [DONE] — synthesize one
+	if ctx.Err() != nil {
+		return
+	}
+	if finishReason == "" {
+		// Closed cleanly, but the server never said the answer was done.
+		send(engines.StreamEvent{Err: engines.StreamUnfinished("openai")})
+		return
+	}
+	// The answer finished; only the [DONE] (and the usage) is missing.
 	emitFinal(nil)
 }
 

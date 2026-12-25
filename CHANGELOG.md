@@ -30,6 +30,12 @@ the last section.
   prefill once per copy, ignored which worker held the prompt in cache, skipped retries and fallbacks, and recorded no
   worker. An old config key, field or header is ignored. A worker that dies before its first token is still replaced by
   a sibling, and `routing.slowFactor` ranks a slow one down.
+- **An answer that stops short is an error, never a success (T10.38).** A server that closed its stream cleanly with
+  no finish reason and no end marker was read as finished: the caller got `200` with part of the text, or none. That is
+  now a broken stream — a sibling worker is asked when nothing had been sent, otherwise the caller gets an error event,
+  or `502` when not streaming, and the usage row says `error`. A finish reason with no `[DONE]` is still a whole
+  answer. SSE lines written `data:` with no space are read too (such a server's answers came back empty), and an answer
+  whose caller left is no longer a latency sample.
 - **A batch work directory belongs to one run of one input (T34.20).** Two `opod batch run` on one `--dir` sent every
   line twice, and another input on a used `--dir` reported the first one's results as its own. A run now locks the
   directory until its results are uploaded: a second run waits up to `--ready-timeout`, then is refused. `manifest.json`

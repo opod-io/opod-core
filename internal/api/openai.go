@@ -573,7 +573,11 @@ func (h *Handler) streamResponse(w http.ResponseWriter, r *http.Request,
 	}
 	// The producer closed the stream without a final event. That is what a
 	// client disconnect looks like from here (every producer stops sending once
-	// the request context is done), and it still owes a usage row.
+	// the request context is done), and it still owes a usage row. With the
+	// client still there it is an answer cut short, and is said to be one.
+	if r.Context().Err() == nil {
+		writeSSEError(w, flusher, h.Engine, servedBy(r.Context(), engines.StreamUnfinished(h.Engine.Name())))
+	}
 	h.recordUsage(r.Context(), OpChat, modelOut, deliveredUsage(delivered), time.Since(start), unfinishedOutcome(r.Context()))
 }
 
@@ -653,10 +657,14 @@ func (h *Handler) aggregateResponse(w http.ResponseWriter, r *http.Request, stre
 		slog.Warn("tool-call fragments did not parse; the merged answer is incomplete",
 			"skipped", n, "model", modelOut)
 	}
-	if !done && r.Context().Err() != nil {
-		// The caller left while the answer was being gathered: nobody is there
-		// to read a body, and the row must not claim the request succeeded.
-		h.recordUsage(r.Context(), OpChat, modelOut, nil, time.Since(start), "cancelled")
+	if !done {
+		// The caller left while the answer was being gathered — nobody is there
+		// to read a body — or the answer stopped short of its end. Neither row
+		// may claim the request succeeded.
+		h.recordUsage(r.Context(), OpChat, modelOut, nil, time.Since(start), unfinishedOutcome(r.Context()))
+		if r.Context().Err() == nil {
+			writeJSONError(w, http.StatusBadGateway, "upstream_error", servedBy(r.Context(), engines.StreamUnfinished(h.Engine.Name())).Error())
+		}
 		return
 	}
 	resp := chatResponse{

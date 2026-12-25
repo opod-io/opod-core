@@ -412,6 +412,10 @@ func (o *Driver) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 		}
 		if err := sc.Err(); err != nil {
 			send(engines.StreamEvent{Err: engines.StreamBroken("ollama", err)})
+			return
+		}
+		if ctx.Err() == nil { // closed cleanly with no done:true
+			send(engines.StreamEvent{Err: engines.StreamUnfinished("ollama")})
 		}
 	}()
 
