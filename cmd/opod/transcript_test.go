@@ -457,6 +457,7 @@ func runTranscript(t *testing.T, c transcriptCase) string {
 		}
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCLITranscripts$")
+	cmd.Dir = t.TempDir() // a relative path a command writes to never lands in the repository
 	args := make([]string, len(c.args))
 	for i, a := range c.args {
 		args[i] = strings.ReplaceAll(strings.ReplaceAll(a, "{{STUB}}", stubURL), "{{DATA}}", data)
