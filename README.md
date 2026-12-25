@@ -742,7 +742,7 @@ go build -o opod ./cmd/opod
 ./opod version
 ```
 
-Requires Go 1.26+. See [ARCHITECTURE.md → Build from source](ARCHITECTURE.md#build-from-source) for cross-compile + release builds.
+Requires Go 1.27+. See [ARCHITECTURE.md → Build from source](ARCHITECTURE.md#build-from-source) for cross-compile + release builds.
 
 ### System requirements
 

@@ -2,7 +2,7 @@
 # Stage `opod` = the binary. CI compiles it here; the LOCAL lane (images/build.sh)
 # overrides this stage with a prebuilt cross-compiled binary via
 # `--build-context opod=dist/linux-amd64` so nothing compiles under emulation.
-FROM --platform=$BUILDPLATFORM golang:1.26@sha256:3c3e25a4da13fd0478eed2df1eb35a0e667094a7124d3993a6a1d30f71c17e79 AS opod
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS opod
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

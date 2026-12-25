@@ -7,6 +7,7 @@ the last section.
 
 ## Unreleased
 
+- **Built with Go 1.27.** Building from source needs Go 1.27 or newer; the images build on `golang:1.27.5`, pinned by digest.
 - **Block routing tokenizes a shared prefix once, not every prompt (T28.18).** With `prefixBlockWeight` set, each request
   with a new last message was sent to a worker's tokenizer before it was routed. The leader now remembers a chain for
   each message boundary and tokenizes again only when a prompt has 2 KiB or more of new text; the blocks of a shorter
