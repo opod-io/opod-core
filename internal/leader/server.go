@@ -142,6 +142,13 @@ type Server struct {
 	Version string
 
 	tracerShutdown func(context.Context) error
+
+	// The stop (stopping.go): stop says it has begun; serving is the context
+	// of the loops requests depend on, which end after the last request.
+	stop       *stopper
+	serving    context.Context
+	endServing context.CancelFunc
+	loops      sync.WaitGroup
 }
 
 func NewServer(cfg *config.Config, st store.Store, eng engines.Engine, cat []models.Entry, log *slog.Logger, orch *scheduler.Orchestrator) *Server {
@@ -267,6 +274,8 @@ func NewServer(cfg *config.Config, st store.Store, eng engines.Engine, cat []mod
 	// leader's own absent engine (PLAN T8.21).
 	openaiH.Unavailable = s.unavailable
 	s.rebuild = newRegistryRebuild(st, time.Now())
+	s.stop = newStopper(cfg.Surfaces.Managed)
+	s.serving, s.endServing = context.WithCancel(context.Background())
 	return s
 }
 
@@ -317,11 +326,11 @@ func (s *Server) Start(ctx context.Context) error {
 	// reads its coordinator "starting" until the head's API answers.
 	s.StartGangReadiness(ctx)
 	// Both roles route, so both pull their workers' load (ADR-109).
-	s.StartLoadPuller(ctx)
+	s.StartLoadPuller(s.serving)
 	s.StartAuthWatcher(ctx)
 	s.StartPolicyWatcher(ctx)
 	s.StartTrimmer(ctx)
-	s.startUsagePush(ctx)
+	s.startUsagePush()
 	if s.Version == "" {
 		s.Version = "dev"
 	}
@@ -335,11 +344,11 @@ func (s *Server) Start(ctx context.Context) error {
 	// Wrap chi router with otelhttp so each inbound request gets a span.
 	// Even when tracing is disabled (NoopTracerProvider), the wrapper still
 	// participates in W3C traceparent propagation — cheap.
-	handler := otelhttp.NewHandler(s.routes(), "http.request",
+	handler := s.stop.wrap(otelhttp.NewHandler(s.routes(), "http.request",
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 			return r.Method + " " + r.URL.Path
 		}),
-	)
+	))
 
 	s.http = &http.Server{
 		Addr:              s.cfg.Listen,
@@ -404,12 +413,14 @@ func (s *Server) Start(ctx context.Context) error {
 		s.http.ConnContext = withHandshakeMTLSGen
 	}
 	s.log.Info("listening", "addr", ln.Addr().String(), "scheme", scheme)
-	stopPlain, err := s.servePlain(handler)
+	plain, err := s.servePlain(handler)
 	if err != nil {
 		_ = ln.Close()
 		return err
 	}
-	defer stopPlain()
+	if plain != nil {
+		defer func() { _ = plain.Close() }() // already drained on a stop; closed here when the main listener fails
+	}
 	stopProbe := s.serveProbes(ctx)
 	defer stopProbe()
 	if s.OnListen != nil {
@@ -425,7 +436,7 @@ func (s *Server) Start(ctx context.Context) error {
 	}()
 	select {
 	case <-ctx.Done():
-		return s.Shutdown(context.Background())
+		return s.shutdown(plain)
 	case err := <-errCh:
 		if err != nil && err != http.ErrServerClosed {
 			return fmt.Errorf("listen: %w", err)
@@ -434,16 +445,20 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 }
 
-func (s *Server) Shutdown(ctx context.Context) error {
-	if s.http == nil {
-		return nil
+// shutdown is the stop (stopping.go). plain is nil without a plain listener.
+func (s *Server) shutdown(plain *http.Server) error {
+	srvs := []*http.Server{s.http}
+	if plain != nil {
+		srvs = append(srvs, plain)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	httpErr := s.http.Shutdown(ctx)
+	s.log.Info("stopping", "accept_for", s.stop.accept, "requests_until", stopRequests)
+	httpErr := s.stop.stop(stopRequests, srvs...)
+	s.stopLoops()
 	if s.tracerShutdown != nil {
 		// Best-effort: flush any pending spans. Don't mask the http shutdown
 		// error if both fail.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
 		if err := s.tracerShutdown(ctx); err != nil {
 			s.log.Warn("tracer shutdown", "err", err)
 		}
@@ -839,11 +854,12 @@ func (s *Server) TLS() bool { return s.cfg.TLSCert != "" && s.cfg.TLSKey != "" }
 // Unlike the probe port, an address that cannot be bound fails Start: whoever
 // set it is sending requests there (a gateway in front of several leaders), and
 // a leader that came up Ready without it would answer its health checks on one
-// port and refuse every routed request on the other. Returns a stop function.
-func (s *Server) servePlain(handler http.Handler) (func(), error) {
+// port and refuse every routed request on the other. Returns the
+// server, which stops with the main one; nil when there is none.
+func (s *Server) servePlain(handler http.Handler) (*http.Server, error) {
 	addr := s.cfg.PlainListen
 	if addr == "" {
-		return func() {}, nil
+		return nil, nil
 	}
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 30 * time.Second}
 	// HTTP/1.1 and h2c, as on the main listener, so a gRPC client (T19.5)
@@ -862,11 +878,7 @@ func (s *Server) servePlain(handler http.Handler) (func(), error) {
 			s.log.Error("plain listener stopped", "err", err)
 		}
 	}()
-	return func() {
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdown)
-	}, nil
+	return srv, nil
 }
 
 // probeRoutes is the probe listener's whole router, built from scratch (see

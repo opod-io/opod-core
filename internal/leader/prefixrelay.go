@@ -172,12 +172,17 @@ func (p *prefixIndex) relayFrom(cursor string) (recs []relayRecord, next string,
 }
 
 // prefixRelay streams the relay as newline-delimited JSON (GET
-// /admin/v1/prefix-blocks?since=<cursor>, admin scope). It ends when the
-// caller leaves or a write stalls for relayWriteTimeout; a keepalive goes out
+// /admin/v1/prefix-blocks?since=<cursor>, admin scope). It ends when this
+// process begins to stop, the caller leaves or a write stalls for relayWriteTimeout; a keepalive goes out
 // every relayKeepalive so a dead connection is found.
 func (s *Server) prefixRelay(w http.ResponseWriter, r *http.Request) {
 	if s.prefix.relay == nil {
 		writeJSONError(w, http.StatusNotFound, "this process relays no prefix index (a front door)")
+		return
+	}
+	if s.stop.stopping() {
+		// Its successor holds the index now: the caller comes back to that one.
+		writeJSONError(w, http.StatusServiceUnavailable, "this leader is stopping")
 		return
 	}
 	rc := http.NewResponseController(w)
@@ -212,6 +217,8 @@ func (s *Server) prefixRelay(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-s.stop.begun:
+			return
 		case <-wake:
 		case <-keep.C:
 			if err := send([]relayRecord{{Cursor: cursor}}); err != nil {
@@ -227,8 +234,8 @@ func (s *Server) prefixRelay(w http.ResponseWriter, r *http.Request) {
 const (
 	relayStale      = 30 * time.Second // ADR-130 rule 4: heard nothing this long, route without the index
 	relayRetryMin   = time.Second
-	relayRetryMax   = 10 * time.Second
-	relayAbsentWait = time.Minute // a leader without the route is asked again after this
+	relayRetryMax   = 2 * time.Second // a replaced leader is found within seconds, and one door asking costs nothing
+	relayAbsentWait = time.Minute     // a leader without the route is asked again after this
 )
 
 // relayFollower is a door's subscription to its leader's relay.
@@ -270,10 +277,13 @@ func (s *Server) followRelay(ctx context.Context, f *relayFollower) {
 		case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
 			s.log.Info("the leader relays no prefix index; this door routes without it", "leader", f.leaderURL)
 			wait = relayAbsentWait
-		case err != nil:
+		case code == http.StatusOK:
+			// A stream that ran and ended (it always ends with an error, an EOF
+			// at best): the leader is being replaced, come back at once.
+			wait = relayRetryMin
 			s.log.Debug("prefix index relay ended; reconnecting", "err", err)
 		default:
-			wait = relayRetryMin // a stream that ran and ended: come back at once
+			s.log.Debug("prefix index relay not reached; retrying", "code", code, "err", err)
 		}
 		select {
 		case <-ctx.Done():

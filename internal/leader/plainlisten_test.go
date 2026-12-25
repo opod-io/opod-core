@@ -112,11 +112,13 @@ func TestPlainListenerIsOffByDefault(t *testing.T) {
 		t.Fatalf("plain listener configured by default: %q", got)
 	}
 	s := probeTestServer(t)
-	stop, err := s.servePlain(http.NotFoundHandler())
+	plain, err := s.servePlain(http.NotFoundHandler())
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop()
+	if plain != nil {
+		t.Fatal("no address, no server")
+	}
 }
 
 // An address that cannot be bound is an error, not a log line: whoever set it

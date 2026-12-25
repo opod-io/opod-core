@@ -9,7 +9,6 @@ package leader
 // credential into the leader's environment.
 
 import (
-	"context"
 	"log/slog"
 	"strconv"
 	"time"
@@ -35,7 +34,7 @@ func usageQueueBytes(mb string, log *slog.Logger) int {
 // startUsagePush runs the exporter when a URL is set. Without one the queue
 // still bounds memory, and the leader says so once at start and on /metrics
 // (opod_usage_queue_records grows to the cap, then opod_usage_dropped_total).
-func (s *Server) startUsagePush(ctx context.Context) {
+func (s *Server) startUsagePush() {
 	if s.isGateway() {
 		return // a door's records ride its push to the leader
 	}
@@ -53,7 +52,7 @@ func (s *Server) startUsagePush(ctx context.Context) {
 		return
 	}
 	s.log.Info("usage push on", "url", u, "cap_mb", s.usage.Stats().Cap>>20)
-	go exp.Run(ctx)
+	s.whileServing(exp.Run)
 }
 
 // UsageLastUsed is the newest request per model since this process started:

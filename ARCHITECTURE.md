@@ -127,7 +127,7 @@ The leader and worker share the same internal packages; the difference is which 
 4. On a worker, resolves its reachable address through the mesh (`internal/mesh`, `mesh.NewLAN()` in `cmd_join.go`)
 5. Initializes store (`internal/store`)
 6. Wires up subsystems based on mode
-7. Runs until SIGINT/SIGTERM, then graceful shutdown via context cancellation
+7. Runs until SIGINT/SIGTERM, then stops in the order of `internal/leader/stopping.go` (see *Managed mode*)
 
 ### Graceful shutdown
 
@@ -1895,6 +1895,13 @@ becomes an in-memory, rebuildable cache unless `OPOD_STORAGE_DSN` names one (key
 snapshot, nodes from heartbeats, usage and events are pulled by cursor), and the startup banner reads
 `Mode: managed`. It never touches the request path or the stable admin contract; `TestSurfacesOff` walks
 the whole contract on a managed leader.
+
+The switch also sets how long a stopping process keeps accepting (`internal/leader/stopping.go`, one routine for the
+leader, a gateway and a door). On `SIGTERM`: (1) `/readyz` answers 503, the prefix relay streams end, and every answer
+carries `Connection: close` (a GOAWAY on HTTP/2); (2) a managed process accepts for 5 s more, because a Service learns that
+a pod is terminating when the pod does, and connections already on their way would be refused; a standalone one skips this;
+(3) the listeners close and open requests finish, cut 23 s after the signal; (4) the registry mirror, the load samples and
+the usage push end last, with one final push. The whole stop fits Kubernetes' default grace period of 30 s.
 
 There were three more — `ui`, `egress`, `callbacks` (`OPOD_UI`, `OPOD_EGRESS`, `OPOD_CALLBACKS`) — from
 the time core still carried a dashboard, vendor egress and callback sinks. Those left with ADR-022, so

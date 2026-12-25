@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **A stopping leader, gateway or door serves until traffic leaves it, then leaves at once (T28.19).** On `SIGTERM` it closed
+  its listener at once, which refused the connections still on their way, and then waited its full 30 s because the
+  prefix-index stream to each gateway never ends by itself. Now `/readyz` answers `503` first, that stream ends, and every
+  answer asks its caller to open a new connection. With `OPOD_MANAGED=1` the listeners stay open 5 s longer. Requests still
+  open 23 s after the signal are cut, inside Kubernetes' default grace period of 30 s. A gateway finds the new leader within
+  2 s of it answering (it could wait 10 s).
+- **The usage of a stopping process's last requests is pushed.** The push stopped at the signal, so a request that ended
+  after it was never recorded. It now stops after the last request, with one final push.
 - **A retry that moves to another worker counts as a retry.** When the model left a worker while a request waited to
   retry (`opod.num_retries`), the next worker started a new count and a second wait, so one retry could give three
   tries. The try on the next worker now uses the retry that was waiting.

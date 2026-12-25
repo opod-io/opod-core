@@ -145,9 +145,16 @@ func (s *Server) StartGatewayRole(ctx context.Context) error {
 	// a door sent requests to a worker's old address for up to 10 s while
 	// the leader served).
 	s.router.SetOnSetAside(func(string) { s.front.mirror.Kick() })
-	go s.front.mirror.Run(ctx, mirrorEvery)
-	go s.front.push.Run(ctx, pushEvery, 500)
-	go s.front.spend.Run(ctx)
+	// These loops outlive the signal and end after the last request
+	// (stopping.go), unless the door is stopped before it ever served.
+	context.AfterFunc(ctx, func() {
+		if s.Addr() == "" {
+			s.endServing()
+		}
+	})
+	s.whileServing(func(ctx context.Context) { s.front.mirror.Run(ctx, mirrorEvery) })
+	s.whileServing(func(ctx context.Context) { s.front.push.Run(ctx, pushEvery, 500) })
+	s.whileServing(s.front.spend.Run)
 	// The leader's prefix-cache block index, followed (feature
 	// prefix_index_relay, ADR-130): workers report to the leader only, so
 	// without it a door routed blind to what each engine holds. A door keeps
@@ -161,7 +168,7 @@ func (s *Server) StartGatewayRole(ctx context.Context) error {
 		relayHTTP.Transport = trust
 	}
 	s.relayFollow = &relayFollower{leaderURL: leaderURL, token: token, http: relayHTTP}
-	go s.followRelay(ctx, s.relayFollow)
+	s.whileServing(func(ctx context.Context) { s.followRelay(ctx, s.relayFollow) })
 	s.log.Info("gateway role", "id", id, "leader", leaderURL, "serves", "/v1 + probes", "admin_surface", "none")
 	return nil
 }

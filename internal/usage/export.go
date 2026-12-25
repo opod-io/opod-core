@@ -90,9 +90,11 @@ func (e *Exporter) Status() Status {
 	return Status{URL: e.url, LastOK: e.lastOK, LastErr: e.lastErr}
 }
 
-// Run pushes until ctx ends. Every wait is under ctx, so a stopping leader
-// stops pushing at once (standard 6d); what is still queued is lost and was
-// counted as queued.
+// lastFlush bounds the push after ctx ends, inside the stop's own bound.
+const lastFlush = 4 * time.Second
+
+// Run pushes until ctx ends, then sends what is still queued for at most
+// lastFlush: the queue is in memory, so what is left after that is lost.
 func (e *Exporter) Run(ctx context.Context) {
 	backoff := e.minBackoff
 	tick := time.NewTicker(time.Second)
@@ -101,6 +103,7 @@ func (e *Exporter) Run(ctx context.Context) {
 		sent, err := e.Flush(ctx)
 		if err != nil {
 			if !sleep(ctx, backoff) {
+				e.flushLast(ctx)
 				return
 			}
 			backoff = min(backoff*2, e.maxBackoff)
@@ -112,9 +115,21 @@ func (e *Exporter) Run(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
+			e.flushLast(ctx)
 			return
 		case <-e.q.notify:
 		case <-tick.C:
+		}
+	}
+}
+
+// flushLast empties the queue when the process stops.
+func (e *Exporter) flushLast(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastFlush)
+	defer cancel()
+	for {
+		if sent, err := e.Flush(ctx); err != nil || sent == 0 {
+			return
 		}
 	}
 }

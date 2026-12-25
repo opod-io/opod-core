@@ -106,6 +106,8 @@ type CellDoor struct {
 	// endpoints (acceptedAliases), instead of one fan-out each.
 	listing singleflight.Group
 
+	stop *stopper // the stop (stopping.go)
+
 	lmu   sync.Mutex
 	loads map[string]candidateLoad // upstream URL → its last /loadz, for least-loaded
 }
@@ -138,7 +140,7 @@ func NewCellDoor(cfg *config.Config, log *slog.Logger, path string) (*CellDoor, 
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &CellDoor{cfg: cfg, log: log, path: path, routes: map[string]*doorUpstream{}, autos: map[string]*doorAuto{},
-		transports: map[string]http.RoundTripper{}, models: map[string]doorModelsEntry{}, loads: map[string]candidateLoad{}}, nil
+		transports: map[string]http.RoundTripper{}, models: map[string]doorModelsEntry{}, loads: map[string]candidateLoad{}, stop: newStopper(cfg.Surfaces.Managed)}, nil
 }
 
 // Run watches the routes file and serves until ctx ends.
@@ -148,16 +150,15 @@ func (d *CellDoor) Run(ctx context.Context) error {
 	if listen == "" {
 		listen = ":8080"
 	}
-	srv := &http.Server{Addr: listen, Handler: d.Handler(), ReadHeaderTimeout: 30 * time.Second}
+	srv := &http.Server{Addr: listen, Handler: d.stop.wrap(d.Handler()), ReadHeaderTimeout: 30 * time.Second}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", listen, err)
 	}
+	stopped := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
+		stopped <- d.stop.stop(stopRequests, srv)
 	}()
 	d.log.Info("door role", "listen", listen, "routes", d.path, "serves", "/v1 by model name", "admin_surface", "none")
 	if d.cfg.TLSCert != "" && d.cfg.TLSKey != "" {
@@ -166,7 +167,7 @@ func (d *CellDoor) Run(ctx context.Context) error {
 		err = srv.Serve(ln)
 	}
 	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+		return <-stopped // Serve returns when the listener closes, before the last request ends
 	}
 	return err
 }
@@ -332,6 +333,10 @@ func (d *CellDoor) Handler() http.Handler {
 // readyz is ready once a routes file has been read: before that every
 // request would be a 404 that reads as a missing model.
 func (d *CellDoor) readyz(w http.ResponseWriter, _ *http.Request) {
+	if d.stop.stopping() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ready": false, "role": "door", "reason": "stopping"})
+		return
+	}
 	d.mu.RLock()
 	loaded, n := d.loaded, len(d.routes)+len(d.autos)
 	d.mu.RUnlock()

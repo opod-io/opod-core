@@ -56,6 +56,12 @@ func (s *Server) statusSummary(w http.ResponseWriter, r *http.Request) {
 // leader with no live workers is 503 so a Kubernetes Service does not route
 // to it while it cannot serve — the manager heals the workers meanwhile.
 func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	// Said first, whatever the engines answer: a load balancer that probes this
+	// takes the process out while its listener still accepts (stopping.go).
+	if s.stop.stopping() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "stopping"})
+		return
+	}
 	engineErr := s.engine.Health(r.Context())
 	if engineErr == nil {
 		w.WriteHeader(http.StatusOK)

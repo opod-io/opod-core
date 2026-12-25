@@ -901,7 +901,7 @@ when library code reads a variable that is not on it, so the list is the whole s
 | `OPOD_EXCLUSIVE` | `placement.exclusive` (truthy `1/true`) — one resident model per machine |
 | `OPOD_PLACEMENT_RESERVE_PERCENT` | `placement.reserve_percent` (default 20) |
 | `OPOD_PLACEMENT_DRAIN_TIMEOUT_SECONDS` | `placement.drain_timeout_seconds` — eviction drain bound (default 30) |
-| `OPOD_MANAGED` | `surfaces.managed` — `1` = run by an external manager (in-memory store unless `OPOD_STORAGE_DSN`, banner reads `Mode: managed`) |
+| `OPOD_MANAGED` | `surfaces.managed` — `1` = run by an external manager (in-memory store unless `OPOD_STORAGE_DSN`, banner reads `Mode: managed`, keeps accepting for 5 s after `SIGTERM`) |
 
 **The process-environment contract** (`internal/config/env.go`): variables that steer a leader, a front door
 or a worker and have **no YAML equivalent** — this is the surface a control plane or a systemd unit renders.
