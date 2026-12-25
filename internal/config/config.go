@@ -226,13 +226,6 @@ type RouterConfig struct {
 	// new identity. Workers heartbeat every 5s; default 30. Zero
 	// disables. Env override: OPOD_HEARTBEAT_MAX_AGE_SECONDS.
 	HeartbeatMaxAgeSeconds int `yaml:"heartbeat_max_age_seconds"`
-
-	// HedgeReplicas, when > 1, enables request hedging — the router
-	// can fire a single request to N least-loaded workers
-	// concurrently and return whichever responds first. Each request
-	// opts in individually via `opod.hedge: true` body field or
-	// `X-Opod-Hedge: 1` header. Cap is router.MaxHedgeReplicas.
-	HedgeReplicas int `yaml:"hedge_replicas"`
 }
 
 // ObservabilityConfig holds knobs for traces/logs/metrics integrations

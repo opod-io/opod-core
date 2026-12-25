@@ -835,8 +835,6 @@ router:
   placement_allowed_fails: 0          # consecutive engine errors before a worker
                                       # is parked in cooldown (circuit breaker);
   placement_cooldown_seconds: 0       # both must be >0 to enable
-  hedge_replicas: 0                   # >1 → allow per-request hedging across the
-                                      # N least-loaded workers (`opod.hedge: true`)
   latency_fallback_p95_seconds: 0     # 0 = disabled. When >0, the router
                                        # walks the catalog `fallback:` chain
                                        # for a faster candidate FIRST whenever
@@ -970,7 +968,7 @@ These features are mentioned elsewhere in this README but have no YAML knob toda
 
 - **Mesh backend selection** — only the LAN backend ships today; there are no `mesh.*` config keys. The `tailscale` (tsnet) backend has an interface defined in `internal/mesh/` but no implementation.
 - **OIDC / SSO** — out of scope for core (see [Deliberately out of scope](#deliberately-out-of-scope)). `internal/auth/` ships API keys only.
-- **Automatic replication / a placement policy engine** — `internal/scheduler/` ships gang orchestration, the part-count picker, GGUF distribution and `model move`; nothing decides on its own that a hot model needs a second replica, or moves one to balance a fleet. That is deliberate — an external manager owns capacity (ADR-022). What *is* tunable today: `placement.*` (admission, reserve, drain), `router.placement_allowed_fails` / `placement_cooldown_seconds` (the circuit breaker), `router.hedge_replicas`, and the load-aware routing weights a manager mounts in the policy snapshot (`routing.kvWeight`, `kvSaturationPct`, `prefixAffinity`, and `stickyTtlSeconds`, which overrides `router.sticky_session_ttl_seconds` live).
+- **Automatic replication / a placement policy engine** — `internal/scheduler/` ships gang orchestration, the part-count picker, GGUF distribution and `model move`; nothing decides on its own that a hot model needs a second replica, or moves one to balance a fleet. That is deliberate — an external manager owns capacity (ADR-022). What *is* tunable today: `placement.*` (admission, reserve, drain), `router.placement_allowed_fails` / `placement_cooldown_seconds` (the circuit breaker), and the load-aware routing weights a manager mounts in the policy snapshot (`routing.kvWeight`, `kvSaturationPct`, `prefixAffinity`, and `stickyTtlSeconds`, which overrides `router.sticky_session_ttl_seconds` live).
 - Replication and a **mesh backend** (above) are the two real gaps. `/metrics` is no longer one of them: it is served on the main listener *and*, when `probe_listen` / `OPOD_PROBE_LISTEN` is set, on a second always-plain port beside `/healthz`, `/readyz` and `/loadz`. What is still missing there is a way to serve *only* metrics, or to authenticate them.
 - **Per-node config** — `~/.opod/node.yaml` records the last join (node id, leader URL, token, address), but only the node id is read back, by the next `opod join`; it holds no settings. A worker takes its engine endpoints from its own `config.yaml` or env vars.
 

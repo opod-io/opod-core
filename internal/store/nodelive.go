@@ -6,7 +6,7 @@ import (
 )
 
 // One rule for "does this node take new work?", asked wherever the leader
-// decides or reports it: the router's pick (plain, revision groups, hedged,
+// decides or reports it: the router's pick (plain, revision groups,
 // shard gangs), /readyz and the waking 503, /loadz `workers`, GET /v1/models,
 // the shard pickers (scheduler.WorkerFor adds "has an address, is not the
 // leader's own row") and `opod node ls`. It is derived from the row, never

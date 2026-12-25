@@ -20,8 +20,7 @@ Those five are a **deliberate subset**. `/metrics` exposes more, and they are wo
 build your own: `opod_time_to_first_token_seconds{model}` (streamed answers only — the number a user
 feels), the router series (`opod_router_picks_total{path,outcome}`, `opod_router_inflight{node}`,
 `opod_router_fallback_total{op,reason}`, `opod_router_attempt_duration_seconds{model,outcome}`,
-`opod_router_cooldowns_active`, `opod_router_sticky_hits_total{outcome}`,
-`opod_router_hedge_total{outcome}`), the response cache
+`opod_router_cooldowns_active`, `opod_router_sticky_hits_total{outcome}`), the response cache
 (`opod_cache_hits_total{path}` / `opod_cache_misses_total{path}`). Two names you will see in the registry are
 **declared but never incremented** — `opod_callback_sent_total` and `opod_callback_queue_depth`:
 the callback sinks left core with ADR-022 and the declarations are the last thing to remove. Do not

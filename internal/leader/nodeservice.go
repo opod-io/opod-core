@@ -466,7 +466,7 @@ func (s *Server) gangPartsOn(ctx context.Context, node string) (models map[strin
 }
 
 // DrainNode takes the node out of rotation: the router stops choosing it for
-// new requests (router/pick.go, hedge.go) and the shard pickers stop placing
+// new requests (router/pick.go) and the shard pickers stop placing
 // parts on it; what is in flight on it finishes. The state survives
 // heartbeats and a re-register; UndrainNode is the only way back.
 func (s *Server) DrainNode(ctx context.Context, id string) error {

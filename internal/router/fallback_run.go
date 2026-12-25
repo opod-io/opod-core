@@ -75,14 +75,18 @@ func waitBackoff(ctx context.Context, retry, initialMS int) error {
 	}
 }
 
-// Chat dispatches a chat request, with optional fallback. Tries the primary
-// model first; on synchronous error from Engine.Chat (the engine couldn't
-// even start the stream), walks the fallback chain in order. Once the
-// stream starts producing events, fallback is no longer possible —
-// downstream errors propagate as-is.
-//
-// Tracing note: router.Chat starts a span at request entry. Each fallback
-// attempt is a child span. The span covering the eventual successful
-// candidate stays open across the streaming relay and is closed by the
-// goroutine that drains the inner stream — so its duration matches actual
-// time-to-completion, not just the time to start the stream.
+// logFallback emits a structured slog event so operators can filter
+// fallback activations by model, fallback target, op, or error class.
+// The metric (`opod_router_fallback_total{op, reason}`) is now bumped
+// by the call site so the reason label can distinguish per-request
+// overrides from catalog-driven fallbacks.
+func (r *Router) logFallback(primary, used, op string, primaryErr error) {
+	if r.log != nil {
+		r.log.Warn("router fallback",
+			"op", op,
+			"primary", primary,
+			"used", used,
+			"err", primaryErr,
+		)
+	}
+}

@@ -13,22 +13,21 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// Chat dispatches a chat request, with optional fallback. Tries the primary
+// model first; on synchronous error from Engine.Chat (the engine couldn't
+// even start the stream), walks the fallback chain in order. Once the
+// stream starts producing events, fallback is no longer possible —
+// downstream errors propagate as-is.
+//
+// Tracing note: router.Chat starts a span at request entry. Each fallback
+// attempt is a child span. The span covering the eventual successful
+// candidate stays open across the streaming relay and is closed by the
+// goroutine that drains the inner stream — so its duration matches actual
+// time-to-completion, not just the time to start the stream.
 func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engines.StreamEvent, error) {
-	// The leader's cache salt (cachesalt.go), before any path dispatches —
-	// the hedged one included.
+	// The leader's cache salt (cachesalt.go), before anything dispatches.
 	if salt := cacheSaltFrom(ctx); salt != "" {
 		req.CacheSalt = salt
-	}
-	// Hedging short-circuit: when the request opts in and the router
-	// is configured for replicas > 1, fire concurrent calls and
-	// return whichever stream opens first. Retry / fallback are
-	// skipped — the operator chose the N× cost trade.
-	if ov := FromContext(ctx); ov.Hedge && r.hedgeReplicas > 1 {
-		if stream, err := r.chatHedged(ctx, req, r.hedgeReplicas); stream != nil || err != nil {
-			return stream, err
-		}
-		// fall through to the normal path when hedging found no
-		// eligible workers.
 	}
 	ctx, span := tracer.Start(ctx, "router.Chat",
 		trace.WithAttributes(
@@ -346,21 +345,25 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 	return nil, primaryErr
 }
 
-// chatHedged fires the request to up to `replicas` least-loaded
-// workers concurrently. The first goroutine whose eng.Chat returns
-// without error wins; the losers' contexts are cancelled and their
-// inflight counters are decremented.
-//
-// Returns (nil, nil) when hedging found no eligible workers — the
-// caller should fall back to the normal pick path. Returns
-// (nil, err) when every replica failed synchronously; the caller
-// surfaces the err.
-//
-// Limitations:
-//   - Hedging skips the catalog fallback chain, retries, latency
-//     reorder, and typed fallback. The operator already accepted the
-//     N× cost.
-//   - Local-only deployments fall back to a single local call.
+// drainWithTimeout consumes a stream channel for at most `d`, then
+// returns. Used when the client disconnects mid-stream: we cancel the
+// engine context to stop the producer, then drain whatever's already
+// buffered. Without the timeout, a hung backend would leak a goroutine
+// blocked on a receive that never completes.
+func drainWithTimeout[T any](ch <-chan T, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-t.C:
+			return
+		}
+	}
+}
 
 // firstEvent waits for a stream's first event, so the router can still act on
 // a stream that broke before anything of the answer existed. It returns that

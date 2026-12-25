@@ -1,7 +1,7 @@
 package router
 
 // A draining node takes no new work from any of the router's pickers: the
-// plain pick, the revision-group split in front of it, and the hedged pick.
+// plain pick and the revision-group split in front of it.
 
 import (
 	"context"
@@ -72,22 +72,6 @@ func TestRevisionGroupIgnoresDrainingWorkers(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		if _, node, _ := r.pick(context.Background(), "m"); node != "old" {
 			t.Fatalf("pick %d chose %q: the draining canary's 99%% share must go to the live revision", i, node)
-		}
-	}
-}
-
-func TestHedgeSkipsDrainingNode(t *testing.T) {
-	r, _ := drainRouter(t,
-		store.Node{ID: "a", State: store.NodeStateDraining},
-		store.Node{ID: "b", State: store.NodeStateReady},
-		store.Node{ID: "c", State: store.NodeStateReady})
-	got := r.hedgePickWorkers(context.Background(), "m", 3)
-	if len(got) != 2 {
-		t.Fatalf("hedge candidates = %d, want the 2 that are not draining", len(got))
-	}
-	for _, c := range got {
-		if c.nodeID == "a" {
-			t.Fatal("the draining node is a hedge candidate")
 		}
 	}
 }

@@ -147,13 +147,6 @@ type Router struct {
 	// sticky_ttl_policy) while requests read it.
 	stickyTTL atomic.Int64
 
-	// Hedging: when > 1 the router can fire a single request to
-	// hedgeReplicas least-loaded workers concurrently and return
-	// whichever responds first. Opt-in per request (via
-	// Overrides.Hedge). 0 / 1 disables. Hard-capped at MaxHedgeReplicas
-	// in the setter.
-	hedgeReplicas int
-
 	mu          sync.RWMutex
 	inflight    map[string]int            // node_id → live request count
 	inflightDim map[string]int            // node_id + "|" + model → live request count (drain waits)
@@ -254,35 +247,12 @@ func New(local engines.Engine, st store.Store) *Router {
 	}
 }
 
-// MaxHedgeReplicas caps the per-request fan-out so a misconfigured
-// client can't burn 50× the engine cost in one call. Three is enough
-// to cut tail latency without the cost getting silly.
-const MaxHedgeReplicas = 3
-
-// The plain Set* methods below (hedging, the placement breaker, the heartbeat
+// The plain Set* methods below (the placement breaker, the heartbeat
 // age, the logger, the resolvers, the latency config) write fields that pick()
 // reads without a lock: call them while the router is built, before it serves
 // (leader.NewServer, the gateway role's setup). A setting that changes while
 // serving is an atomic (SetStickyTTL, for the policy file) or takes r.mu
 // (SetEngineDown); a new one of those follows that pattern (PLAN T10.32).
-
-// SetHedgeReplicas enables request hedging. When a request opts in
-// via Overrides.Hedge the router fires the call to the top-N
-// least-loaded workers concurrently and returns whichever responds
-// first; the losers' contexts are cancelled.
-//
-// n ≤ 1 disables hedging entirely. Values above MaxHedgeReplicas are
-// silently clamped.
-func (r *Router) SetHedgeReplicas(n int) {
-	if n <= 1 {
-		r.hedgeReplicas = 0
-		return
-	}
-	if n > MaxHedgeReplicas {
-		n = MaxHedgeReplicas
-	}
-	r.hedgeReplicas = n
-}
 
 // SetStickyTTL turns on per-(user_id, model) session stickiness with
 // the given TTL. The router prefers the previously-picked worker for

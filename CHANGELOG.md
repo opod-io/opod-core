@@ -24,6 +24,12 @@ the last section.
   queue that overruns during a push loses only its oldest unsent rows, and a batch the leader cannot read (400, 413)
   is dropped and counted instead of holding back every row behind it. A door and a leader of different versions work
   together as before.
+- **Request hedging is gone (T10.40).** `router.hedge_replicas`, the `opod.hedge` body field, the `X-Opod-Hedge`
+  header, `opod_router_hedge_total` and the `router.Chat.hedged` span are removed. It sent one prompt to two or three
+  workers and kept the first to open a stream, not the first to give a token, so a slow worker could win; it paid the
+  prefill once per copy, ignored which worker held the prompt in cache, skipped retries and fallbacks, and recorded no
+  worker. An old config key, field or header is ignored. A worker that dies before its first token is still replaced by
+  a sibling, and `routing.slowFactor` ranks a slow one down.
 - **A batch work directory belongs to one run of one input (T34.20).** Two `opod batch run` on one `--dir` sent every
   line twice, and another input on a used `--dir` reported the first one's results as its own. A run now locks the
   directory until its results are uploaded: a second run waits up to `--ready-timeout`, then is refused. `manifest.json`

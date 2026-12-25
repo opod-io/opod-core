@@ -207,7 +207,6 @@ type opodExtras struct {
 	Fallbacks      []string `json:"fallbacks,omitempty"`
 	NumRetries     int      `json:"num_retries,omitempty"`
 	RetryBackoffMS int      `json:"retry_backoff_ms,omitempty"`
-	Hedge          bool     `json:"hedge,omitempty"`
 	// Sort reorders the candidate chain by a metric: latency |
 	// throughput. The `:nitro` model-name suffix is a shortcut for
 	// throughput; this explicit field wins over the suffix when both

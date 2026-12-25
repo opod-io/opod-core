@@ -187,10 +187,6 @@ func NewServer(cfg *config.Config, st store.Store, eng engines.Engine, cat []mod
 	if cfg.Router.StickySessionTTLSeconds > 0 {
 		routed.SetStickyTTL(time.Duration(cfg.Router.StickySessionTTLSeconds) * time.Second)
 	}
-	// Request hedging — opt-in per request via opod.hedge.
-	if cfg.Router.HedgeReplicas > 1 {
-		routed.SetHedgeReplicas(cfg.Router.HedgeReplicas)
-	}
 	// Heartbeat reaper: never dispatch to a worker that stopped
 	// heartbeating (dead pod, partitioned node). Default 30s (workers
 	// heartbeat every 5s); heartbeat_max_age_seconds: 0 disables.
