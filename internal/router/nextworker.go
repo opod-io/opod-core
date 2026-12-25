@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/opod-io/opod-core/internal/engines"
 	"github.com/opod-io/opod-core/internal/store"
@@ -123,11 +126,55 @@ func (r *Router) tryNextWorker(ctx context.Context, nodeID string, err error) (c
 	if st == nil || !nothingAnswered(err) || nodeID == "" || nodeID == r.localNode {
 		return ctx, false
 	}
-	st.mu.Lock()
-	st.skipped[nodeID] = true
-	st.mu.Unlock()
+	skipWorker(ctx, nodeID)
 	r.setAside(nodeID)
 	return ctx, true
+}
+
+// skipWorker sets nodeID aside for this request only, so the next pick of the
+// model chooses another worker; false when the request keeps no state.
+func skipWorker(ctx context.Context, nodeID string) bool {
+	st := pickStateOf(ctx)
+	if st == nil {
+		return false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.skipped[nodeID] = true
+	return true
+}
+
+// stillServes says whether a worker picked earlier may still be sent a request
+// for the model: its placement is ready and it takes new work. A retry asks
+// it, because a move or a drain may have run while the request waited with
+// nothing in flight.
+//
+// Ask AFTER incInflight. A move marks the placement first and reads the
+// in-flight count second (scheduler.MoveModel), this counts first and reads the
+// placement second, so whatever the interleaving one of the two sees the
+// other: the request goes elsewhere, or the move waits for it.
+//
+// The local engine and a gang are never moved, and a store that cannot answer
+// is no reason to leave a worker, so those are true. So is the penalty box: the
+// request asked to retry THIS worker, and its own failure may be why it is in
+// there.
+func (r *Router) stillServes(ctx context.Context, model, nodeID string) bool {
+	if r.store == nil || nodeID == "" || nodeID == r.localNode || strings.HasPrefix(nodeID, "shard:") {
+		return true
+	}
+	ps, err := r.store.Placements().GetByModel(ctx, model)
+	if err != nil {
+		return true
+	}
+	if !slices.ContainsFunc(ps, func(p store.Placement) bool { return p.NodeID == nodeID }) {
+		return false
+	}
+	n, err := r.store.Nodes().Get(ctx, nodeID)
+	if err != nil {
+		return true
+	}
+	ok, why := r.takesRequests(n, time.Now())
+	return ok || why == "cooldown"
 }
 
 // nothingAnswered says whether a failed start produced no part of an answer:

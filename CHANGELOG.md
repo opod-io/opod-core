@@ -36,6 +36,9 @@ the last section.
   or `502` when not streaming, and the usage row says `error`. A finish reason with no `[DONE]` is still a whole
   answer. SSE lines written `data:` with no space are read too (such a server's answers came back empty), and an answer
   whose caller left is no longer a latency sample.
+- **A retry never goes back to a worker the model has left (T10.39).** While a request waited out
+  `opod.retry_backoff_ms` nothing was in flight, so `opod model move` or a drain could take the model off that worker
+  and the retry then failed there. It now goes to another worker that serves the model.
 - **A batch work directory belongs to one run of one input (T34.20).** Two `opod batch run` on one `--dir` sent every
   line twice, and another input on a used `--dir` reported the first one's results as its own. A run now locks the
   directory until its results are uploaded: a second run waits up to `--ready-timeout`, then is refused. `manifest.json`

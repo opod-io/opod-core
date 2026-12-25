@@ -381,10 +381,20 @@ func (o *Orchestrator) awaitRoutable(ctx context.Context, model, nodeID string, 
 // awaitIdle waits for the router's in-flight count of (node, model) to reach
 // zero, bounded by the drain timeout. It returns what was left and whether
 // the wait ran out.
+//
+// It looks only after one poll interval: a request picked just before the
+// placement was marked draining may not be counted yet, and an "idle" read in
+// that instant would unload the model under it. (A request that retries counts
+// first and then checks the mark — router.stillServes.)
 func (o *Orchestrator) awaitIdle(ctx context.Context, nodeID, model string, opt MoveOptions) (left int, timedOut bool) {
 	deadline := time.Now().Add(opt.DrainTimeout)
 	key := nodeID + "|" + model
 	for {
+		select {
+		case <-ctx.Done():
+			return left, true
+		case <-time.After(opt.Poll):
+		}
 		if opt.Inflight != nil {
 			if left = opt.Inflight()[key]; left == 0 {
 				return 0, false
@@ -392,11 +402,6 @@ func (o *Orchestrator) awaitIdle(ctx context.Context, nodeID, model string, opt 
 		}
 		if time.Now().After(deadline) {
 			return left, true
-		}
-		select {
-		case <-ctx.Done():
-			return left, true
-		case <-time.After(opt.Poll):
 		}
 	}
 }

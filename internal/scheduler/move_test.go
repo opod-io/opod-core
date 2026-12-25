@@ -29,6 +29,19 @@ func TestMoveAwaitIdle(t *testing.T) {
 	if left, timedOut := o.awaitIdle(context.Background(), "w1", "m", opt); left != 3 || !timedOut || time.Since(start) < opt.DrainTimeout {
 		t.Errorf("stuck: left %d, timed out %v after %s", left, timedOut, time.Since(start))
 	}
+	// A request picked just before the flip is counted a moment later: the first
+	// look is one poll after the flip, not in the same instant (PLAN T10.39).
+	flip := time.Now()
+	opt.Poll = 20 * time.Millisecond
+	opt.Inflight = func() map[string]int {
+		if since := time.Since(flip); since < opt.Poll {
+			t.Errorf("the count was read %s after the flip, before one poll (%s)", since, opt.Poll)
+		}
+		return nil
+	}
+	if _, timedOut := o.awaitIdle(context.Background(), "w1", "m", opt); timedOut {
+		t.Error("idle after one poll")
+	}
 	opt.Inflight = nil
 	if _, timedOut := o.awaitIdle(context.Background(), "w1", "m", opt); !timedOut {
 		t.Error("no counter must not read as idle")

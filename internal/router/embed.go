@@ -151,6 +151,7 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 		// Retry loop wraps the single candidate. Each retry produces a
 		// child span so traces show the wall-clock cost cleanly.
 		var lastErr error
+		left := false // the model left this worker between two tries
 		for retry := 0; retry <= ov.NumRetries; retry++ {
 			if retry > 0 {
 				if err := waitBackoff(attemptCtx, retry, ov.RetryBackoffMS); err != nil {
@@ -160,6 +161,11 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 				metrics.ObserveRouterFallback(op.metric, "retry")
 			}
 			r.incInflight(nodeID, candidate)
+			if retry > 0 && !r.stillServes(attemptCtx, candidate, nodeID) {
+				r.decInflight(nodeID, candidate)
+				left = true
+				break
+			}
 			err := call.do(attemptCtx, eng, attemptModel)
 			r.decInflight(nodeID, candidate)
 			r.recordAttempt(ctx, nodeID, err)
@@ -189,8 +195,13 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 		if i == 0 && primaryErr == nil {
 			primaryErr = failedOn(nodeID, lastErr) // the caller's message names the worker this error came from
 		}
-		// The worker was unreachable and got nothing: the same model, another worker.
-		if next, again := r.tryNextWorker(ctx, nodeID, lastErr); again {
+		// The worker was unreachable and got nothing, or the model left it while
+		// this request waited to retry: the same model, another worker.
+		next, again := r.tryNextWorker(ctx, nodeID, lastErr)
+		if left {
+			again = skipWorker(ctx, nodeID)
+		}
+		if again {
 			ctx = next
 			metrics.ObserveRouterFallback(op.metric, "next-worker")
 			i--
