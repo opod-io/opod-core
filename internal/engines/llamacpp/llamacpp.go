@@ -40,8 +40,12 @@ package llamacpp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -234,6 +238,15 @@ func (l *Driver) totalSlots(ctx context.Context) int {
 	return l.slots
 }
 
+// slotContext is one slot's context from /props, read once with the slots
+// (totalSlots). 0 when the server does not say.
+func (l *Driver) slotContext(ctx context.Context) int {
+	l.totalSlots(ctx)
+	l.slotsMu.Lock()
+	defer l.slotsMu.Unlock()
+	return int(l.slotCtx)
+}
+
 // SetKVUnified tells the driver how the llama-server it reads was launched:
 // one KV pool every slot shares (--kv-unified), or a partition per slot. The
 // worker that launched it knows; /props does not say, and the pool cannot be
@@ -283,7 +296,8 @@ var _ engines.SlotReporter = (*Driver)(nil)
 // Embed serves the engine's /v1/embeddings through the shared OpenAI-compatible
 // client (openaicompat.Embed).
 func (l *Driver) Embed(ctx context.Context, req engines.EmbedRequest) (engines.EmbedResponse, error) {
-	return openaicompat.Embed(ctx, l.Client, req)
+	res, err := openaicompat.Embed(ctx, l.Client, req)
+	return res, l.inputTooLong(ctx, err)
 }
 
 var _ engines.EmbedEngine = (*Driver)(nil)
@@ -292,7 +306,59 @@ var _ engines.EmbedEngine = (*Driver)(nil)
 // started with --reranking; without it the server answers 501, which comes
 // back as engines.ErrRerankNotSupported with the server's own words.
 func (l *Driver) Rerank(ctx context.Context, req engines.RerankRequest) (engines.RerankResponse, error) {
-	return openaicompat.Rerank(ctx, l.Client, req)
+	res, err := openaicompat.Rerank(ctx, l.Client, req)
+	return res, l.inputTooLong(ctx, err)
+}
+
+// tooLargeRe is llama-server's refusal of a pooled input longer than one
+// micro-batch (server-context.cpp, release b12774): a model that pools cannot
+// split an input across micro-batches, so the server checks it against -ub
+// before the slot's window and answers 500 server_error.
+var tooLargeRe = regexp.MustCompile(`^input \((\d+) tokens\) is too large to process\. increase the physical batch size \(current batch size: (\d+)\)`)
+
+// inputTooLong turns llama-server's 500 for a pooled input longer than its
+// micro-batch into the 400 it is. The input can never fit this server, so a
+// 500 made the caller retry it and counted it as our failure; read as a 502
+// it was "the engine failed" for a request that was too long (design-partner
+// cell, 2026-12-24: a rerank pair over the 8,192-token window). The longest
+// input is the smaller of the micro-batch and one slot's context (/props): a
+// control plane may round the micro-batch up to a multiple of the slots, past
+// the window (llama.cpp refuses any other size at load), so the batch alone
+// would name a length the slot then refuses. The answer keeps llama-server's
+// own shape for an over-window input (exceed_context_size_error with
+// n_prompt_tokens and n_ctx), the one it gives when the window check comes
+// first. Every other error is returned as it came.
+func (l *Driver) inputTooLong(ctx context.Context, err error) error {
+	var up *engines.UpstreamError
+	if !errors.As(err, &up) || up.Status != http.StatusInternalServerError {
+		return err
+	}
+	var shaped struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(up.Body), &shaped) != nil {
+		return err
+	}
+	m := tooLargeRe.FindStringSubmatch(shaped.Error.Message)
+	if m == nil {
+		return err
+	}
+	tokens, _ := strconv.Atoi(m[1])
+	window, _ := strconv.Atoi(m[2])
+	if slot := l.slotContext(ctx); slot > 0 && slot < window {
+		window = slot
+	}
+	body, _ := json.Marshal(map[string]any{"error": map[string]any{
+		"code": http.StatusBadRequest,
+		"type": "exceed_context_size_error",
+		"message": fmt.Sprintf("input (%d tokens) is longer than this endpoint takes in one input (%d tokens): shorten it or split it",
+			tokens, window),
+		"n_prompt_tokens": tokens,
+		"n_ctx":           window,
+	}})
+	return engines.Upstream(up.Engine, up.Op, http.StatusBadRequest, body)
 }
 
 var _ engines.RerankEngine = (*Driver)(nil)

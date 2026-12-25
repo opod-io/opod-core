@@ -148,6 +148,15 @@ func (h *Handler) Embeddings(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusServiceUnavailable, "unavailable", why)
 		} else if errors.Is(err, engines.ErrEmbedNotSupported) {
 			writeJSONError(w, http.StatusNotImplemented, "embeddings_not_supported", err.Error())
+		} else if status, code, msg, ok := upstreamPassthrough(err); ok {
+			// The engine refused the input itself (longer than the window, an
+			// unknown model): the caller's error with the engine's status, as
+			// chat and rerank relay it — a 502 here made an input that can
+			// never fit read as our failure, and clients retry a 502.
+			if status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests {
+				w.Header().Set("Retry-After", "10")
+			}
+			writeJSONError(w, status, code, msg)
 		} else {
 			writeJSONError(w, http.StatusBadGateway, "upstream_error", err.Error())
 		}

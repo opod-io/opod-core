@@ -94,3 +94,49 @@ func TestEmbeddingsOnAnEngineWithoutTheRouteAreRefusedByName(t *testing.T) {
 		t.Fatalf("want 501 embeddings_not_supported, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// failingEmbedder is a router whose picked engine answered with err.
+type failingEmbedder struct {
+	engines.Engine
+	err error
+}
+
+func (e *failingEmbedder) Name() string     { return "llamacpp" }
+func (e *failingEmbedder) Endpoint() string { return "http://127.0.0.1:8089" }
+func (e *failingEmbedder) Embed(context.Context, engines.EmbedRequest) (engines.EmbedResponse, error) {
+	return engines.EmbedResponse{}, e.err
+}
+
+// An input longer than the window is the caller's 400, named as the engine
+// named it, and never a 502 a client retries; a dead engine is still a 502
+// (design-partner cell, 2026-12-24: 2,049 tokens on a 2,048 window; PLAN T24.179).
+func TestEmbeddingsLongerThanTheWindowAreTheCallers400(t *testing.T) {
+	st, err := store.OpenSQLite(filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	overWindow := engines.Upstream("vllm", "POST /v1/embeddings", http.StatusBadRequest,
+		[]byte(`{"error":{"code":400,"message":"request (2049 tokens) exceeds the available context size (2048 tokens), try increasing it","type":"exceed_context_size_error","n_prompt_tokens":2049,"n_ctx":2048}}`))
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantText   string
+	}{
+		{"over the window", overWindow, http.StatusBadRequest, "exceeds the available context size (2048 tokens)"},
+		{"the engine's own fault", engines.Upstream("vllm", "POST /v1/embeddings", http.StatusInternalServerError, []byte("boom")),
+			http.StatusBadGateway, "boom"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &Handler{Engine: &failingEmbedder{err: tc.err}, Store: st, Usage: newUsageSink().add,
+				Catalog: []catalog.Entry{{ID: "fixture-embed", Source: catalog.Source{Repo: "org/fixture-embed"}}}}
+			req := httptest.NewRequest(http.MethodPost, "/v1/embeddings", strings.NewReader(`{"model":"fixture-embed","input":"hello"}`))
+			rec := httptest.NewRecorder()
+			h.Embeddings(rec, req)
+			if rec.Code != tc.wantStatus || !strings.Contains(rec.Body.String(), tc.wantText) {
+				t.Fatalf("got %d %s, want %d naming %q", rec.Code, rec.Body.String(), tc.wantStatus, tc.wantText)
+			}
+		})
+	}
+}

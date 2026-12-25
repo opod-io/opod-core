@@ -10,8 +10,9 @@ import (
 	"testing"
 
 	"github.com/opod-io/opod-core/internal/engines"
-	_ "github.com/opod-io/opod-core/internal/engines/sglang" // a worker's own engine in the hop test
-	_ "github.com/opod-io/opod-core/internal/engines/vllm"   // how a leader dials a worker
+	_ "github.com/opod-io/opod-core/internal/engines/llamacpp" // a worker's own engine in the hop test
+	_ "github.com/opod-io/opod-core/internal/engines/sglang"   // a worker's own engine in the hop test
+	_ "github.com/opod-io/opod-core/internal/engines/vllm"     // how a leader dials a worker
 )
 
 // The whole hop (ADR-084): a leader dials a worker through the vLLM driver, the
@@ -72,5 +73,41 @@ func TestWorkerWithoutRerankSaysSoByName(t *testing.T) {
 		engines.RerankRequest{Model: "m", Query: "q", Documents: []string{"a"}})
 	if !errors.Is(err, engines.ErrRerankNotSupported) {
 		t.Fatalf("leader read %v, want ErrRerankNotSupported", err)
+	}
+}
+
+// A rerank pair longer than llama-server's micro-batch crosses both hops as
+// the caller's 400 naming the window: the engine's own answer is a 500, which
+// the worker relayed as a 502 (design-partner cell, 2026-12-24; PLAN T24.179).
+func TestARerankPairOverTheWindowCrossesTheHopAs400(t *testing.T) {
+	engineSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":500,"message":"input (8193 tokens) is too large to process. increase the physical batch size (current batch size: 8192)","type":"server_error"}}`))
+	}))
+	defer engineSrv.Close()
+
+	worker := &Server{Engine: engines.MustNew("llamacpp", engineSrv.URL, ""), Token: "tok"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/rerank", worker.auth(worker.rerank))
+	workerSrv := httptest.NewServer(mux)
+	defer workerSrv.Close()
+
+	leader := engines.MustNew("vllm", workerSrv.URL, "")
+	leader.(engines.NodeSigned).SignAsNode("node-a", "tok")
+	_, err := leader.(engines.RerankEngine).Rerank(context.Background(), engines.RerankRequest{Model: "m", Query: "q", Documents: []string{"d"}})
+	var up *engines.UpstreamError
+	if !errors.As(err, &up) || up.Status != http.StatusBadRequest {
+		t.Fatalf("leader read %v, want the worker's 400", err)
+	}
+	var shaped struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(up.Body), &shaped); err != nil || shaped.Error.Type != "exceed_context_size_error" ||
+		!strings.Contains(shaped.Error.Message, "(8192 tokens)") {
+		t.Fatalf("worker answered %q, want the engine's refusal relayed as it was written, naming the window", up.Body)
 	}
 }

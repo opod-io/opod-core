@@ -24,6 +24,11 @@ the last section.
   with a new last message was sent to a worker's tokenizer before it was routed. The leader now remembers a chain for
   each message boundary and tokenizes again only when a prompt has 2 KiB or more of new text; the blocks of a shorter
   tail earn no credit.
+- **An embeddings or rerank input longer than the window answers 400, not 502 (T24.179).** The leader relayed an
+  engine's refusal of an embeddings input as `502 upstream_error`, and llama-server answers a pooled input longer than
+  its micro-batch with a `500`, which reached the caller as `502` too. Clients retry a `502`, and the request can never
+  succeed. Both now answer `400 exceed_context_size_error`, naming the input's tokens and the longest input the endpoint
+  takes (`n_prompt_tokens`, `n_ctx`). An engine that cannot be reached still answers `502`.
 - **`prefill_chunk_tokens` on llama.cpp goes up to 65,536 (T24.177).** It was held at 512, and an embeddings or rerank
   llama-server takes one input per micro-batch, so an input longer than 512 tokens answered 500. Above llama.cpp's
   default batch of 2,048, `-b` is raised with `-ub`, because llama.cpp cuts `-ub` to `-b` without saying so. A larger

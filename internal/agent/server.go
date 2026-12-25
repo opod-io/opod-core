@@ -396,7 +396,15 @@ func (s *Server) rerank(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &up) && up.Status >= 400 && up.Status < 500:
 			// The caller's mistake as the engine saw it (an unknown model, a
 			// model that is not a reranker): relayed with its status so the
-			// leader can relay it again.
+			// leader can relay it again. An OpenAI-shaped answer goes back as
+			// the engine wrote it, as writeEngineFailure does, so its type
+			// (exceed_context_size_error) and words reach the caller.
+			if json.Valid([]byte(up.Body)) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(up.Status)
+				_, _ = io.WriteString(w, up.Body)
+				return
+			}
 			writeOpenAIError(w, up.Status, "upstream_"+strconv.Itoa(up.Status), err.Error())
 		default:
 			http.Error(w, "engine: "+err.Error(), http.StatusBadGateway)
