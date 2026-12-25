@@ -239,6 +239,7 @@ func (c Client) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engin
 	if !c.CacheSalt {
 		req.CacheSalt = ""
 	}
+	req.Stream = true // the answer is read as a stream, so it is asked for as one (ChatOnce asks for a body)
 	out := make(chan engines.StreamEvent, 16)
 	raw, _ := json.Marshal(BuildChatBody(req))
 
