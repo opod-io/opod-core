@@ -7,6 +7,7 @@ the last section.
 
 ## Unreleased
 
+- **Security updates.** `golang.org/x/net` v0.64.0 closes six advisories in code the binary calls, found by `govulncheck`.
 - **Built with Go 1.27.** Building from source needs Go 1.27 or newer; the images build on `golang:1.27.5`, pinned by digest.
 - **Block routing tokenizes a shared prefix once, not every prompt (T28.18).** With `prefixBlockWeight` set, each request
   with a new last message was sent to a worker's tokenizer before it was routed. The leader now remembers a chain for
