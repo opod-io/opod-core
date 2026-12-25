@@ -7,6 +7,11 @@ the last section.
 
 ## Unreleased
 
+- **`prefill_chunk_tokens` on llama.cpp goes up to 65,536 (T24.177).** It was held at 512, and an embeddings or rerank
+  llama-server takes one input per micro-batch, so an input longer than 512 tokens answered 500. Above llama.cpp's
+  default batch of 2,048, `-b` is raised with `-ub`, because llama.cpp cuts `-ub` to `-b` without saying so. A larger
+  micro-batch takes more GPU memory. The catalog entry `nomic-embed-text-v1.5-gguf` now says 2,048 tokens, the window
+  its GGUF file carries, not 8,192.
 - **A front door reports every request it serves, once (T32.68, T32.69).** A door sent one batch of 500 usage rows every
   5 s, so above 100 requests a second its queue grew to 20,000 rows and then dropped the oldest. It now sends a full
   batch as soon as it has one; 5 s is the longest a row waits. A push that got no answer is repeated as the same batch

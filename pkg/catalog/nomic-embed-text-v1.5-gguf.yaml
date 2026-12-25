@@ -11,14 +11,14 @@
 # Install:  opod model add nomic-embed-text-v1.5-gguf
 # Use:      POST /v1/embeddings { "model": "nomic-embed-text-v1.5-gguf", "input": "..." }
 id: nomic-embed-text-v1.5-gguf
-display_name: Nomic Embed Text v1.5 (GGUF, 768-dim, 8K ctx)
+display_name: Nomic Embed Text v1.5 (GGUF, 768-dim, 2K ctx)
 source:
   type: huggingface
   repo: nomic-ai/nomic-embed-text-v1.5-GGUF
   file: nomic-embed-text-v1.5.Q4_K_M.gguf
 size_bytes: 84000000
 quant: q4_k_m
-context_window: 8192
+context_window: 2048   # the GGUF's own nomic-bert.context_length; the original weights reach 8192
 capabilities: [embedding]
 recommended_engines: [llamacpp]
 hardware:

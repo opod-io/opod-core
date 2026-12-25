@@ -13,7 +13,7 @@ package agent
 //	           kv_unified (true → --kv-unified, false → --no-kv-unified),
 //	           tensor_split (--tensor-split: uneven shares per device),
 //	           log_verbosity (-lv 0–5: 4 prints the library's buffer and pipelining lines),
-//	           prefill_chunk_tokens (-ub 256–512, the micro-batch), extra (raw args)
+//	           prefill_chunk_tokens (-ub 256–65536, the micro-batch; -b with it above 2048), extra (raw args)
 //	SGLang:    tp, mem_fraction_static, max_model_len (--context-length), max_running_requests,
 //	           kv_cache_dtype (--kv-cache-dtype), extra (raw args)
 //	TensorRT-LLM: tp (--tp_size), max_num_seqs (--max_batch_size, always set), max_model_len
@@ -509,6 +509,9 @@ func (f EngineFlags) SGLangShellOverrides() (overrides string, extraArgs string)
 // crash loop rather than a plan-time error.
 func (f EngineFlags) LlamaServerArgs() []string { return f.llamaArgs() }
 
+// llamaDefaultBatch is llama-server's own logical batch (-b) when it is not told.
+const llamaDefaultBatch = 2048
+
 // llamaArgs returns the extra `llama-server` arguments for the pinned knobs.
 func (f EngineFlags) llamaArgs() []string {
 	var args []string
@@ -561,13 +564,17 @@ func (f EngineFlags) llamaArgs() []string {
 	if v, _ := f.get("reasoning"); strings.EqualFold(strings.TrimSpace(v), "off") && !f.extraHasPrefix("--reasoning-format") {
 		args = append(args, "--reasoning-format", "none")
 	}
-	// prefill_chunk_tokens (T33.4): llama.cpp's micro-batch, -ub; the logical
-	// batch -b must be at least as large, so it is raised only when it would
-	// be smaller (2048 is the build's default). 256–512: the control plane sizes
-	// the attention mask at the default 512, so a larger micro-batch would grow
-	// a buffer the ledger did not count.
-	if n, ok := f.posInt("prefill_chunk_tokens", 256, 512); ok && !f.extraHasPrefix("-ub") && !f.extraHasPrefix("--ubatch-size") {
+	// prefill_chunk_tokens (T33.4): llama.cpp's micro-batch, -ub. An embeddings
+	// or rerank server takes one input per micro-batch, so its longest input is
+	// this number and it may be a whole window (T24.177); it also grows the
+	// compute buffer, which is the caller's to have counted. The logical batch
+	// -b must be at least as large — llama.cpp lowers -ub to it without a word
+	// — so it is raised when the build's default is smaller.
+	if n, ok := f.posInt("prefill_chunk_tokens", 256, 65536); ok && !f.extraHasPrefix("-ub") && !f.extraHasPrefix("--ubatch-size") {
 		args = append(args, "-ub", strconv.Itoa(n))
+		if n > llamaDefaultBatch && !f.extraHasPrefix("-b") && !f.extraHasPrefix("--batch-size") {
+			args = append(args, "-b", strconv.Itoa(n))
+		}
 	}
 	args = append(args, f.llamaSpecArgs()...)
 	if v, ok := f.get("extra"); ok {
