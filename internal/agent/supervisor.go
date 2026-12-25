@@ -413,6 +413,12 @@ func (s *Supervisor) launchProc(ctx context.Context, p *Process) error {
 			// The child itself exited 0; only a grandchild held its output open.
 			waitErr = nil
 		}
+		// However the child ended, nothing it forked may outlive it: vLLM's
+		// EngineCore survived a killed API server holding the card's memory,
+		// and every restart failed for want of it. Before `exited` closes, so
+		// a restart never races the old generation. Usually the group is
+		// already empty and this is ESRCH.
+		_ = signalGroup(cmd.Process.Pid, syscall.SIGKILL)
 		stdout.flush()
 		stderr.flush()
 		p.mu.Lock()

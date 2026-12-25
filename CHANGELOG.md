@@ -7,6 +7,10 @@ the last section.
 
 ## Unreleased
 
+- **An engine that crashes takes its own processes with it.** When only an engine's main process died (an out-of-memory
+  kill, a crash), the processes it had started lived on. vLLM's `EngineCore` kept the GPU memory, so every restart
+  failed with "free memory is less than desired" until the pod was replaced. The worker now ends the whole process
+  group before it restarts the engine.
 - **Security updates.** `golang.org/x/net` v0.64.0 closes six advisories in code the binary calls, found by `govulncheck`.
 - **Built with Go 1.27.** Building from source needs Go 1.27 or newer; the images build on `golang:1.27.5`, pinned by digest.
 - **Block routing tokenizes a shared prefix once, not every prompt (T28.18).** With `prefixBlockWeight` set, each request
