@@ -13,9 +13,12 @@
 // # The work directory is the progress record
 //
 // A run can be killed at any instant — a pod is evicted, a node reboots — and
-// is resumed by running it again on the same directory. Three files there are
+// is resumed by running it again on the same directory. Four files there are
 // the whole record:
 //
+//	manifest.json what the record is of: the input's checksum and line count,
+//	              where it came from and the model map, written before the
+//	              first line is sent
 //	sent.jsonl    one {"line":N} per input line, appended and fsynced BEFORE
 //	              that line's request leaves this process
 //	output.jsonl  one OpenAI output object per answered line (2xx)
@@ -41,6 +44,13 @@
 // The guarantee holds as long as the work directory survives the kill: a
 // directory that is lost with its pod takes the record with it, and a run on an
 // empty directory starts from line 0.
+//
+// It also holds only while one process uses the directory, on one input. A run
+// locks the directory until its results are delivered; a second run waits for
+// it as long as it would wait for the server (Options.ReadyTimeout) and is then
+// refused (ErrDirInUse). A run whose input or model map is not the manifest's
+// is refused before anything is sent (ErrDirMismatch): line 7 of another file
+// is not line 7 of this one.
 //
 // # The order lines are sent in
 //
@@ -81,8 +91,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,7 +102,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -109,6 +120,10 @@ const (
 	SentFile   = "sent.jsonl"
 	OutputFile = "output.jsonl"
 	ErrorFile  = "errors.jsonl"
+	// ManifestFile says what the record is of; LockFile is held by the run that
+	// owns the directory (workdir.go).
+	ManifestFile = "manifest.json"
+	LockFile     = "lock"
 )
 
 // maxLine bounds one input line. OpenAI caps a whole batch input at 200 MB;
@@ -159,7 +174,9 @@ type Options struct {
 	RequestTimeout time.Duration
 	// ReadyTimeout, when > 0, is how long the run waits before its first line
 	// for GET <base>/models to answer 2xx with Key: a key minted moments ago may
-	// not have reached the server yet, and a server may be waking.
+	// not have reached the server yet, and a server may be waking. It is also
+	// how long the run waits for another one to leave the work directory; 0 =
+	// a directory in use is refused at once.
 	ReadyTimeout time.Duration
 	// Drain is how long in-flight requests may finish after a stop (default 20 s).
 	Drain time.Duration
@@ -167,7 +184,12 @@ type Options struct {
 	// called at most once, when the context ends before every line is answered,
 	// with a context bounded by stopJudgeTimeout. nil = every stop is a cancel.
 	StopIsCancel func(context.Context) bool
-	// Progress, when set, is called with the counts at most every ProgressEvery.
+	// Deliver, when set, is called once with the result of a run that returns no
+	// error, while the run still owns the work directory: what it uploads can
+	// then not replace what a later run on the directory uploaded.
+	Deliver func(Result)
+	// Progress, when set, is called with the counts at most every ProgressEvery,
+	// one call at a time; the last call has the final counts.
 	Progress      func(Counts)
 	ProgressEvery time.Duration
 	// Client overrides the HTTP client for BaseURL (tests).
@@ -197,7 +219,9 @@ type Result struct {
 	// Resumable is true when the run was stopped by something that was not a
 	// cancel (Options.StopIsCancel said false) and lines remain unsent: the
 	// batch is not finished, and a run on the same directory continues it.
-	Resumable  bool
+	Resumable bool
+	// OutputPath and ErrorPath are the result files; both are empty when the run
+	// was stopped before the work directory was its own.
 	OutputPath string
 	ErrorPath  string
 }
@@ -296,7 +320,48 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	if err := os.MkdirAll(opt.Dir, 0o750); err != nil {
 		return Result{}, fmt.Errorf("batch: work directory: %w", err)
 	}
-	input, err := stageInput(ctx, opt)
+	lock, err := lockDir(ctx, opt)
+	if err != nil {
+		if ctx.Err() != nil { // stopped while waiting: nothing was read, nothing sent
+			cancelled := judgeStop(opt)
+			return Result{Cancelled: cancelled, Resumable: !cancelled}, nil
+		}
+		return Result{}, err
+	}
+	defer lock.Close()
+	res, err := runLocked(ctx, opt)
+	if err == nil && opt.Deliver != nil {
+		opt.Deliver(res)
+	}
+	return res, err
+}
+
+// runLocked is Run once the work directory is this process's.
+func runLocked(ctx context.Context, opt Options) (Result, error) {
+	was, err := readManifest(opt.Dir)
+	if err != nil {
+		return Result{}, err
+	}
+	is := manifest{Version: manifestVersion, Source: sourceOf(opt), ModelMap: opt.ModelMap}
+	if was != nil {
+		if err := was.checkSource(is.Source); err != nil {
+			return Result{}, err
+		}
+	}
+	input, err := stageInput(ctx, opt, was != nil)
+	if err != nil {
+		return Result{}, err
+	}
+	lines, sum, err := readLines(input, maxLine)
+	if err != nil {
+		return Result{}, err
+	}
+	is.InputSHA256, is.Lines = sum, len(lines)
+	if was != nil {
+		err = was.check(is)
+	} else {
+		err = writeManifest(opt.Dir, is)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -307,10 +372,6 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 	defer rec.close()
 	res := Result{OutputPath: rec.outPath, ErrorPath: rec.errPath}
 
-	lines, err := readLines(input)
-	if err != nil {
-		return res, err
-	}
 	res.Total = len(lines)
 	res.Completed, res.Failed = rec.okCount, rec.failCount
 	if done := res.Completed + res.Failed; done > 0 {
@@ -356,8 +417,11 @@ func Run(ctx context.Context, opt Options) (Result, error) {
 		opt.Progress(c)
 	}
 	stopTicker := make(chan struct{})
+	var ticking sync.WaitGroup
 	if opt.Progress != nil && opt.ProgressEvery > 0 {
+		ticking.Add(1)
 		go func() {
+			defer ticking.Done()
 			t := time.NewTicker(opt.ProgressEvery)
 			defer t.Stop()
 			for {
@@ -455,6 +519,7 @@ dispatch:
 	close(work)
 	wg.Wait()
 	close(stopTicker)
+	ticking.Wait() // a tick still reporting must not print after the final counts
 	if ctx.Err() != nil {
 		<-judged
 		switch {
@@ -545,28 +610,35 @@ type parsedLine struct {
 
 // readLines parses the whole input. Blank lines are skipped and not counted,
 // like OpenAI's; a line that does not parse is kept — it is answered in the
-// error file, in its place — so line numbers stay the input's.
-func readLines(path string) ([]parsedLine, error) {
+// error file, in its place — so line numbers stay the input's. sum is the
+// SHA-256 of the file's bytes. No more than limit bytes of a line are kept.
+func readLines(path string, limit int) (out []parsedLine, sum string, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("batch: input: %w", err)
+		return nil, "", fmt.Errorf("batch: input: %w", err)
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 1<<20)
-	var out []parsedLine
+	h := sha256.New()
+	r := bufio.NewReaderSize(io.TeeReader(f, h), 1<<20)
+	var raw []byte // the line so far, reused: parseLine keeps no part of it
 	for {
-		raw, err := r.ReadBytes('\n')
-		if len(raw) > maxLine {
-			return nil, fmt.Errorf("batch: input line %d is longer than %d bytes", len(out), maxLine)
+		part, err := r.ReadSlice('\n')
+		if len(raw)+len(part) > limit {
+			return nil, "", fmt.Errorf("batch: input line %d is longer than %d bytes", len(out), limit)
+		}
+		raw = append(raw, part...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
 		}
 		if t := bytes.TrimSpace(raw); len(t) > 0 {
 			out = append(out, parseLine(t))
 		}
+		raw = raw[:0]
 		if err == io.EOF {
-			return out, nil
+			return out, hex.EncodeToString(h.Sum(nil)), nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("batch: input: %w", err)
+			return nil, "", fmt.Errorf("batch: input: %w", err)
 		}
 	}
 }
@@ -615,8 +687,9 @@ func send(reqCtx, dispatchCtx context.Context, cancelStop *atomic.Bool, opt Opti
 	// keeps shedding is answered with that 503 when the budget runs out.
 	ctx, cancel := context.WithTimeout(reqCtx, opt.RequestTimeout)
 	defer cancel()
-	resp, err := post(ctx, dispatchCtx, opt, p.line.URL, body)
-	if err != nil {
+	// cutShort is the line's error when its request failed, at any point up to
+	// the last byte of the answer.
+	cutShort := func(err error) (OutputLine, bool) {
 		switch {
 		case dispatchCtx.Err() != nil && reqCtx.Err() != nil && cancelStop.Load():
 			rec.noteCancelled()
@@ -632,14 +705,18 @@ func send(reqCtx, dispatchCtx context.Context, cancelStop *atomic.Bool, opt Opti
 		}
 		return out, false
 	}
+	resp, err := post(ctx, dispatchCtx, opt, p.line.URL, body)
+	if err != nil {
+		return cutShort(err)
+	}
 	defer resp.Body.Close()
 	lim.observe(resp.Header.Get(adminapi.HeaderAdmissionCap))
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
-	if err != nil || len(raw) > maxResponse {
-		if err == nil {
-			err = fmt.Errorf("the answer is larger than %d bytes", maxResponse)
-		}
-		out.Error = &LineError{Code: CodeTransport, Message: "reading the answer: " + err.Error()}
+	if err != nil {
+		return cutShort(fmt.Errorf("reading the answer: %w", err))
+	}
+	if len(raw) > maxResponse {
+		out.Error = &LineError{Code: CodeTransport, Message: fmt.Sprintf("reading the answer: the answer is larger than %d bytes", maxResponse)}
 		return out, false
 	}
 	if !json.Valid(raw) {
@@ -784,19 +861,21 @@ func waitReady(ctx context.Context, opt Options) error {
 }
 
 // stageInput is the local path of the input. A URL is downloaded into the
-// work directory once (temp file + rename), so a resume never reads a file
-// that changed underneath it.
-func stageInput(ctx context.Context, opt Options) (string, error) {
+// work directory once, so a resume never reads a file that changed underneath
+// it. A copy is reused only when the manifest names it (staged): one with no
+// manifest may be another input's.
+func stageInput(ctx context.Context, opt Options, staged bool) (string, error) {
 	if opt.Input == "" {
 		return "", errors.New("batch: an input is required")
 	}
-	u, err := url.Parse(opt.Input)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+	if inputURL(opt) == nil {
 		return opt.Input, nil
 	}
 	dst := filepath.Join(opt.Dir, InputFile)
-	if _, err := os.Stat(dst); err == nil {
-		return dst, nil
+	if staged {
+		if _, err := os.Stat(dst); err == nil {
+			return dst, nil
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, opt.Input, nil)
 	if err != nil {
@@ -818,23 +897,10 @@ func stageInput(ctx context.Context, opt Options) (string, error) {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return "", fmt.Errorf("batch: download the input: %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
-	tmp, err := os.CreateTemp(opt.Dir, ".input-*")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
-		tmp.Close()
-		return "", fmt.Errorf("batch: download the input: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
+	if err := writeFileAtomic(opt.Dir, InputFile, func(w io.Writer) error {
+		_, err := io.Copy(w, resp.Body)
+		return redact(err, opt.Input)
+	}); err != nil {
 		return "", err
 	}
 	return dst, nil

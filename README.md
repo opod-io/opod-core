@@ -1581,6 +1581,9 @@ opod batch run (--input <file|url> | --input-url <signed url>) --base-url <url>
                                   D is the progress record: run again to resume.
                                   A line is NEVER sent twice — one in flight at a
                                   kill lands in errors.jsonl as "interrupted".
+                                  D belongs to one input and one run at a time:
+                                  another input is refused, and a second run
+                                  waits up to --ready-timeout, then is refused.
                                   Lines sharing a leading prompt are sent
                                   together, so the engine's prefix cache reuses
                                   it; --file-order sends in file order instead.

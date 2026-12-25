@@ -80,7 +80,7 @@ func putFile(ctx context.Context, client *http.Client, dst, path string) (bool, 
 // redact keeps a URL's query — a presigned URL's signature — out of an error
 // that is printed to a log.
 func redact(err error, raw string) error {
-	if i := strings.IndexByte(raw, '?'); i >= 0 {
+	if i := strings.IndexByte(raw, '?'); err != nil && i >= 0 {
 		return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), raw, raw[:i]+"?…"))
 	}
 	return err

@@ -64,7 +64,8 @@ func batchUsage() {
 
 Send an OpenAI batch input (JSONL: custom_id, method, url, body) to an
 OpenAI-compatible server and write output.jsonl + errors.jsonl in --dir.
-Run it again on the same --dir to resume. SIGINT cancels; SIGTERM cancels only
+Run it again on the same --dir to resume; a --dir belongs to one input and one
+run at a time. SIGINT cancels; SIGTERM cancels only
 when the batch object at --status-url is no longer in progress, and otherwise
 stops the run with exit status 75 so it is resumed.
 
@@ -86,7 +87,7 @@ func cmdBatchRun(args []string) {
 	models := fs.String("model-map", "", "rewrite a line's model: alias=id[,alias=id]; other models are sent as written")
 	caFile := fs.String("ca", os.Getenv("OPOD_LEADER_CA"), "PEM certificate an https --base-url must be signed by (default $OPOD_LEADER_CA)")
 	timeout := fs.Duration("timeout", 10*time.Minute, "per-request timeout")
-	ready := fs.Duration("ready-timeout", 0, "wait up to this long for GET /v1/models to accept the key before the first line (0 = do not wait)")
+	ready := fs.Duration("ready-timeout", 0, "wait up to this long for another run to leave --dir, and for GET /v1/models to accept the key, before the first line (0 = do not wait)")
 	drain := fs.Duration("drain", 20*time.Second, "after a stop, how long in-flight requests may finish")
 	status := fs.String("status-url", "", "an OpenAI batch object (…/v1/batches/<id>) read with the key on SIGTERM: the stop is a cancel only when its status is no longer validating or in_progress")
 	outputURL := fs.String("output-url", os.Getenv("OPOD_BATCH_OUTPUT_URL"), "PUT output.jsonl here when the run ends: a URL that carries its own authorization, such as a presigned PUT (default $OPOD_BATCH_OUTPUT_URL)")
@@ -134,14 +135,36 @@ func cmdBatchRun(args []string) {
 		return batch.CancelRequested(c, nil, *status, key)
 	})
 	defer stop()
+	upload := *outputURL != "" || *errorURL != ""
+	var written batch.Written
+	var upErr error
 	res, err := batch.Run(ctx, batch.Options{
 		Input: in, InputPresigned: presigned, BaseURL: *base, Key: key, Dir: *dir, Concurrency: start, Auto: auto, MaxConcurrency: *maxConc, FileOrder: *fileOrder, ModelMap: mm, CA: ca,
 		RequestTimeout: *timeout, ReadyTimeout: *ready, Drain: *drain, Log: log, StopIsCancel: judge,
 		Progress:      func(c batch.Counts) { _ = enc.Encode(map[string]any{"progress": c}) },
 		ProgressEvery: *every,
+		Deliver: func(res batch.Result) {
+			if !upload {
+				return
+			}
+			// Writing the results is the run's last act and must outlive a stop: a
+			// batch stopped at its deadline still hands back what it finished, and
+			// an interrupted one that is never resumed is not left with nothing (a
+			// later write replaces this one).
+			upCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+			defer cancel()
+			written, upErr = batch.PutResults(upCtx, nil, *outputURL, *errorURL, res)
+		},
 	})
 	if err != nil {
 		die("%v", err) // the batch package names itself (batch: …)
+	}
+	if res.OutputPath == "" {
+		// Stopped while waiting for another run to leave the work directory:
+		// this one read no record, so it has no counts to print over that run's.
+		log.Info("stopped before the work directory was free; nothing was sent", "dir", *dir)
+		stop()
+		os.Exit(batch.ExitCode(res))
 	}
 	state := "completed"
 	switch {
@@ -152,18 +175,11 @@ func cmdBatchRun(args []string) {
 	}
 	out := map[string]any{"total": res.Total, "completed": res.Completed, "failed": res.Failed,
 		"interrupted": res.Interrupted, "state": state, "output": res.OutputPath, "errors": res.ErrorPath}
-	if *outputURL != "" || *errorURL != "" {
-		// Writing the results is the run's last act and must outlive a stop: a
-		// batch stopped at its deadline still hands back what it finished, and
-		// an interrupted one that is never resumed is not left with nothing (a
-		// later write replaces this one).
-		upCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
-		written, err := batch.PutResults(upCtx, nil, *outputURL, *errorURL, res)
-		cancel()
-		if err != nil {
-			_ = enc.Encode(map[string]any{"batch": out})
-			die("batch run: upload the result files: %v", err)
-		}
+	if upErr != nil {
+		_ = enc.Encode(map[string]any{"batch": out})
+		die("batch run: upload the result files: %v", upErr)
+	}
+	if upload {
 		out["written"] = written
 	}
 	_ = enc.Encode(map[string]any{"batch": out})

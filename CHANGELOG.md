@@ -24,6 +24,14 @@ the last section.
   queue that overruns during a push loses only its oldest unsent rows, and a batch the leader cannot read (400, 413)
   is dropped and counted instead of holding back every row behind it. A door and a leader of different versions work
   together as before.
+- **A batch work directory belongs to one run of one input (T34.20).** Two `opod batch run` on one `--dir` sent every
+  line twice, and another input on a used `--dir` reported the first one's results as its own. A run now locks the
+  directory until its results are uploaded: a second run waits up to `--ready-timeout`, then is refused. `manifest.json`
+  records the input's checksum, where it came from and the model map; a resume that differs is refused, naming the
+  difference. A directory written by an older opod has no manifest: finish it with that opod, or use a new `--dir`.
+- **A batch run reports its end truthfully (T34.21).** A cancel or a stop while an answer was being read was written as
+  `request_failed`; it is `cancelled` or `interrupted` like any other. Progress lines no longer overlap or arrive after
+  the final counts. An input line over 64 MiB is refused without being read whole.
 - **A refused gang shape no longer takes the serving gang down; `opod shard create --dry-run` (T24.167).** `--tp` on a
   llama.cpp RPC gang, a vLLM or SGLang `tp × pp` that did not match the gang's GPUs, and a llama.cpp entry with no
   weights were judged after the create had stopped every gang of the model, so the model stopped serving and the create
