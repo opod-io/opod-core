@@ -53,7 +53,11 @@ const (
 	// the depth before T28.11; past it the policy's prefix depth decides
 	// (prefixTokenizeMax).
 	prefixTokenizeFloor = 2048
-	tierGhostCap        = 131_072 // evicted hashes remembered per worker (≈ 2.1 M tokens at block size 16)
+	// prefixTailWorth is how much text past a known chain is worth a tokenize
+	// of its own, about 500 tokens: a shorter tail is routed by the chain before
+	// it, so a turn that adds one line costs no round trip (T28.18).
+	prefixTailWorth = 2 << 10
+	tierGhostCap    = 131_072 // evicted hashes remembered per worker (≈ 2.1 M tokens at block size 16)
 )
 
 // tierGhostBuckets are TierGhost's depth buckets, in blocks evicted between a
@@ -130,13 +134,14 @@ type prefixIndex struct {
 	relay *relayLog
 
 	chainMu     sync.Mutex
-	chains      map[string]chainEntry // prefixCacheKey → chain
+	chains      map[string]chainEntry // prefixCut.key → chain
 	chainHashes int                   // hashes held in chains, bounded by prefixChainCacheHashes
 }
 
 type chainEntry struct {
-	hashes []string
-	until  time.Time
+	hashes  []string
+	refused bool // the engine would not tokenize a prompt that ends here (its chat template)
+	until   time.Time
 }
 
 func newPrefixIndex() *prefixIndex {
@@ -492,9 +497,13 @@ func (s *Server) blockSeedOf(req engines.ChatRequest) string {
 // of block hashes, seeded by the keys the engine keys it by (blockSeedOf). The
 // leader has no tokenizer, so it asks an engine that reports blocks — a gang's
 // coordinator for a model a reporting gang serves, else a reporting worker's
-// engine (nodeapi.PathTokenize) — once per distinct prefix, then from the
-// cache — inside a budget: a tokenize that is slow costs the request more
-// than a cold cache would.
+// engine (nodeapi.PathTokenize) — inside a budget: a tokenize that is slow
+// costs the request more than a cold cache would.
+//
+// It asks once per SHARED prefix, not per prompt (T28.18): almost every
+// request's last message is new, so a chain is cached per message boundary, and
+// a prompt that adds less than prefixTailWorth to a known one uses that. The
+// tail's own blocks go uncredited, which is all it costs.
 func (s *Server) resolveBlocks(ctx context.Context, req engines.ChatRequest) []string {
 	coord, blockSize, gang := s.gangReporter(ctx, req.Model)
 	nodeID := coord.NodeID
@@ -505,44 +514,83 @@ func (s *Server) resolveBlocks(ctx context.Context, req engines.ChatRequest) []s
 		return nil
 	}
 	seed, limit := s.blockSeedOf(req), s.prefixTokenizeMax()
-	key := prefixCacheKey(req, seed, blockSize, limit)
-	if key == "" {
+	cuts := prefixCuts(req, seed, blockSize, limit)
+	if len(cuts) == 0 {
 		return nil
 	}
-	now := time.Now()
-	s.prefix.chainMu.Lock()
-	if e, ok := s.prefix.chains[key]; ok && now.Before(e.until) {
-		s.prefix.chainMu.Unlock()
-		return e.hashes
+	hashes, known, at := s.prefix.known(cuts, time.Now())
+	if known {
+		return hashes
 	}
-	s.prefix.chainMu.Unlock()
 
 	tctx, cancel := context.WithTimeout(ctx, prefixTokenizeBudget)
 	defer cancel()
-	var tokens []int
-	var ok bool
-	if gang {
-		tokens, ok = s.tokenizeOnGang(tctx, coord, req, limit)
-	} else {
+	ask := func(c prefixCut) ([]int, bool) {
+		part := req
+		part.Messages = req.Messages[:c.messages]
+		if gang {
+			return s.tokenizeOnGang(tctx, coord, part, limit)
+		}
 		n, err := s.store.Nodes().Get(ctx, nodeID)
 		if err != nil || n == nil || n.Address == "" {
-			return nil
+			return nil, false
 		}
-		tokens, ok = s.tokenizeOn(tctx, n, req, limit)
+		return s.tokenizeOn(tctx, n, part, limit)
+	}
+	tokens, ok := ask(cuts[at])
+	if last := len(cuts) - 1; !ok && at < last {
+		// A chat template may refuse a conversation that ends before its last
+		// message (a system message alone). The prompt itself is one it takes;
+		// the boundary is remembered as refused, so it is asked once.
+		if tokens, ok = ask(cuts[last]); ok {
+			s.prefix.remember(cuts[at].key, chainEntry{refused: true}, time.Now())
+			at = last
+		}
 	}
 	if !ok {
 		return nil
 	}
-	hashes := nodeapi.BlockHashes(seed, tokens, blockSize)
-	s.prefix.remember(key, hashes, now)
+	hashes = nodeapi.BlockHashes(seed, tokens, blockSize)
+	s.prefix.remember(cuts[at].key, chainEntry{hashes: hashes}, time.Now())
 	return hashes
+}
+
+// known answers from the chain cache: the chain of the longest cached boundary
+// with less than prefixTailWorth of the prompt after it. Otherwise at is the
+// boundary to tokenize: the one before the last message, or the whole prompt
+// when that message is long, is the only one, or its boundary was refused.
+func (p *prefixIndex) known(cuts []prefixCut, now time.Time) (hashes []string, ok bool, at int) {
+	last := len(cuts) - 1
+	at = last
+	p.chainMu.Lock()
+	defer p.chainMu.Unlock()
+	if last > 0 && cuts[last].text-cuts[last-1].text < prefixTailWorth {
+		at = last - 1
+	}
+	for i := last; i >= 0; i-- {
+		if i < last && cuts[last].text-cuts[i].text >= prefixTailWorth {
+			break
+		}
+		e, hit := p.chains[cuts[i].key]
+		if !hit || now.After(e.until) {
+			continue
+		}
+		if e.refused {
+			if i == at {
+				at = last
+			}
+			continue
+		}
+		return e.hashes, true, i
+	}
+	return nil, false, at
 }
 
 // remember caches one prefix's chain, inside both bounds: entries
 // (prefixChainCacheSize) and the hashes they hold (prefixChainCacheHashes).
 // Past either, expired entries go first, then any — a cache, not a record —
 // until both are under three quarters.
-func (p *prefixIndex) remember(key string, hashes []string, now time.Time) {
+func (p *prefixIndex) remember(key string, e chainEntry, now time.Time) {
 	p.chainMu.Lock()
 	defer p.chainMu.Unlock()
 	if old, ok := p.chains[key]; ok {
@@ -550,40 +598,48 @@ func (p *prefixIndex) remember(key string, hashes []string, now time.Time) {
 		delete(p.chains, key)
 	}
 	over := func(frac int) bool {
-		return len(p.chains) >= prefixChainCacheSize*frac/4 || p.chainHashes+len(hashes) > prefixChainCacheHashes*frac/4
+		return len(p.chains) >= prefixChainCacheSize*frac/4 || p.chainHashes+len(e.hashes) > prefixChainCacheHashes*frac/4
 	}
 	if over(4) {
-		for k, e := range p.chains {
-			if now.After(e.until) || over(4) {
+		for k, old := range p.chains {
+			if now.After(old.until) || over(4) {
 				delete(p.chains, k)
-				p.chainHashes -= len(e.hashes)
+				p.chainHashes -= len(old.hashes)
 			}
 			if !over(3) {
 				break
 			}
 		}
 	}
-	p.chains[key] = chainEntry{hashes: hashes, until: now.Add(prefixChainTTL)}
-	p.chainHashes += len(hashes)
+	e.until = now.Add(prefixChainTTL)
+	p.chains[key] = e
+	p.chainHashes += len(e.hashes)
 }
 
-// prefixCacheKeySeed keys prefixCacheKey's hash. The chain cache lives in
-// this process only, so a seed drawn at start is enough.
+// prefixCacheKeySeed keys prefixCuts' hash. The chain cache lives in this
+// process only, so a seed drawn at start is enough.
 var prefixCacheKeySeed = maphash.MakeSeed()
 
-// prefixCacheKey keys the chain cache by a hash — the text itself is never a
-// key — of everything the chain depends on: the model, the chain's seed (the
-// adapter and the caller's salt: two callers with one prompt hold two
-// chains), the block size, the tokens asked for, and the prompt's head, as
-// far as limit tokens can reach at 32 bytes each. "" = no prompt to key.
-func prefixCacheKey(req engines.ChatRequest, seed string, blockSize, limit int) string {
-	if req.System == "" && len(req.Messages) == 0 {
-		return ""
-	}
+// prefixCut is one message boundary of a prompt: the prompt up to it, as a key
+// of the chain cache.
+type prefixCut struct {
+	key      string
+	messages int // how many of the request's messages lie before it
+	text     int // the bytes of text before it
+}
+
+// prefixCuts are the prompt's message boundaries, shortest first; the last is
+// the whole prompt. A key is a hash — the text itself is never one — of
+// everything the chain depends on: the model, the chain's seed (the adapter and
+// the caller's salt: two callers with one prompt hold two chains), the block
+// size, the tokens asked for, and the prompt up to there, as far as limit tokens
+// can reach at 32 bytes each. None = no prompt to key.
+func prefixCuts(req engines.ChatRequest, seed string, blockSize, limit int) []prefixCut {
 	var h maphash.Hash
 	h.SetSeed(prefixCacheKeySeed)
-	room := limit * 32
+	room, text := limit*32, 0
 	field := func(v string) {
+		text += len(v)
 		if room <= 0 {
 			return
 		}
@@ -596,12 +652,20 @@ func prefixCacheKey(req engines.ChatRequest, seed string, blockSize, limit int) 
 	_, _ = h.WriteString(fmt.Sprintf("%s\x00%d\x00%d\x00", req.Model, blockSize, limit))
 	_, _ = h.WriteString(fmt.Sprintf("%d\x00", len(seed)))
 	_, _ = h.WriteString(seed)
+	cuts := make([]prefixCut, 0, len(req.Messages)+1)
+	end := func(messages int) {
+		cuts = append(cuts, prefixCut{key: strconv.FormatUint(h.Sum64(), 16), messages: messages, text: text})
+	}
 	field(req.System)
-	for _, m := range req.Messages {
+	if req.System != "" {
+		end(0)
+	}
+	for i, m := range req.Messages {
 		field(m.Role)
 		field(m.Content)
+		end(i + 1)
 	}
-	return strconv.FormatUint(h.Sum64(), 16)
+	return cuts
 }
 
 // tokenizeOn asks one worker's engine for the prompt's leading token ids.

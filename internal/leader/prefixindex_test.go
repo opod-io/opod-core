@@ -87,7 +87,7 @@ func TestResolveBlocksTokenizesOncePerPrefix(t *testing.T) {
 		calls.Add(1)
 		var in nodeapi.TokenizeRequest
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		if len(in.Messages) == 2 && in.Messages[0].Role == "system" && in.Messages[1].Content == "hello" {
+		if len(in.Messages) == 1 && in.Messages[0].Role == "system" {
 			sawText.Store(true)
 		}
 		_ = json.NewEncoder(w).Encode(nodeapi.TokenizeResponse{Tokens: tokens})
@@ -118,8 +118,13 @@ func TestResolveBlocksTokenizesOncePerPrefix(t *testing.T) {
 	if srv.prefix.leading("w1", got) != 1 {
 		t.Fatal("w1 holds the first block of this prompt")
 	}
-	// A different prompt is a different key.
+	// Another short question behind the same system text shares its chain (T28.18).
 	req.Messages[0].Content = "goodbye"
+	if again := srv.resolveBlocks(ctx, req); calls.Load() != 1 || len(again) != len(got) {
+		t.Fatalf("a new last line behind a known prefix: %d calls, chain %v", calls.Load(), again)
+	}
+	// A different prefix is a different key.
+	req.System = "you are verbose"
 	_ = srv.resolveBlocks(ctx, req)
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("a new prefix must be tokenized: %d calls", n)

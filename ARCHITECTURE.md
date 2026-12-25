@@ -836,6 +836,11 @@ Recent latency also feeds the p95 check that reorders the *fallback chain* (`rou
   fewer than the 2,048 it asked for before, inside the same 250 ms tokenize budget. Its chain cache is bounded by the
   hashes it holds as well as by entries (`prefixChainCacheHashes`, what 4,096 chains of 2,048 tokens held), so a deep
   chain costs entries, never memory.
+- It asks once per shared prefix, not per prompt (PLAN T28.18, `prefixCuts`). Almost every request's last message is
+  new, so keying by the whole prompt sent each one to a worker's tokenizer first. A chain is cached per message
+  boundary; a prompt that adds under 2 KiB (`prefixTailWorth`, about 500 tokens) to a known one is routed by that one,
+  and what is tokenized is the prompt up to its last message, or all of it when that message is long. The last lines'
+  own blocks earn no credit. A chat template that refuses a prompt cut there is asked once, then given whole prompts.
 - A deeper match pulls traffic toward the worker that holds a long history; only a rank that weighs the prompt tokens
   in flight pushes it back (ADR-122 decision 2), so the two ship together.
 

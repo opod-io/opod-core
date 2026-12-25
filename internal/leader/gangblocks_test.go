@@ -48,7 +48,7 @@ func TestAGangsPromptIsTokenizedAtItsCoordinator(t *testing.T) {
 			Messages []struct{ Role, Content string }
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		if in.Model != "m" || len(in.Messages) != 2 || in.Messages[0].Role != "system" {
+		if in.Model != "m" || len(in.Messages) != 1 || in.Messages[0].Role != "system" { // the shared prefix (T28.18)
 			t.Errorf("the coordinator was asked %+v", in)
 		}
 		coordCalls.Add(1)

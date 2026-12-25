@@ -27,6 +27,15 @@ func TestResolveBlocksTokenizesToThePrefixDepth(t *testing.T) {
 	}
 }
 
+// wholeKey is the chain-cache key of the whole prompt, "" when there is none.
+func wholeKey(req engines.ChatRequest, seed string, blockSize, limit int) string {
+	cuts := prefixCuts(req, seed, blockSize, limit)
+	if len(cuts) == 0 {
+		return ""
+	}
+	return cuts[len(cuts)-1].key
+}
+
 // The chain cache key covers what the chain depends on: two prompts that
 // differ past 64 KiB — inside the default depth — are two keys (before T28.11
 // the key read 64 KiB and they shared a chain); two salts or two depths are
@@ -35,21 +44,21 @@ func TestPrefixCacheKeyCoversTheDepth(t *testing.T) {
 	head := strings.Repeat("h", 100<<10)
 	a := engines.ChatRequest{Model: "m", Messages: []engines.Message{{Role: "user", Content: head + "a"}}}
 	b := engines.ChatRequest{Model: "m", Messages: []engines.Message{{Role: "user", Content: head + "b"}}}
-	ka := prefixCacheKey(a, "", 16, 65536)
-	if ka == "" || ka == prefixCacheKey(b, "", 16, 65536) {
+	ka := wholeKey(a, "", 16, 65536)
+	if ka == "" || ka == wholeKey(b, "", 16, 65536) {
 		t.Fatal("two prompts that differ at 100 KiB share a chain at 64 k tokens")
 	}
-	if ka != prefixCacheKey(a, "", 16, 65536) {
+	if ka != wholeKey(a, "", 16, 65536) {
 		t.Fatal("one prompt, one key")
 	}
-	if ka == prefixCacheKey(a, nodeapi.BlockSeed([]any{"S"}), 16, 65536) || ka == prefixCacheKey(a, "", 16, 2048) || ka == prefixCacheKey(a, "", 32, 65536) {
+	if ka == wholeKey(a, nodeapi.BlockSeed([]any{"S"}), 16, 65536) || ka == wholeKey(a, "", 16, 2048) || ka == wholeKey(a, "", 32, 65536) {
 		t.Fatal("the seed, the token limit and the block size are part of the key")
 	}
 	// 2,048 tokens reach 64 KiB at most: the two share a chain there, as before.
-	if prefixCacheKey(a, "", 16, 2048) != prefixCacheKey(b, "", 16, 2048) {
+	if wholeKey(a, "", 16, 2048) != wholeKey(b, "", 16, 2048) {
 		t.Fatal("past what the tokens can reach the text does not change the key")
 	}
-	if prefixCacheKey(engines.ChatRequest{Model: "m"}, "", 16, 2048) != "" {
+	if wholeKey(engines.ChatRequest{Model: "m"}, "", 16, 2048) != "" {
 		t.Fatal("no prompt, no key")
 	}
 	if strings.Contains(ka, "hhhh") {
@@ -58,7 +67,7 @@ func TestPrefixCacheKeyCoversTheDepth(t *testing.T) {
 	// Field boundaries are part of the key: a role/content split is not text.
 	x := engines.ChatRequest{Model: "m", Messages: []engines.Message{{Role: "user", Content: "ab"}}}
 	y := engines.ChatRequest{Model: "m", Messages: []engines.Message{{Role: "usera", Content: "b"}}}
-	if prefixCacheKey(x, "", 16, 2048) == prefixCacheKey(y, "", 16, 2048) {
+	if wholeKey(x, "", 16, 2048) == wholeKey(y, "", 16, 2048) {
 		t.Fatal("two framings of one string share a key")
 	}
 }
@@ -73,7 +82,7 @@ func TestPrefixChainCacheBounded(t *testing.T) {
 	for i := 0; i < 4*prefixChainCacheHashes/len(deep); i++ {
 		var k [8]byte
 		binary.BigEndian.PutUint64(k[:], uint64(i))
-		p.remember(string(k[:]), deep, now)
+		p.remember(string(k[:]), chainEntry{hashes: deep}, now)
 		if p.chainHashes > prefixChainCacheHashes || len(p.chains) > prefixChainCacheSize {
 			t.Fatalf("insert %d: %d chains holding %d hashes, over the bounds", i, len(p.chains), p.chainHashes)
 		}
@@ -86,8 +95,8 @@ func TestPrefixChainCacheBounded(t *testing.T) {
 		t.Fatalf("held %d hashes in %d chains, counted %d", sum, len(p.chains), p.chainHashes)
 	}
 	// Replacing a key counts once.
-	p.remember("again", deep[:10], now)
-	p.remember("again", deep[:20], now)
+	p.remember("again", chainEntry{hashes: deep[:10]}, now)
+	p.remember("again", chainEntry{hashes: deep[:20]}, now)
 	sum = 0
 	for _, e := range p.chains {
 		sum += len(e.hashes)

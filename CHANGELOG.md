@@ -7,6 +7,10 @@ the last section.
 
 ## Unreleased
 
+- **Block routing tokenizes a shared prefix once, not every prompt (T28.18).** With `prefixBlockWeight` set, each request
+  with a new last message was sent to a worker's tokenizer before it was routed. The leader now remembers a chain for
+  each message boundary and tokenizes again only when a prompt has 2 KiB or more of new text; the blocks of a shorter
+  tail earn no credit.
 - **`prefill_chunk_tokens` on llama.cpp goes up to 65,536 (T24.177).** It was held at 512, and an embeddings or rerank
   llama-server takes one input per micro-batch, so an input longer than 512 tokens answered 500. Above llama.cpp's
   default batch of 2,048, `-b` is raised with `-ub`, because llama.cpp cuts `-ub` to `-b` without saying so. A larger
