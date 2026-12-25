@@ -154,11 +154,11 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 		// Retry loop wraps the single candidate. Each retry produces a
 		// child span so traces show the wall-clock cost cleanly.
 		var lastErr error
-		left := 0 // the retry that found the model gone from this worker; 0 = none did
+		left := 0       // the retry that found the model gone from this worker; 0 = none did
+		noSlot := false // the wait gave the slot back and none came for the retry
 		for retry := firstTry; retry <= ov.NumRetries; retry++ {
 			if retry > firstTry { // the wait before firstTry was spent on the last worker
-				if err := waitBackoff(attemptCtx, retry, ov.RetryBackoffMS); err != nil {
-					lastErr = err
+				if noSlot, lastErr = waitToRetry(attemptCtx, retry, ov.RetryBackoffMS, candidate == model, lastErr); noSlot || attemptCtx.Err() != nil {
 					break
 				}
 				metrics.ObserveRouterFallback(op.metric, "retry")
@@ -200,11 +200,12 @@ func (r *Router) unary(ctx context.Context, op unaryOp, model string, call unary
 		}
 		// The worker was unreachable and got nothing, or the model left it while
 		// this request waited to retry: the same model, another worker.
+		// Not without a slot: another worker of the model needs one too.
 		next, again := r.tryNextWorker(ctx, nodeID, lastErr)
 		if left > 0 {
 			again = skipWorker(ctx, nodeID)
 		}
-		if again {
+		if again && !noSlot {
 			ctx = next
 			metrics.ObserveRouterFallback(op.metric, "next-worker")
 			tried = left

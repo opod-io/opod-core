@@ -147,11 +147,11 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 		// tokens it covered (-1 = no TTFT sample), for slow.go.
 		var ttft time.Duration
 		ttftTokens := -1
-		left := 0 // the retry that found the model gone from this worker; 0 = none did
+		left := 0       // the retry that found the model gone from this worker; 0 = none did
+		noSlot := false // the wait gave the slot back and none came for the retry
 		for retry := firstTry; retry <= ov.NumRetries; retry++ {
 			if retry > firstTry { // the wait before firstTry was spent on the last worker
-				if err := waitBackoff(attemptCtx, retry, ov.RetryBackoffMS); err != nil {
-					lastErr = err
+				if noSlot, lastErr = waitToRetry(attemptCtx, retry, ov.RetryBackoffMS, candidate == req.Model, lastErr); noSlot || attemptCtx.Err() != nil {
 					break
 				}
 				metrics.ObserveRouterFallback("chat", "retry")
@@ -254,11 +254,12 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 			// The worker gave the caller nothing — it was unreachable, or its
 			// stream broke before the first event: the same model, another worker.
 			// So does a worker the model left while this request waited to retry.
+			// Not without a slot: another worker of the model needs one too.
 			next, again := r.tryNextWorker(ctx, nodeID, lastErr)
 			if left > 0 {
 				again = skipWorker(ctx, nodeID)
 			}
-			if again {
+			if again && !noSlot {
 				ctx = next
 				metrics.ObserveRouterFallback("chat", "next-worker")
 				tried = left

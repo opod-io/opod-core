@@ -243,13 +243,11 @@ func (r *Router) shardCoordinator(ctx context.Context, modelID string) (engines.
 	var ready []gangCandidate
 	for _, id := range ids {
 		parts := gangs[store.GangKey{Model: modelID, Gang: id}]
-		// One lost part takes ITS gang out: llama-server does not survive a
-		// dead rpc backend, so a coordinator on a live node with a stale
-		// sibling is not a route either (same rule as the leader's /readyz).
 		// Checked on every pick, before any cached engine: a gang that was
 		// routable on its first request can lose a worker, or have one
 		// drained, at any time after it.
-		if !r.shardGroupRoutable(ctx, parts) {
+		coord, ok := r.gangHead(ctx, parts)
+		if !ok {
 			continue
 		}
 		// Set aside for THIS request: its coordinator could not be dialled a
@@ -258,12 +256,7 @@ func (r *Router) shardCoordinator(ctx context.Context, modelID string) (engines.
 			noteSkippedGang(ctx, modelID)
 			continue
 		}
-		for _, s := range parts {
-			if s.Role == "coordinator" && s.Status == "ready" {
-				ready = append(ready, gangCandidate{gang: id, coord: s})
-				break
-			}
-		}
+		ready = append(ready, gangCandidate{gang: id, coord: coord})
 	}
 	if len(ready) == 0 {
 		return nil, "", false
@@ -354,6 +347,22 @@ func (g gangCandidate) candidate(modelID string) candidate {
 // holds r.mu.
 func (r *Router) gangRank(gangID, modelID string, coord store.Shard) (saturated bool, score float64) {
 	return r.candRank(gangCandidate{gang: gangID, coord: coord}.candidate(modelID))
+}
+
+// gangHead is the coordinator of a gang that takes a request now; ok = false
+// when the gang takes none. One lost part takes ITS gang out: llama-server does
+// not survive a dead rpc backend, so a coordinator on a live node with a stale
+// sibling is not a route either (same rule as the leader's /readyz).
+func (r *Router) gangHead(ctx context.Context, parts []store.Shard) (store.Shard, bool) {
+	if !r.shardGroupRoutable(ctx, parts) {
+		return store.Shard{}, false
+	}
+	for _, s := range parts {
+		if s.Role == "coordinator" && s.Status == "ready" {
+			return s, true
+		}
+	}
+	return store.Shard{}, false
 }
 
 // shardGroupRoutable reports whether every part of a gang sits on a worker

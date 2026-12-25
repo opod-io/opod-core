@@ -7,6 +7,12 @@ the last section.
 
 ## Unreleased
 
+- **A request that waits to retry holds no worker slot.** With `opod.num_retries` and `opod.retry_backoff_ms` a request
+  kept its slot through the wait, so a few of them made other requests queue while the engine sat idle. The slot now
+  goes back for the wait, and the request asks for one again, in its class, before the retry. When none comes within the
+  policy's `holdMs`, or the queue is full, it is not retried and the caller gets the error of its last try.
+- **A retry leaves a gang that is draining.** A retry went back to its gang even when a part of it was drained or lost
+  during the wait. Another gang of the model now takes it, as another worker already did.
 - **A stopping leader, gateway or door serves until traffic leaves it, then leaves at once (T28.19).** On `SIGTERM` it closed
   its listener at once, which refused the connections still on their way, and then waited its full 30 s because the
   prefix-index stream to each gateway never ends by itself. Now `/readyz` answers `503` first, that stream ends, and every

@@ -154,13 +154,24 @@ func skipWorker(ctx context.Context, nodeID string) bool {
 // placement second, so whatever the interleaving one of the two sees the
 // other: the request goes elsewhere, or the move waits for it.
 //
-// The local engine and a gang are never moved, and a store that cannot answer
-// is no reason to leave a worker, so those are true. So is the penalty box: the
-// request asked to retry THIS worker, and its own failure may be why it is in
-// there.
+// A gang is judged as the pick judges it (gangHead): one part drained, lost or
+// torn down while the request waited takes the whole gang out of rotation.
+//
+// The local engine is never moved, and a store that cannot answer is no reason
+// to leave a worker, so those are true. So is the penalty box: the request
+// asked to retry THIS worker, and its own failure may be why it is in there.
 func (r *Router) stillServes(ctx context.Context, model, nodeID string) bool {
-	if r.store == nil || nodeID == "" || nodeID == r.localNode || strings.HasPrefix(nodeID, "shard:") {
+	if r.store == nil || nodeID == "" || nodeID == r.localNode {
 		return true
+	}
+	if isGangKey(nodeID) {
+		shards, err := r.store.Shards().GetByModel(ctx, model)
+		if err != nil {
+			return true
+		}
+		id := strings.TrimPrefix(nodeID, gangKey(model, "")) // never split on ":": a model id may hold one
+		_, ok := r.gangHead(ctx, store.GroupGangs(shards)[store.GangKey{Model: model, Gang: id}])
+		return ok
 	}
 	ps, err := r.store.Placements().GetByModel(ctx, model)
 	if err != nil {

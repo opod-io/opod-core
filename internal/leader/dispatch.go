@@ -2,6 +2,7 @@ package leader
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -94,8 +95,20 @@ func (s *Server) routeOneOpenAI(w http.ResponseWriter, r *http.Request, model st
 	}
 	// The slot is the request's until its answer is written — for a stream,
 	// its last byte: the handler returns only then. That return is the
-	// completion that frees the slot for the next waiter.
-	defer release()
+	// completion that frees the slot for the next waiter. A request that waits
+	// to retry runs nowhere, so the router gives the slot back for the wait and
+	// asks the gate again, in the request's class, before the retry
+	// (router.WithSlot). release is whichever slot is held at the end.
+	defer func() { release() }()
+	ident := admissionIdentFrom(ctx)
+	r = r.WithContext(router.WithSlot(r.Context(), func() { release() }, func(ctx context.Context) bool {
+		again, shed := s.admit(withAdmissionIdent(ctx, ident), model, time.Now())
+		if shed != "" {
+			return false // counted as a shed by the gate; the last slot stays released
+		}
+		release = again
+		return true
+	}))
 	if s.enginePriority.Load() {
 		body = setPriority(body, enginePriorityOf(s.admission.config().classOf(admissionIdentFrom(ctx))))
 	}
