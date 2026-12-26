@@ -40,7 +40,7 @@ func cmdNode(args []string) {
 		notes: []string{
 			"`ls` shows the state the leader acts on: `lost` when a worker's heartbeats stopped, `engine-silent` when it heartbeats but its engine has not answered it for a minute, `draining` when you drained it.",
 			"drain, undrain and remove ask the running leader and fall back to the store only when none answers; each says which.",
-			"sleep and resume need an engine with a sleep mode (vLLM); another engine refuses, and nothing changes.",
+			"sleep and resume need vLLM started with --enable-sleep-mode; any other engine refuses, and nothing changes.",
 			"Add a new node: `opod token create --node` then on the worker run `opod join \"<url>?token=…\"` (quoted: `?` is a glob in zsh).",
 		},
 	}

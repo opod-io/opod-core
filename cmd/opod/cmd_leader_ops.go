@@ -11,6 +11,7 @@ import (
 
 	"github.com/opod-io/opod-core/internal/cache"
 	"github.com/opod-io/opod-core/internal/config"
+	"github.com/opod-io/opod-core/internal/store"
 )
 
 // The operator's side of the admin routes only curl reached (PLAN T24.195):
@@ -32,8 +33,16 @@ func nodeSleep(id, verb string) {
 }
 
 // statusCheck sends one real request through the router, as a client's would
-// go; empty model = the leader's default.
+// go; empty model = one a ready worker has loaded, else the leader's default.
+// A managed leader's default is the catalog's, which it may not hold.
 func statusCheck(cfg *config.Config, model string, asJSON bool) {
+	if model == "" {
+		rows, _, err := nodesFromLeader(cfg)
+		if err != nil {
+			die("status --check: %v", err)
+		}
+		model = loadedModel(rows)
+	}
 	body, _ := json.Marshal(map[string]string{"model": model})
 	raw, err := adminCall(context.Background(), cfg, "POST", "/admin/v1/healthcheck", body)
 	if err != nil {
@@ -61,6 +70,16 @@ func statusCheck(cfg *config.Config, model string, asJSON bool) {
 		die("%s did not answer: %s — `opod model ls` lists what is installed, `opod node ls` who can serve it", orDefaultModel(r.Model), r.Error)
 	}
 	ok(os.Stdout, "%s answered in %d ms (%s)", orDefaultModel(r.Model), r.LatencyMS, r.Engine)
+}
+
+// loadedModel is the first model a ready node has resident; "" = none.
+func loadedModel(rows []leaderNode) string {
+	for _, r := range rows {
+		if r.Live == store.NodeStateReady && len(r.Placements) > 0 {
+			return r.Placements[0].ModelID
+		}
+	}
+	return ""
 }
 
 func orDefaultModel(id string) string {

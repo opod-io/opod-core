@@ -1,0 +1,5 @@
+$ opod status --check
+--- exit 0
+--- stdout
+✔ qwen3-8b answered in 20 ms (router)
+--- stderr

@@ -1488,7 +1488,7 @@ opod up [--no-wizard] [--auto-pull=false] [--exclusive] [--unload-on-exit]
 opod down [--no-unload]          Stop the local node and release engine memory
                                   (--no-unload leaves models resident)
 opod status [--json]             Show local + cluster status, and the front doors the leader hears from
-opod status --check [MODEL]      Send one real request through the router and time it
+opod status --check [MODEL]      Send one real request through the router and time it (no MODEL: one that is loaded)
 opod cache responses [--flush]   The leader's response cache: hits and misses, or drop it
 opod join "<url>?token=…" [--gpu N] [--vram-budget GB]
                                   Join an existing cluster as a worker (optionally
