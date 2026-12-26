@@ -156,7 +156,7 @@ _opod() {
             ;;
         cache)
             if [[ $cword -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "ls prune kv-prune" -- "$cur") )
+                COMPREPLY=( $(compgen -W "ls prune kv-prune responses" -- "$cur") )
             fi
             return 0
             ;;
@@ -186,7 +186,7 @@ _opod() {
             ;;
         node)
             if [[ $cword -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "ls list show drain undrain remove rm" -- "$cur") )
+                COMPREPLY=( $(compgen -W "ls list show drain undrain sleep resume remove rm" -- "$cur") )
             fi
             return 0
             ;;
@@ -259,13 +259,13 @@ _opod() {
                     _describe 'client' clients
                     ;;
                 shard)   _values 'subcommand' create ls list remove rm ;;
-                node)    _values 'subcommand' ls list show drain undrain remove rm ;;
+                node)    _values 'subcommand' ls list show drain undrain sleep resume remove rm ;;
                 token)   _values 'subcommand' create ls list expire renew revoke ;;
                 config)  _values 'subcommand' show path edit ;;
                 completion) _values 'shell' bash zsh fish ;;
                 image)   _values 'subcommand' ls show recommend ;;
                 catalog) _values 'subcommand' ls export ;;
-                cache)   _values 'subcommand' ls prune kv-prune ;;
+                cache)   _values 'subcommand' ls prune kv-prune responses ;;
             esac
             ;;
         args)
@@ -329,13 +329,13 @@ complete -c opod -n "__opod_using_command disconnect" -a "(opod completion __cli
 complete -c opod -n "__opod_using_command shard" -a "create ls list remove rm"
 complete -c opod -n "__opod_using_command image" -a "ls show recommend"
 complete -c opod -n "__opod_using_command catalog" -a "ls export"
-complete -c opod -n "__opod_using_command cache" -a "ls prune kv-prune"
+complete -c opod -n "__opod_using_command cache" -a "ls prune kv-prune responses"
 complete -c opod -n "__opod_using_subcommand 'image recommend'" -a "(opod completion __models 2>/dev/null)"
 complete -c opod -n "__opod_using_subcommand 'shard create'" -a "(opod completion __models 2>/dev/null)"
 complete -c opod -n "__opod_using_subcommand 'shard remove'" -a "(opod completion __models 2>/dev/null)"
 
 # node / token / config
-complete -c opod -n "__opod_using_command node" -a "ls list show drain undrain remove rm"
+complete -c opod -n "__opod_using_command node" -a "ls list show drain undrain sleep resume remove rm"
 complete -c opod -n "__opod_using_command token" -a "create ls list expire renew revoke"
 complete -c opod -n "__opod_using_command config" -a "show path edit"
 complete -c opod -n "__opod_using_command completion" -a "bash zsh fish"

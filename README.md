@@ -1009,6 +1009,8 @@ Each worker answers `GET /readyz` on its own port (`:8081`): `200` only while th
 opod node drain <node-id>   # no new requests or shard parts go to it; what is in flight finishes
 opod node undrain <node-id> # changed your mind: back in rotation
 opod node remove <node-id>  # forget it
+opod node sleep <node-id>   # vLLM: give the GPU memory back, keep the engine running; the next request wakes it
+opod node resume <node-id>  # wake it now
 ```
 
 A drained node stays drained — across heartbeats and a worker restart — until you `undrain` it. `opod node ls` shows the state the leader acts on: `draining` for a drained node, `lost` for one whose heartbeats stopped (`router.heartbeat_max_age_seconds`), `engine-silent` for one that heartbeats but whose engine has not answered it for that long (it gets no new requests until the engine answers again; a single slow answer changes nothing), whatever the stored row says. `drain`, `undrain` and `remove` go through the running leader — so its router forgets a removed node's cached connection, cooldown and placements at once — and write the store directly only when no leader answers; each says which it did. A sharded model with a part on it stops serving, and when every worker that holds a model is drained, requests for that model get `503` with `Retry-After` and a message that says it is a drain — other models on the same leader keep serving.
@@ -1155,7 +1157,7 @@ opod node ls
 
 `STATE` is what the leader acts on, computed at read time from the row: `ready`, `joining`, `draining`,
 `lost` (heartbeats stopped) or `engine-silent` (still heartbeating, but its engine has not answered it for
-the heartbeat bound). `LAST HB` is the last heartbeat's time (RFC 3339). `node ls` has no `--json`; `opod node show <id>` prints one full record as JSON.
+the heartbeat bound). `LAST HB` is the last heartbeat's time (RFC 3339). `opod node ls --json` prints the same rows; `opod node show <id> --json` one full record.
 
 ### Inspect a node
 
@@ -1485,7 +1487,9 @@ opod up [--no-wizard] [--auto-pull=false] [--exclusive] [--unload-on-exit]
                                   --routes; no store, no engine, no credential
 opod down [--no-unload]          Stop the local node and release engine memory
                                   (--no-unload leaves models resident)
-opod status [--json]             Show local + cluster status
+opod status [--json]             Show local + cluster status, and the front doors the leader hears from
+opod status --check [MODEL]      Send one real request through the router and time it
+opod cache responses [--flush]   The leader's response cache: hits and misses, or drop it
 opod join "<url>?token=…" [--gpu N] [--vram-budget GB]
                                   Join an existing cluster as a worker (optionally
                                   pinned to one GPU and a memory budget)

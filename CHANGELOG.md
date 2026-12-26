@@ -7,6 +7,8 @@ the last section.
 
 ## Unreleased
 
+- **The CLI reaches the admin routes an operator needs (T24.195).** `opod node sleep|resume`, `opod status --check [MODEL]` (one
+  real request through the router), `opod cache responses [--flush]`, and `opod status` names the front doors and which are silent.
 - **The default request limits are shared constants, and `routing.speedRank` is gone.** `pkg/nodeapi` now carries what a
   worker serves at once when its flags pin nothing (vLLM 256, TensorRT-LLM 64), so a manager sizes memory by the number
   the worker launches with. The policy field `speedRank` was reserved and changed nothing; a policy that still names it

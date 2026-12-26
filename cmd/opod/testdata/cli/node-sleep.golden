@@ -1,0 +1,6 @@
+$ opod node sleep n_a
+--- exit 0
+--- stdout
+✔ n_a sleeps: its engine gave the GPU memory back and keeps running
+▶ the next request for its model wakes it, or: opod node resume n_a
+--- stderr

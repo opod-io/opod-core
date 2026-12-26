@@ -54,7 +54,7 @@ func TestTopLevelCommandsIsTheDispatchSwitch(t *testing.T) {
 func TestUsageErrorsExitTwoWithOneLine(t *testing.T) {
 	cases := [][]string{
 		{"up", "--bogus"}, {"down", "--bogus"}, {"status", "--bogus"}, {"join"}, {"join", "http://x", "--bogus"},
-		{"node", "show"}, {"node", "frob"}, {"model", "frob"}, {"shard", "frob"},
+		{"node", "show"}, {"node", "sleep"}, {"node", "frob"}, {"status", "--check", "a", "b"}, {"cache", "responses", "--namespace", "x"}, {"model", "frob"}, {"shard", "frob"},
 		{"catalog", "frob"}, {"catalog", "export"}, {"fetch"}, {"fetch", "--bogus"}, {"batch", "frob"}, {"batch", "run"},
 		{"image", "ls", "--bogus"}, {"cache", "ls", "--bogus"}, {"cache", "kv-prune"}, {"token", "frob"},
 		{"config", "bogus"}, {"config", "show", "--bogus"}, {"doctor", "--bogus"}, {"update", "--bogus"},

@@ -1,0 +1,5 @@
+$ opod cache responses --flush --namespace search
+--- exit 0
+--- stdout
+✔ dropped the cached answers of namespace search: the next request for each goes to a model
+--- stderr

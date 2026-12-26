@@ -1,0 +1,7 @@
+$ opod cache responses
+--- exit 0
+--- stdout
+12 answer(s) cached, 3.0 MiB, driver memory
+40 hit(s), 60 miss(es), 2 evicted since the leader started
+▶ drop them: opod cache responses --flush
+--- stderr

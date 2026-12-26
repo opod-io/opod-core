@@ -310,6 +310,23 @@ var transcripts = []transcriptCase{
 	// not fall back to writing this host's store ("no such node" would be the
 	// store path's answer).
 	{name: "node-remove-500-no-body", args: []string{"node", "remove", "n_one", "--yes"}, key: true, stub: answer(http.StatusInternalServerError, ``)},
+	// T24.195: the admin routes only curl reached.
+	{name: "node-sleep", args: []string{"node", "sleep", "n_a"}, key: true, stub: routes(map[string]string{"/admin/v1/nodes/n_a/sleep": `{"ok":true}`})},
+	{name: "node-sleep-unsupported", args: []string{"node", "sleep", "n_a"}, key: true, stub: answer(http.StatusNotImplemented, `{"error":{"type":"not_supported","message":"engine llamacpp has no sleep mode"}}`)},
+	{name: "node-resume", args: []string{"node", "resume", "n_a"}, key: true, stub: routes(map[string]string{"/admin/v1/nodes/n_a/resume": `{"ok":true}`})},
+	{name: "status-check", args: []string{"status", "--check", "qwen3-8b"}, key: true, stub: routes(map[string]string{"/admin/v1/healthcheck": `{"ok":true,"latency_ms":212,"model":"qwen3-8b","engine":"router","reply":"pong"}`})},
+	{name: "status-check-fails", args: []string{"status", "--check"}, key: true, stub: routes(map[string]string{"/admin/v1/healthcheck": `{"ok":false,"latency_ms":0,"model":"","engine":"router","error":"no worker holds it"}`})},
+	{name: "status-doors", args: []string{"status"}, key: true, stub: routes(map[string]string{"/healthz": `{"status":"ok"}`, "/admin/v1/models": `[]`, "/admin/v1/nodes": `[]`,
+		"/admin/v1/gateways": `{"doors":1,"gateways":[{"gateway":"door-a","live":true,"last_push_s":1},{"gateway":"door-b","live":false,"last_push_s":95}]}`})},
+	{name: "cache-responses", args: []string{"cache", "responses"}, key: true, stub: routes(map[string]string{"/admin/v1/cache/stats": `{"enabled":true,"stats":{"driver":"memory","entries":12,"bytes_stored":3145728,"hits_total":40,"misses_total":60,"evicted_total":2}}`})},
+	{name: "cache-responses-off", args: []string{"cache", "responses", "--flush"}, key: true, stub: routes(map[string]string{"/admin/v1/cache/stats": `{"enabled":false}`})},
+	{name: "cache-responses-flush", args: []string{"cache", "responses", "--flush", "--namespace", "search"}, key: true, stub: func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && r.URL.String() != "/admin/v1/cache?namespace=search" {
+			http.Error(w, "wrong flush: "+r.URL.String(), http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"enabled":true,"stats":{"driver":"memory"}}`))
+	}},
 	{name: "node-drain-proxy-page", args: []string{"node", "drain", "n_one"}, key: true, stub: func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusBadGateway)

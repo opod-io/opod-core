@@ -1,0 +1,5 @@
+$ opod cache responses --flush
+--- exit 0
+--- stdout
+✔ this leader keeps no response cache — nothing to show or drop
+--- stderr

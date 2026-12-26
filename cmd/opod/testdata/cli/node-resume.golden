@@ -1,0 +1,5 @@
+$ opod node resume n_a
+--- exit 0
+--- stdout
+✔ n_a is awake: its model is back on the GPU
+--- stderr

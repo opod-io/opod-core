@@ -24,7 +24,7 @@ func cmdNode(args []string) {
 	help := helpSpec{
 		name:    "node",
 		summary: "manage worker nodes in the cluster",
-		usage:   "opod node <ls | show <id> | drain <id> | undrain <id> | remove <id>>",
+		usage:   "opod node <ls | show <id> | drain <id> | undrain <id> | sleep <id> | resume <id> | remove <id>>",
 		flagLines: []string{
 			"--yes / -y                remove: skip the prompt",
 		},
@@ -33,12 +33,14 @@ func cmdNode(args []string) {
 			"opod node show n_abc123",
 			"opod node drain n_abc123             # no new requests or shard parts go to it; in-flight finishes",
 			"opod node undrain n_abc123           # back in rotation",
+			"opod node sleep n_abc123             # its engine gives the GPU memory back; the next request wakes it",
 			"opod node remove n_abc123            # forget it, through the running leader (prompts; worker keeps running)",
 			"opod node remove n_abc123 --yes      # skip the prompt (for scripts)",
 		},
 		notes: []string{
 			"`ls` shows the state the leader acts on: `lost` when a worker's heartbeats stopped, `engine-silent` when it heartbeats but its engine has not answered it for a minute, `draining` when you drained it.",
 			"drain, undrain and remove ask the running leader and fall back to the store only when none answers; each says which.",
+			"sleep and resume need an engine with a sleep mode (vLLM); another engine refuses, and nothing changes.",
 			"Add a new node: `opod token create --node` then on the worker run `opod join \"<url>?token=…\"` (quoted: `?` is a glob in zsh).",
 		},
 	}
@@ -74,6 +76,11 @@ func cmdNode(args []string) {
 			dieUsageOf("node", "node undrain is missing an argument: opod node undrain <id>")
 		}
 		nodeUndrain(args[1])
+	case "sleep", "resume":
+		if len(args) != 2 {
+			dieUsageOf("node", "node %s takes one node id: opod node %s <id>", args[0], args[0])
+		}
+		nodeSleep(args[1], args[0])
 	case "remove", "rm":
 		rest, yes := extractYesFlag(args[1:])
 		if len(rest) < 1 {
@@ -84,7 +91,7 @@ func cmdNode(args []string) {
 		}
 		nodeRemove(rest[0])
 	default:
-		dieUnknownSubcommand("node", args[0], []string{"ls", "show", "drain", "undrain", "remove"})
+		dieUnknownSubcommand("node", args[0], []string{"ls", "show", "drain", "undrain", "sleep", "resume", "remove"})
 	}
 }
 

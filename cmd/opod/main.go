@@ -189,12 +189,13 @@ Usage:
 Commands:
   up                       Start the local node (leader on first run)
   down                     Stop the local node
-  status                   Show local node and cluster status
+  status [--check]         Show local node and cluster status; --check sends one real request and times it
   join "<url>?token=..."   Join an existing cluster as a worker (quote the URL: ? is a shell glob)
   node ls                  List nodes
   node show <id>           Show one node
   node drain <id>          Take a node out of rotation (in-flight finishes)
   node undrain <id>        Put a drained node back in rotation
+  node sleep|resume <id>   Free a worker's GPU memory while its engine keeps running (vLLM), or wake it
   node remove <id>         Remove a node
   model add <id>           Install a model from the catalog
   model ls                 List installed models
@@ -207,6 +208,7 @@ Commands:
                            The same for a safetensors model: the file set vLLM / SGLang loads, under <dir>/<repo>@<rev>/
   batch run                Send an OpenAI batch file (JSONL) to an OpenAI URL at bounded concurrency; resumable, never sends a line twice
   cache ls|prune|kv-prune  List the node's weight cache, remove what no plan references (never a file it did not fetch; --apply to delete), or bound a disk KV tier directory (kv-prune)
+  cache responses          The leader's response cache: hits and misses; --flush drops it
   image ls                 The container images opod publishes: engine, vendor, platforms, gang, proven (--json)
   image show <image>       One image: what the node must provide, its limits, how to pin it
   image recommend <model>  Which image serves a catalog model, per accelerator vendor (--vendor, --json)

@@ -28,13 +28,14 @@ import (
 func cmdCache(args []string) {
 	help := helpSpec{
 		name:    "cache",
-		summary: "the node's weight cache: list it, or remove what no plan references",
-		usage:   "opod cache ls [--dir <models dir>] [--json]\n  opod cache prune [--dir <models dir>] [--keep a.gguf,org-model@rev] [--min-age 24h] [--target-free 50] [--sweep 24h] [--apply] [--json]\n  opod cache kv-prune --dir <disk KV tier dir> --max-gb N [--keep a,b] [--every 10s] [--apply] [--json]",
+		summary: "the node's weight cache: list it, or remove what no plan references; the leader's response cache",
+		usage:   "opod cache ls [--dir <models dir>] [--json]\n  opod cache prune [--dir <models dir>] [--keep a.gguf,org-model@rev] [--min-age 24h] [--target-free 50] [--sweep 24h] [--apply] [--json]\n  opod cache kv-prune --dir <disk KV tier dir> --max-gb N [--keep a,b] [--every 10s] [--apply] [--json]\n  opod cache responses [--flush [--namespace N]] [--json]",
 		examples: []string{
 			"opod cache ls --dir /data/models",
 			"opod cache prune --dir /data/models                       # dry run: what would go",
 			"opod cache prune --dir /data/models --keep org-model@rev --apply",
 			"opod cache kv-prune --dir /data/kvtier/ep --max-gb 100 --every 10s --apply   # keep a disk KV tier under 100 GB",
+			"opod cache responses                                      # the answers the leader caches: how many, hits, misses",
 		},
 		notes: []string{
 			"--dir defaults to $OPOD_MODELS_DIR. prune never removes a file opod did not fetch, and is a dry run without --apply.",
@@ -54,8 +55,10 @@ func cmdCache(args []string) {
 		cachePrune(args[1:])
 	case "kv-prune":
 		cacheKVPrune(args[1:])
+	case "responses":
+		cacheResponses(args[1:])
 	default:
-		dieUnknownSubcommand("cache", args[0], []string{"ls", "prune", "kv-prune"})
+		dieUnknownSubcommand("cache", args[0], []string{"ls", "prune", "kv-prune", "responses"})
 	}
 }
 

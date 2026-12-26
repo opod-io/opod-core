@@ -1,0 +1,5 @@
+$ opod status --check
+--- exit 1
+--- stdout
+--- stderr
+opod: the default model did not answer: no worker holds it — `opod model ls` lists what is installed, `opod node ls` who can serve it

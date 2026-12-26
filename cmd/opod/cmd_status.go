@@ -18,16 +18,27 @@ func cmdStatus(args []string) {
 		showHelp(helpSpec{
 			name:    "status",
 			summary: "this host's leader and engine, and the leader's models and nodes",
-			usage:   "opod status [--json]",
+			usage:   "opod status [--json]\n  opod status --check [--json] [MODEL]",
 			examples: []string{
 				"opod status",
 				"opod status --json   # machine-readable",
+				"opod status --check  # send one real request through the router and time it",
 			},
 		})
 	}
 	rest, asJSON := extractJSONFlag(args)
+	if len(rest) > 0 && rest[0] == "--check" {
+		switch {
+		case len(rest) > 2:
+			dieUsageOf("status", "status --check takes one model id (got %q)", strings.Join(rest[1:], " "))
+		case len(rest) == 2 && strings.HasPrefix(rest[1], "-"):
+			dieUsageOf("status", "unknown flag %q (status --check takes a model id and --json)", rest[1])
+		}
+		statusCheck(loadConfigOrExit(), strings.Join(rest[1:], ""), asJSON)
+		return
+	}
 	if len(rest) > 0 {
-		dieUsageOf("status", "unknown argument %q (status takes only --json)", rest[0])
+		dieUsageOf("status", "unknown argument %q (status takes --json, or --check [MODEL])", rest[0])
 	}
 	cfg := loadConfigOrExit()
 	base := localLeaderURL(cfg)
@@ -62,6 +73,7 @@ func cmdStatus(args []string) {
 		Engine engineStatus `json:"engine"`
 		Models []modelRow   `json:"models"`
 		Nodes  []nodeRow    `json:"nodes"`
+		Doors  []frontDoor  `json:"front_doors,omitempty"`
 		// ListError says why models and nodes are absent: they are the
 		// leader's to list, through its admin API.
 		ListError string `json:"list_error,omitempty"`
@@ -114,6 +126,7 @@ func cmdStatus(args []string) {
 					out.Nodes = append(out.Nodes, nodeRow{n.ID, n.State})
 				}
 			}
+			out.Doors = frontDoors(ctx, cfg)
 		}
 	}
 
@@ -151,6 +164,9 @@ func cmdStatus(args []string) {
 		}
 	}
 	note(os.Stdout, "nodes: %d (%d ready) — opod node ls for each", len(out.Nodes), ready)
+	if len(out.Doors) > 0 {
+		note(os.Stdout, "%s", frontDoorsLine(out.Doors))
+	}
 	if len(out.Models) == 0 {
 		note(os.Stdout, "no models installed yet — try `opod model add llama-3.2-3b`")
 		return

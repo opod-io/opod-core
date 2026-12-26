@@ -1,0 +1,5 @@
+$ opod node sleep n_a
+--- exit 1
+--- stdout
+--- stderr
+opod: sleep n_a: POST /admin/v1/nodes/n_a/sleep: the leader answered HTTP 501: engine llamacpp has no sleep mode [not_supported]
