@@ -64,6 +64,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/opod-io/opod-core/pkg/nodeapi"
 )
 
 // EngineFlags is the parsed OPOD_ENGINE_FLAGS map; values are strings as the plan writes them.
@@ -843,31 +845,19 @@ func trtllmConfigPath(extra string) string {
 	return ""
 }
 
-// DefaultTRTLLMMaxBatch is the --max_batch_size a TensorRT-LLM worker starts
-// with when the plan pins none: the same slot count a small card's vLLM worker
-// is usually run at, stated rather than left to the engine's 2048.
-const DefaultTRTLLMMaxBatch = 64
-
 func (f EngineFlags) trtllmMaxBatch() int {
-	if n, ok := f.posInt("max_num_seqs", 1, 4096); ok {
+	if n, ok := f.posInt("max_num_seqs", 1, nodeapi.MaxPinnedSlots); ok {
 		return n
 	}
-	return DefaultTRTLLMMaxBatch
+	return nodeapi.DefaultTRTLLMSlots
 }
-
-// DefaultVLLMMaxNumSeqs is the --max-num-seqs a vLLM worker starts with when
-// the plan pins none (ADR-091): vLLM's own default on cards below 70 GiB, the
-// cards most fleets run. vLLM picks 1024 by itself on larger cards; a plan that
-// wants that says max_num_seqs: 1024. Pinned rather than left to vLLM so the
-// slot count the worker reports is the one the engine enforces.
-const DefaultVLLMMaxNumSeqs = 256
 
 // vllmMaxNumSeqs is the plan's max_num_seqs, else the default.
 func (f EngineFlags) vllmMaxNumSeqs() int {
-	if n, ok := f.posInt("max_num_seqs", 1, 4096); ok {
+	if n, ok := f.posInt("max_num_seqs", 1, nodeapi.MaxPinnedSlots); ok {
 		return n
 	}
-	return DefaultVLLMMaxNumSeqs
+	return nodeapi.DefaultVLLMSlots
 }
 
 // extraInt reads a numeric flag out of the plan's raw `extra` arguments, in

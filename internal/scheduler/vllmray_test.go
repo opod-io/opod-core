@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/opod-io/opod-core/internal/agent"
+	"github.com/opod-io/opod-core/pkg/nodeapi"
 )
 
 // A gang part is started with the budget its PLAN gave it, not with a constant.
@@ -121,7 +122,7 @@ func TestVLLMRayGangStatesItsSlots(t *testing.T) {
 		flags agent.EngineFlags
 		want  string
 	}{
-		{agent.EngineFlags{}, fmt.Sprintf("'--max-num-seqs' '%d'", agent.DefaultVLLMMaxNumSeqs)},
+		{agent.EngineFlags{}, fmt.Sprintf("'--max-num-seqs' '%d'", nodeapi.DefaultVLLMSlots)},
 		{agent.EngineFlags{"max_num_seqs": "64"}, "'--max-num-seqs' '64'"},
 		{agent.EngineFlags{"extra": "--max-num-seqs 32"}, "'--max-num-seqs' '32'"},
 	} {

@@ -3,6 +3,8 @@ package agent
 import (
 	"strings"
 	"testing"
+
+	"github.com/opod-io/opod-core/pkg/nodeapi"
 )
 
 func TestEngineFlags(t *testing.T) {
@@ -152,7 +154,7 @@ func TestVLLMMaxNumSeqsIsAlwaysOnTheLine(t *testing.T) {
 		flags, wantArg string
 		want           int
 	}{
-		{`{}`, "'--max-num-seqs' '256'", DefaultVLLMMaxNumSeqs},
+		{`{}`, "'--max-num-seqs' '256'", nodeapi.DefaultVLLMSlots},
 		{`{"max_num_seqs":32}`, "'--max-num-seqs' '32'", 32},
 		{`{"extra":"--max-num-seqs 48"}`, "'--max-num-seqs' '48'", 48},
 		{`{"extra":"--max-num-seqs=12"}`, "'--max-num-seqs=12'", 12},

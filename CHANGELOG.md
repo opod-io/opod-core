@@ -7,6 +7,10 @@ the last section.
 
 ## Unreleased
 
+- **The default request limits are shared constants, and `routing.speedRank` is gone.** `pkg/nodeapi` now carries what a
+  worker serves at once when its flags pin nothing (vLLM 256, TensorRT-LLM 64), so a manager sizes memory by the number
+  the worker launches with. The policy field `speedRank` was reserved and changed nothing; a policy that still names it
+  parses, and the field is ignored.
 - **A request that waits to retry holds no worker slot.** With `opod.num_retries` and `opod.retry_backoff_ms` a request
   kept its slot through the wait, so a few of them made other requests queue while the engine sat idle. The slot now
   goes back for the wait, and the request asks for one again, in its class, before the retry. When none comes within the

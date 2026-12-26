@@ -591,11 +591,6 @@ type PolicyRouting struct {
 	// tokens); 4 = the 4 KiB chain from before this field, byte for byte;
 	// above 1024 is read as 1024.
 	PrefixDepthKiB int `json:"prefixDepthKiB,omitempty"`
-	// SpeedRank is reserved and no leader implements it. A rank by measured
-	// decode speed was tried twice on a cluster — by expected time, then as a
-	// tie-break only — and gained nothing at any load, so it was not shipped.
-	// A policy that sets it still parses; the field changes nothing.
-	SpeedRank bool `json:"speedRank,omitempty"`
 	// CacheIsolation (feature "cache_salt") says whose requests may share a
 	// prefix cache: "team" (every key of one team shares, and teams never
 	// do — a key with no team is its own team), "key" (each key alone) or
