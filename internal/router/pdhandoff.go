@@ -31,6 +31,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -149,21 +150,21 @@ func (r *Router) prefillHandoff(ctx context.Context, model, decodeNode string, r
 	if n, err := r.store.Nodes().Get(ctx, decodeNode); err != nil || r.capsOf(n).role != "decode" {
 		return nil, "", false // a complete server was picked: nothing to hand off
 	}
-	placements, err := r.store.Placements().GetByModel(ctx, model)
+	holders, err := r.store.Placements().Holders(ctx, model)
 	if err != nil {
 		return nil, "", false // no store, no roles: nothing to split by
 	}
-	workers, nodes := r.takingRequests(ctx, model, placements)
-	workers = withoutSkipped(ctx, workers)
-	dn, ok := nodes[decodeNode]
-	if !ok {
+	workers := r.takingRequests(model, holders)
+	at := slices.IndexFunc(workers, func(w worker) bool { return w.node.ID == decodeNode })
+	if at < 0 {
 		return nil, "", false // it stopped taking requests since the pick
 	}
-	var prefill []store.Placement
+	dn := workers[at].node
+	var prefill []worker
 	failing := 0
-	for _, w := range workers {
-		if n, ok := nodes[w.NodeID]; ok && r.capsOf(n).role == "prefill" {
-			if r.pdFailing.failing(w.NodeID, decodeNode, time.Now()) {
+	for _, w := range withoutSkipped(ctx, workers) {
+		if w.caps.role == "prefill" {
+			if r.pdFailing.failing(w.node.ID, decodeNode, time.Now()) {
 				failing++
 				continue
 			}
@@ -194,12 +195,12 @@ func (r *Router) prefillHandoff(ctx context.Context, model, decodeNode string, r
 	}
 	rank := make(map[string]ranked, len(prefill))
 	for _, w := range prefill {
-		sat, sc := r.loadRank(w.NodeID)
-		rank[w.NodeID] = ranked{sat, sc}
+		sat, sc := r.loadRank(w.node.ID)
+		rank[w.node.ID] = ranked{sat, sc}
 	}
 	r.mu.RUnlock()
 	sort.SliceStable(prefill, func(i, j int) bool {
-		a, b := rank[prefill[i].NodeID], rank[prefill[j].NodeID]
+		a, b := rank[prefill[i].node.ID], rank[prefill[j].node.ID]
 		if a.saturated != b.saturated {
 			return !a.saturated
 		}
@@ -222,8 +223,8 @@ func (r *Router) prefillHandoff(ctx context.Context, model, decodeNode string, r
 		if i == prefillTries {
 			break
 		}
-		n := nodes[w.NodeID]
-		eng := r.getOrCreateRemote(n.ID, n.Address, n.WorkerToken, r.capsOf(n).engine)
+		n := w.node
+		eng := r.getOrCreateRemote(n.ID, n.Address, n.WorkerToken, w.caps.engine)
 		once, ok := eng.(engines.OneShotChatter)
 		if !ok {
 			continue

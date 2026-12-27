@@ -71,9 +71,9 @@ func TestBlockCreditsNamesTheKindOfHit(t *testing.T) {
 	r := newLoadRouter(map[string]LoadSignal{})
 	r.SetPrefixBlocks(1, chain(8), heldBy(map[string]int{"long": 8, "short": 3, "cold": 0, "loner": 5}))
 	ctx := r.withPrefixBlocks(context.Background(), engines.ChatRequest{Model: "m"})
-	peers := map[string]bool{"long": true, "short": true, "cold": true}
+	cands := []candidate{workerCandidate("long", true), workerCandidate("short", true), workerCandidate("cold", true), workerCandidate("loner", false)}
 	r.mu.RLock()
-	hits := r.blockCredits(ctx, []string{"long", "short", "cold", "loner"}, func(id string) bool { return peers[id] })
+	hits := r.blockCredits(ctx, cands, new([]blockHit))
 	r.mu.RUnlock()
 
 	want := map[string]blockHit{
@@ -86,9 +86,9 @@ func TestBlockCreditsNamesTheKindOfHit(t *testing.T) {
 		// no peer tier: its own 5 only, and "long" is not its sibling
 		"loner": {credit: 5, blocks: 5, kind: hitLocal},
 	}
-	for id, w := range want {
-		if got := hits[id]; got != w {
-			t.Errorf("%s: got %+v, want %+v", id, got, w)
+	for i, c := range cands {
+		if got, w := hits[i], want[c.key]; got != w {
+			t.Errorf("%s: got %+v, want %+v", c.key, got, w)
 		}
 	}
 
@@ -97,7 +97,7 @@ func TestBlockCreditsNamesTheKindOfHit(t *testing.T) {
 	ctx = r.withPrefixBlocks(context.Background(), engines.ChatRequest{Model: "m"})
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if hits := r.blockCredits(ctx, []string{"long"}, func(string) bool { return true }); hits != nil {
+	if hits := r.blockCredits(ctx, cands, new([]blockHit)); hits != nil {
 		t.Fatalf("block scoring off: %v, want nil", hits)
 	}
 }

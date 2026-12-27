@@ -633,7 +633,8 @@ func (s *Server) loadSignal(nodeID string) (router.LoadSignal, bool) {
 	// A pulled sample (loadpull.go) wins while it is fresh; a pulled sample
 	// gone stale ranks nothing, which is the rule biting. A worker that is not
 	// pulled keeps its heartbeat's sample and that sample's 30 s rule.
-	if smp, pulls, fresh := s.pulledLoad(nodeID, time.Now()); pulls {
+	now := time.Now()
+	if smp, pulls, fresh := s.pulledLoad(nodeID, now); pulls {
 		if !fresh {
 			return router.LoadSignal{}, false
 		}
@@ -644,7 +645,7 @@ func (s *Server) loadSignal(nodeID string) (router.LoadSignal, bool) {
 		return router.LoadSignal{}, false
 	}
 	ld := v.(nodeLoadSample)
-	if time.Since(ld.at) > loadSampleMaxAge {
+	if now.Sub(ld.at) > loadSampleMaxAge {
 		return router.LoadSignal{}, false
 	}
 	return router.LoadSignal{KVUsedPct: ld.KVUsedPct, QueueDepth: ld.QueueDepth}, true

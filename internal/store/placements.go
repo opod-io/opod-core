@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,6 +34,24 @@ func (s *sqlitePlacements) GetByModel(ctx context.Context, modelID string) ([]Pl
 	}
 	defer rows.Close()
 	return scanPlacements(rows)
+}
+
+func (s *sqlitePlacements) Holders(ctx context.Context, modelID string) ([]Holder, error) {
+	ps, err := s.GetByModel(ctx, modelID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Holder, 0, len(ps))
+	for _, p := range ps {
+		h := Holder{NodeID: p.NodeID}
+		// A row that cannot be read is a node nobody may be sent to, as one that is gone.
+		if n, err := (&sqliteNodes{db: s.db}).Get(ctx, p.NodeID); err == nil && n != nil {
+			h.node = new(atomic.Pointer[Node])
+			h.node.Store(n)
+		}
+		out = append(out, h)
+	}
+	return out, nil
 }
 
 func (s *sqlitePlacements) All(ctx context.Context) ([]Placement, error) {

@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opod-io/opod-core/internal/usage"
@@ -55,6 +56,14 @@ type gatewayFront struct {
 	seen     map[string]struct{}  // row ids already recorded
 	order    []string             // insertion order, for the bounded window
 	taken    map[string]int64     // gateway id → the last batch number recorded
+	// counted is fronts' last answer. The pick asks once per worker, so it is
+	// kept until a door is heard or the first live one goes quiet.
+	counted atomic.Pointer[frontCount]
+}
+
+type frontCount struct {
+	n     int
+	until time.Time // zero = no live door to go quiet
 }
 
 // doorLoad is one door's own load as it last reported it. The leader keeps
@@ -82,6 +91,7 @@ func (g *gatewayFront) beat(gw string, inFlight, rpm1m int64, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.lastSeen[gw] = now
+	g.counted.Store(nil)
 	g.load[gw] = doorLoad{inFlight: inFlight, rpm1m: rpm1m, at: now}
 }
 
@@ -125,6 +135,7 @@ func (g *gatewayFront) note(gw, rowID string, now time.Time) (fresh bool) {
 	defer g.mu.Unlock()
 	if gw != "" {
 		g.lastSeen[gw] = now
+		g.counted.Store(nil)
 	}
 	if rowID == "" {
 		return true // no id: the caller takes the at-least-once risk it chose
@@ -164,8 +175,24 @@ func (g *gatewayFront) doors(now time.Time) (n int, names []string) {
 // leader, which serves /v1 itself behind the same Service, plus every door
 // heard from within gatewayLiveFor. doors() counts the doors alone.
 func (g *gatewayFront) fronts(now time.Time) int {
-	_, names := g.doors(now)
-	return 1 + len(names)
+	if c := g.counted.Load(); c != nil && (c.until.IsZero() || !now.After(c.until)) {
+		return c.n
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	c := &frontCount{n: 1}
+	for _, at := range g.lastSeen {
+		quiet := at.Add(gatewayLiveFor)
+		if now.After(quiet) {
+			continue
+		}
+		c.n++
+		if c.until.IsZero() || quiet.Before(c.until) {
+			c.until = quiet
+		}
+	}
+	g.counted.Store(c)
+	return c.n
 }
 
 // seenDoors is every door the leader has EVER heard from with the age of its

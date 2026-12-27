@@ -224,6 +224,9 @@ func (s *Server) reincarnated(ctx context.Context, n store.Node, previous string
 			s.log.Warn("gang removed: its part died with the worker's previous incarnation", "model", g.Model, "gang", g.Gang, "node", n.ID)
 			s.record("shard.stale", g.Model, map[string]any{"node": n.ID, "gang": g.Gang, "reason": "worker process changed (boot id); the recorded part is gone"})
 		}
+		if len(removed) > 0 {
+			s.capacityChanged()
+		}
 	}()
 }
 
@@ -252,6 +255,9 @@ func (s *Server) reconcileShardsOn(n store.Node, why string) {
 	for _, g := range removed {
 		s.log.Warn("gang removed: a part's recorded process is not running", "model", g.Model, "gang", g.Gang, "node", n.ID, "why", why)
 		s.record("shard.stale", g.Model, map[string]any{"node": n.ID, "gang": g.Gang, "reason": why})
+	}
+	if len(removed) > 0 {
+		s.capacityChanged()
 	}
 }
 
@@ -287,6 +293,7 @@ func (s *Server) HeartbeatNode(ctx context.Context, req HeartbeatRequest, caller
 	if !s.mayActAs(caller, n.BoundKeyID) {
 		return errBoundTo(n.BoundKeyID)
 	}
+	before := s.capacityOf(ctx, req.ID)
 	// A gang part whose process is down leaves its gang's rows "ready" until
 	// something checks — the router stops sending to it (engineGoneWhy), but the
 	// heal sees a gang that is present and never forms it again, and a manager
@@ -340,8 +347,16 @@ func (s *Server) HeartbeatNode(ctx context.Context, req HeartbeatRequest, caller
 	}
 	// Whatever this heartbeat changes — a lost worker alive again, an engine
 	// reporting again, a placement now ready — held requests look again once
-	// every row below is written (admission.go).
-	defer s.capacityChanged()
+	// every row below is written (admission.go). Most change nothing, and then
+	// the pools keep their counts: with one signal per heartbeat, thousands of
+	// workers had every pool counted again hundreds of times a second.
+	defer func() {
+		if s.capacityOf(ctx, req.ID).equal(before) {
+			s.recheckWaiting()
+		} else {
+			s.capacityChanged()
+		}
+	}()
 	// A NULL loaded_models is "no report": the worker's engine did not answer
 	// it in time, so this heartbeat says the worker is alive and nothing about
 	// what it serves. The node's rows are left exactly as they are — statuses,
@@ -449,18 +464,16 @@ func (s *Server) HeartbeatNode(ctx context.Context, req HeartbeatRequest, caller
 // read 200 for a gang that did not serve (design-partner cell, 2026-11-07).
 // A failed read keeps the report whole: it proves nothing about the node.
 func (s *Server) gangPartsOn(ctx context.Context, node string) (models map[string]bool, coordinates bool) {
-	shards, err := s.store.Shards().List(ctx)
+	shards, err := s.store.Shards().GetByNode(ctx, node)
 	if err != nil {
 		return nil, false
 	}
 	for _, sh := range shards {
-		if sh.NodeID == node {
-			if models == nil {
-				models = map[string]bool{}
-			}
-			models[sh.ModelID] = true
-			coordinates = coordinates || sh.Role == "coordinator"
+		if models == nil {
+			models = map[string]bool{}
 		}
+		models[sh.ModelID] = true
+		coordinates = coordinates || sh.Role == "coordinator"
 	}
 	return models, coordinates
 }
@@ -536,6 +549,7 @@ func (s *Server) removeNode(ctx context.Context, id, event string, data map[stri
 // and simply repopulates.
 func (s *Server) forgetNode(ctx context.Context, id string) {
 	s.nodeLoad.Delete(id)
+	s.pull.forget(id)
 	s.noteSlots(id, 0)
 	s.prefix.forget(id)
 	s.nodeEngine.Delete(id)

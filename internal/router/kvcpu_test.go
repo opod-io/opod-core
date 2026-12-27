@@ -54,16 +54,17 @@ func TestBlockCreditsCountsTheCPUTierBeyondTheCard(t *testing.T) {
 	r.SetPrefixBlockCPU(heldBy(map[string]int{"card": 8, "both": 8, "cpu": 8}))
 	ctx := r.withPrefixBlocks(context.Background(), engines.ChatRequest{Model: "m"})
 	r.mu.RLock()
-	hits := r.blockCredits(ctx, []string{"card", "both", "cpu"}, func(string) bool { return false })
+	cands := []candidate{workerCandidate("card", false), workerCandidate("both", false), workerCandidate("cpu", false)}
+	hits := r.blockCredits(ctx, cands, new([]blockHit))
 	r.mu.RUnlock()
 	want := map[string]blockHit{
 		"card": {credit: 8, blocks: 8, kind: hitLocal},
 		"both": {credit: 3 + 5*cpuBlockShare, blocks: 3, cpu: 5, kind: hitLocal},
 		"cpu":  {credit: 8 * cpuBlockShare, cpu: 8, kind: hitCPU},
 	}
-	for id, w := range want {
-		if got := hits[id]; got != w {
-			t.Errorf("%s: %+v, want %+v", id, got, w)
+	for i, c := range cands {
+		if got, w := hits[i], want[c.key]; got != w {
+			t.Errorf("%s: %+v, want %+v", c.key, got, w)
 		}
 	}
 }

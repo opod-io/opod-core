@@ -50,6 +50,12 @@ const (
 	// the transport batched the chunks, not decode speed, and two workers
 	// whose chunks arrive together would compare as noise ÷ noise.
 	slowGapFloor = 2 * time.Millisecond
+	// slowJudgeEvery is how often a model with more than slowJudgeAlways
+	// workers is judged. A judgement reads every worker's window, under the
+	// router's lock; after every answer, thousands of workers would spend more
+	// on it than on routing.
+	slowJudgeEvery  = 100 * time.Millisecond
+	slowJudgeAlways = 64
 )
 
 // Slow metric names, in /loadz and the worker.slow event.
@@ -89,29 +95,37 @@ type slowRing struct {
 	data [slowWindow]slowSample
 	n    int // written so far, capped at slowWindow
 	head int
+	// med is the median of the full window and oldest its oldest sample. No
+	// judgement needs either before the window is full, and both hold until the
+	// next push.
+	med    float64
+	oldest time.Time
 }
 
 func (r *slowRing) push(v float64, at time.Time) {
 	r.data[r.head] = slowSample{v, at}
 	r.head = (r.head + 1) % slowWindow
-	r.n = min(r.n+1, slowWindow)
-}
-
-// median of the samples newer than cut; ok = false with fewer than
-// slowWindow of them.
-func (r *slowRing) median(cut time.Time) (float64, bool) {
+	if r.n = min(r.n+1, slowWindow); r.n < slowWindow {
+		return
+	}
 	var xs [slowWindow]float64
-	k := 0
-	for i := 0; i < r.n; i++ {
-		if s := r.data[i]; s.at.After(cut) {
-			xs[k] = s.v
-			k++
+	r.oldest = at
+	for i, d := range r.data {
+		xs[i] = d.v
+		if d.at.Before(r.oldest) {
+			r.oldest = d.at
 		}
 	}
-	if k < slowWindow {
+	r.med = medianOf(xs[:])
+}
+
+// median of the window; ok = false with fewer than slowWindow samples newer
+// than cut.
+func (r *slowRing) median(cut time.Time) (float64, bool) {
+	if r.n < slowWindow || !r.oldest.After(cut) {
 		return 0, false
 	}
-	return medianOf(xs[:k]), true
+	return r.med, true
 }
 
 func (r *slowRing) fresh(cut time.Time) bool {
@@ -125,11 +139,30 @@ func (r *slowRing) fresh(cut time.Time) bool {
 
 func medianOf(xs []float64) float64 {
 	sort.Float64s(xs)
-	n := len(xs)
+	return medianAt(len(xs), func(i int) float64 { return xs[i] })
+}
+
+// medianAt is the median of n sorted values.
+func medianAt(n int, at func(int) float64) float64 {
 	if n%2 == 1 {
-		return xs[n/2]
+		return at(n / 2)
 	}
-	return (xs[n/2-1] + xs[n/2]) / 2
+	return (at(n/2-1) + at(n/2)) / 2
+}
+
+// siblingsMedian is the median of sorted without one value equal to own; ok =
+// false when nothing is left.
+func siblingsMedian(sorted []float64, own float64) (float64, bool) {
+	if len(sorted) < 2 {
+		return 0, false
+	}
+	skip := sort.SearchFloat64s(sorted, own)
+	return medianAt(len(sorted)-1, func(i int) float64 {
+		if i >= skip {
+			i++
+		}
+		return sorted[i]
+	}), true
 }
 
 type slowWindows struct{ ttft, gap slowRing }
@@ -144,7 +177,14 @@ type slowTracker struct {
 	factor  float64 // routing.slowFactor; 0 = off
 	windows map[slowKey]*slowWindows
 	slow    map[slowKey]slowVerdict // the workers ranked down now
+	judged  map[string]slowJudged   // model → its last judgement
 	hook    func(SlowChange)
+}
+
+// slowJudged is when a model was judged last, and how many workers it had.
+type slowJudged struct {
+	at      time.Time
+	workers int
 }
 
 // SetSlowFactor applies routing.slowFactor. f ≤ 0 turns the judgement off:
@@ -162,7 +202,7 @@ func (r *Router) SetSlowFactor(f float64) {
 		for k, v := range t.slow {
 			cleared = append(cleared, SlowChange{Model: k.model, Key: k.key, Factor: v.factor, Metric: v.metric})
 		}
-		t.windows, t.slow = nil, nil
+		t.windows, t.slow, t.judged = nil, nil, nil
 	}
 	hook := t.hook
 	r.mu.Unlock()
@@ -222,7 +262,7 @@ func (r *Router) slowPenaltyLocked(model, key string) float64 {
 // sample), and the mean gap between its text events (0 = none). It then
 // judges the model's workers again. Off with routing.slowFactor 0.
 func (r *Router) noteServed(model, key string, ttft time.Duration, tokens int, gap time.Duration, now time.Time) {
-	if model == "" || key == "" {
+	if model == "" || key == "" || r.SlowFactor() <= 0 {
 		return
 	}
 	r.mu.Lock()
@@ -234,6 +274,7 @@ func (r *Router) noteServed(model, key string, ttft time.Duration, tokens int, g
 	if t.windows == nil {
 		t.windows = make(map[slowKey]*slowWindows)
 		t.slow = make(map[slowKey]slowVerdict)
+		t.judged = make(map[string]slowJudged)
 	}
 	k := slowKey{model, key}
 	w := t.windows[k]
@@ -247,7 +288,10 @@ func (r *Router) noteServed(model, key string, ttft time.Duration, tokens int, g
 	if gap > 0 {
 		w.gap.push(float64(max(gap, slowGapFloor)), now)
 	}
-	changes := t.judgeLocked(model, now)
+	var changes []SlowChange
+	if last := t.judged[model]; last.workers <= slowJudgeAlways || now.Sub(last.at) >= slowJudgeEvery {
+		changes = t.judgeLocked(model, now)
+	}
 	hook := t.hook
 	r.mu.Unlock()
 	notifySlow(hook, changes)
@@ -262,6 +306,7 @@ func (t *slowTracker) judgeLocked(model string, now time.Time) []SlowChange {
 		hasTTFT, hasG bool
 	}
 	all := map[string]meds{}
+	var ttfts, gaps []float64 // every worker's, sorted: a worker's siblings are all but its own
 	for k, w := range t.windows {
 		if k.model != model {
 			continue
@@ -274,37 +319,34 @@ func (t *slowTracker) judgeLocked(model string, now time.Time) []SlowChange {
 		m.ttft, m.hasTTFT = w.ttft.median(cut)
 		m.gap, m.hasG = w.gap.median(cut)
 		all[k.key] = m
+		if m.hasTTFT {
+			ttfts = append(ttfts, m.ttft)
+		}
+		if m.hasG {
+			gaps = append(gaps, m.gap)
+		}
 	}
+	sort.Float64s(ttfts)
+	sort.Float64s(gaps)
+	t.judged[model] = slowJudged{now, len(all)}
 	var changes []SlowChange
-	judge := func(key string, m meds) (slowVerdict, bool) {
-		var sibT, sibG []float64
-		for other, o := range all {
-			if other == key {
-				continue
-			}
-			if o.hasTTFT {
-				sibT = append(sibT, o.ttft)
-			}
-			if o.hasG {
-				sibG = append(sibG, o.gap)
-			}
-		}
+	judge := func(m meds) (slowVerdict, bool) {
 		best := slowVerdict{}
-		if m.hasTTFT && len(sibT) > 0 {
-			if s := medianOf(sibT); s > 0 && m.ttft/s > best.factor {
-				best = slowVerdict{m.ttft / s, SlowMetricTTFT}
+		if m.hasTTFT {
+			if sib, ok := siblingsMedian(ttfts, m.ttft); ok && sib > 0 && m.ttft/sib > best.factor {
+				best = slowVerdict{m.ttft / sib, SlowMetricTTFT}
 			}
 		}
-		if m.hasG && len(sibG) > 0 {
-			if s := medianOf(sibG); s > 0 && m.gap/s > best.factor {
-				best = slowVerdict{m.gap / s, SlowMetricGap}
+		if m.hasG {
+			if sib, ok := siblingsMedian(gaps, m.gap); ok && sib > 0 && m.gap/sib > best.factor {
+				best = slowVerdict{m.gap / sib, SlowMetricGap}
 			}
 		}
 		return best, best.factor > t.factor
 	}
 	for key, m := range all {
 		k := slowKey{model, key}
-		v, slow := judge(key, m)
+		v, slow := judge(m)
 		was, wasSlow := t.slow[k]
 		switch {
 		case slow:

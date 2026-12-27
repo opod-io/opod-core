@@ -127,6 +127,9 @@ type capView struct {
 	// router.GangKey) whose slots this view counts, governed or not. A request
 	// in flight on a key outside it is stranded (pool.stranded).
 	holders map[string]bool
+	// rank and fronts are the door share the slots were counted for
+	// (frontPosition): a door that goes quiet announces nothing.
+	rank, fronts int
 }
 
 func (c capView) servable() bool { return c.reason == "" }
@@ -346,19 +349,20 @@ func (p *pool) setCap(c capView, cfg *classConfig, a *admissionState) {
 }
 
 // capacityFor is model's capacity, recomputed when the generation moved or the
-// cached view is older than capacityTTL. The computation reads the store and
+// cached view is older than capacityTTL or was made for another door share. The computation reads the store and
 // runs outside the gate's lock.
 func (s *Server) capacityFor(ctx context.Context, model string) capView {
 	g := &s.admission.gate
 	gen := g.gen.Load()
+	rank, fronts := s.frontPosition()
 	g.mu.Lock()
 	cur := g.pool(model).cap
 	g.mu.Unlock()
-	if !cur.at.IsZero() && cur.gen == gen && time.Since(cur.at) < capacityTTL {
+	if !cur.at.IsZero() && cur.gen == gen && cur.rank == rank && cur.fronts == fronts && time.Since(cur.at) < capacityTTL {
 		return cur
 	}
 	c := s.computeCapacity(ctx, model)
-	c.gen, c.at = gen, time.Now()
+	c.gen, c.at, c.rank, c.fronts = gen, time.Now(), rank, fronts
 	g.mu.Lock()
 	p := g.pool(model)
 	p.setCap(c, s.admission.config(), &s.admission)
@@ -587,7 +591,7 @@ func (s *Server) admissionCap(ctx context.Context, model string) (int, bool) {
 
 // capacityChanged tells the gate that who-can-serve may have changed, in
 // EITHER direction: every write that adds or removes a worker, a placement or
-// a gang calls it (a heartbeat, a registration, a drain or undrain, a resume,
+// a gang calls it (a heartbeat that changed one, a registration, a drain or undrain, a resume,
 // a model load, unload, move or delete, a gang created or removed, a node
 // removed). A reduction matters as much as a gain: a pool that kept admitting
 // against a drained worker would send the request to a router with no worker
@@ -596,8 +600,16 @@ func (s *Server) admissionCap(ctx context.Context, model string) (int, bool) {
 // that have requests waiting, granting what the change freed. capacityTTL
 // bounds what no write announces: liveness lapsing by the clock.
 func (s *Server) capacityChanged() {
+	s.admission.gate.gen.Add(1)
+	s.recheckWaiting()
+}
+
+// recheckWaiting re-reads the pools that have requests waiting: at once after
+// capacityChanged, else each pool at most once per capacityTTL. Every heartbeat
+// calls it, so what no write announces (a door that went quiet leaves its share
+// of the slots) reaches a request that waits while no other arrives.
+func (s *Server) recheckWaiting() {
 	g := &s.admission.gate
-	g.gen.Add(1)
 	g.mu.Lock()
 	var waiting []string
 	for m, p := range g.pools {

@@ -56,16 +56,13 @@ func TestAWorkerAtThreeTimesItsSiblingsTTFTIsRankedDownThenCleared(t *testing.T)
 	}
 
 	// It ranks behind its sibling at equal load — never saturated by it.
-	order, _ := r.rankCandidates(context.Background(), "m",
-		[]candidate{workerCandidate("slow", false), workerCandidate("fast", false)}, nil)
-	if order[0].key != "fast" {
-		t.Fatalf("order %v, want the fast worker first", keysOf(order))
+	cands := []candidate{workerCandidate("slow", false), workerCandidate("fast", false)}
+	if got := bestOf(r, context.Background(), cands); got != "fast" {
+		t.Fatalf("picked %s, want the fast worker first", got)
 	}
 	r.inflight["fast"] = 4 // busier by more than the factor: the slow worker serves
-	order, _ = r.rankCandidates(context.Background(), "m",
-		[]candidate{workerCandidate("slow", false), workerCandidate("fast", false)}, nil)
-	if order[0].key != "slow" {
-		t.Fatalf("order %v, want the slow worker once its sibling is busier by more than its factor", keysOf(order))
+	if got := bestOf(r, context.Background(), cands); got != "slow" {
+		t.Fatalf("picked %s, want the slow worker once its sibling is busier by more than its factor", got)
 	}
 
 	for i := 0; i < slowWindow; i++ {

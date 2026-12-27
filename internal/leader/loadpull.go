@@ -40,11 +40,16 @@ const (
 	// older core, or an engine that reports no load) is left on its heartbeat
 	// sample before it is asked again — it may have been upgraded.
 	loadPullRetryUnsupported = time.Minute
+	// A fleet larger than loadPullTogether is asked in up to loadPullParts
+	// parts spread over the interval: thousands of calls started at one moment
+	// held up the requests beside them.
+	loadPullTogether = 32
+	loadPullParts    = 20
 )
 
 // loadPuller holds the pulled samples and what each worker can answer.
 type loadPuller struct {
-	mu          sync.Mutex
+	mu          sync.RWMutex
 	samples     map[string]nodeLoadSample // node id → last pulled sample, stamped when the engine was scraped
 	unsupported map[string]time.Time      // node id → when it answered 404/501
 	inflight    map[string]bool           // node id → a pull is in flight (one per worker at a time)
@@ -71,29 +76,34 @@ func (s *Server) loadRefresh() time.Duration {
 func (s *Server) StartLoadPuller(ctx context.Context) {
 	go func() {
 		for {
-			d := s.loadRefresh()
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(d):
-			}
 			nodes, err := s.store.Nodes().List(ctx)
 			if err != nil {
-				continue
+				nodes = nil // asked again after the interval
 			}
-			now, maxAge := time.Now(), s.heartbeatMaxAge()
-			for i := range nodes {
-				n := nodes[i]
-				if n.ID == "local" || n.Address == "" || !n.TakesNewWork(maxAge, now) {
-					continue
+			parts := min(loadPullParts, 1+len(nodes)/loadPullTogether)
+			for i := range parts {
+				d := s.loadRefresh()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(d / time.Duration(parts)):
 				}
-				if !s.pull.begin(n.ID, now) {
-					continue
-				}
-				go s.pullLoad(ctx, &n, d)
+				s.pullFrom(ctx, nodes[i*len(nodes)/parts:(i+1)*len(nodes)/parts], d)
 			}
 		}
 	}()
+}
+
+// pullFrom starts a pull of each of nodes that takes requests.
+func (s *Server) pullFrom(ctx context.Context, nodes []store.Node, interval time.Duration) {
+	now, maxAge := time.Now(), s.heartbeatMaxAge()
+	for i := range nodes {
+		n := &nodes[i]
+		if n.ID == "local" || n.Address == "" || !n.TakesNewWork(maxAge, now) || !s.pull.begin(n.ID, now) {
+			continue
+		}
+		go s.pullLoad(ctx, n, interval)
+	}
 }
 
 // begin reserves a pull of node, and reports false when one is in flight or
@@ -109,6 +119,14 @@ func (p *loadPuller) begin(node string, now time.Time) bool {
 	}
 	p.inflight[node] = true
 	return true
+}
+
+// forget drops what is held for a node that is gone.
+func (p *loadPuller) forget(node string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.samples, node)
+	delete(p.unsupported, node)
 }
 
 func (s *Server) pullLoad(ctx context.Context, n *store.Node, interval time.Duration) {
@@ -172,8 +190,8 @@ func (s *Server) fetchLoad(ctx context.Context, n *store.Node, interval time.Dur
 // is too old to rank on.
 func (s *Server) pulledLoad(node string, now time.Time) (ld nodeLoadSample, pulls, ok bool) {
 	p := s.pull
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	smp, has := p.samples[node]
 	if !has {
 		return nodeLoadSample{}, false, false

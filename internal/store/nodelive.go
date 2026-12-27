@@ -44,7 +44,7 @@ const NodeStateEngineSilent = "engine-silent"
 // gets — by then a dozen probes in a row went unanswered. bound <= 0 =
 // DefaultHeartbeatMaxAge: unlike heartbeat age this rule has no off switch,
 // because a heartbeating worker never turns "lost" on its own.
-func (n Node) EngineSilent(bound time.Duration, now time.Time) bool {
+func (n *Node) EngineSilent(bound time.Duration, now time.Time) bool {
 	if n.EngineSilentSince.IsZero() {
 		return false
 	}
@@ -57,7 +57,7 @@ func (n Node) EngineSilent(bound time.Duration, now time.Time) bool {
 // Alive reports whether the node heartbeated within maxAge. The leader's own
 // "local" row never heartbeats and is always alive; maxAge <= 0 means the
 // caller applies no age rule.
-func (n Node) Alive(maxAge time.Duration, now time.Time) bool {
+func (n *Node) Alive(maxAge time.Duration, now time.Time) bool {
 	if n.ID == "local" || maxAge <= 0 {
 		return true
 	}
@@ -68,7 +68,7 @@ func (n Node) Alive(maxAge time.Duration, now time.Time) bool {
 // shard part — else the reason, fit for a message. A node takes new work
 // when an operator has not drained it, its state is a serving one, it is
 // alive, and its engine has not been silent past the same bound.
-func (n Node) WhyNoNewWork(maxAge time.Duration, now time.Time) string {
+func (n *Node) WhyNoNewWork(maxAge time.Duration, now time.Time) string {
 	switch n.State {
 	case NodeStateReady, NodeStateJoining, "":
 	default: // draining, or a state this version does not serve from
@@ -101,7 +101,7 @@ func (n Node) WhyNoNewWork(maxAge time.Duration, now time.Time) string {
 // is the defect; a part is judged on whether its WORKER is there, which is what
 // a gang actually needs from it. The head keeps the full rule — that one really
 // must serve.
-func (n Node) WhyNoPartWork(maxAge time.Duration, now time.Time) string {
+func (n *Node) WhyNoPartWork(maxAge time.Duration, now time.Time) string {
 	switch n.State {
 	case NodeStateReady, NodeStateJoining, "":
 	default: // draining, or a state this version does not serve from
@@ -114,19 +114,19 @@ func (n Node) WhyNoPartWork(maxAge time.Duration, now time.Time) string {
 }
 
 // TakesPartWork is WhyNoPartWork as a yes or no.
-func (n Node) TakesPartWork(maxAge time.Duration, now time.Time) bool {
+func (n *Node) TakesPartWork(maxAge time.Duration, now time.Time) bool {
 	return n.WhyNoPartWork(maxAge, now) == ""
 }
 
 // TakesNewWork is WhyNoNewWork as a yes or no.
-func (n Node) TakesNewWork(maxAge time.Duration, now time.Time) bool {
+func (n *Node) TakesNewWork(maxAge time.Duration, now time.Time) bool {
 	return n.WhyNoNewWork(maxAge, now) == ""
 }
 
 // LiveState is the state to show and act on: the stored one, except that a
 // node believed ready (or still joining) whose heartbeats stopped is lost.
 // Draining is kept as written — an operator's word outlives a silent node.
-func (n Node) LiveState(maxAge time.Duration, now time.Time) string {
+func (n *Node) LiveState(maxAge time.Duration, now time.Time) string {
 	if !n.Alive(maxAge, now) {
 		return StateWhenSilent(n.State)
 	}

@@ -55,42 +55,51 @@ func (r *Router) markSent(ctx context.Context, key string) {
 	r.sentNext = (r.sentNext + 1) % sentMarksMax
 }
 
-// sentLeadingLocked is the longest run of hashes, from the chain's start,
-// that a mark younger than sentMarkTTL sent to key. It reads the newest marks
-// first and stops at the first one too old. Caller holds r.mu.
-func (r *Router) sentLeadingLocked(key string, hashes []string, now time.Time) int {
-	best := 0
+// sentLeadingLocked is, per candidate key, the longest run of hashes, from the
+// chain's start, that a mark younger than sentMarkTTL sent there. It reads the
+// newest marks first and stops at the first one too old: one walk for the
+// whole pick, not one per candidate. Caller holds r.mu.
+func (r *Router) sentLeadingLocked(hashes []string, now time.Time) map[string]int {
+	if len(hashes) == 0 {
+		return nil
+	}
+	var best map[string]int
 	n := len(r.sentMarks)
 	for i := 1; i <= n; i++ {
 		m := &r.sentMarks[(r.sentNext-i+n)%n]
 		if now.Sub(m.at) > sentMarkTTL {
 			break
 		}
-		if m.key != key {
+		if len(m.hashes) == 0 || m.hashes[0] != hashes[0] {
 			continue
 		}
-		k := 0
-		for k < len(hashes) && k < len(m.hashes) && hashes[k] == m.hashes[k] {
-			k++
+		k := min(len(hashes), len(m.hashes))
+		if &m.hashes[0] != &hashes[0] { // else one cached chain: the same up to the shorter
+			most := k
+			for k = 1; k < most && hashes[k] == m.hashes[k]; {
+				k++
+			}
 		}
-		best = max(best, k)
+		if best == nil {
+			best = map[string]int{}
+		}
+		best[m.key] = max(best[m.key], k)
 	}
 	return best
 }
 
-// withSentLocked raises a candidate's block hit to what this router just sent
-// it, when that is more than its engine reported: the further blocks are
-// counted as its own, and taken off what its CPU tier or a peer was credited
-// with beyond the card. Caller holds r.mu.
-func (r *Router) withSentLocked(h blockHit, key string, hashes []string, now time.Time) blockHit {
-	m := r.sentLeadingLocked(key, hashes, now)
-	if m <= h.blocks {
+// withSentLocked raises a candidate's block hit to the sent blocks this router
+// just sent it, when that is more than its engine reported: the further blocks
+// are counted as its own, and taken off what its CPU tier or a peer was
+// credited with beyond the card. Caller holds r.mu.
+func (r *Router) withSentLocked(h blockHit, sent int) blockHit {
+	if sent <= h.blocks {
 		return h
 	}
-	extra := m - h.blocks
+	extra := sent - h.blocks
 	h.cpu = max(0, h.cpu-extra)
 	h.peer = max(0, h.peer-extra)
-	h.blocks = m
+	h.blocks = sent
 	h.credit = r.blockWeight * (float64(h.blocks) + cpuBlockShare*float64(h.cpu) + peerBlockShare*float64(h.peer))
 	h.kind = hitLocal
 	return h

@@ -7,11 +7,20 @@ the last section.
 
 ## Unreleased
 
-- **A leader with many workers carries far more requests (T28.22).** A managed leader and a front door (`OPOD_MANAGED=1`)
-  keep API keys, workers, placements and gang parts in plain memory tables. They were read from an in-memory SQLite database,
-  one statement per worker per request, over one connection. Chats per second through one leader on an 8-core laptop, with the
-  client and the fake workers on it too: 64 workers 311 → 7,700, 500 workers 30 → 2,200, 2,000 workers 7 → 440. A leader
-  whose store is a file is unchanged. `go test ./internal/leader -run '^$' -bench LeaderRequests` measures it.
+- **A leader with many workers carries far more requests (T28.22, T28.23).** A managed leader and a front door
+  (`OPOD_MANAGED=1`) keep API keys, workers, placements and gang parts in plain memory tables; they were read from an in-memory
+  SQLite database, one statement per worker per request, over one connection. A pick walks one shared list of the model's
+  workers instead of copying every row, and the slots of a model are counted again only when a worker changes, not at every
+  heartbeat. Chats per second through one leader on a 16-thread host, with the client and the fake workers on it too: 64
+  workers 106 → 15,400, 500 workers 14 → 8,200, 2,000 workers 3 → 3,000; with 24 KiB prompts and every routing signal on, 97 →
+  5,000, 13 → 3,200 and 3 → 1,370. A leader whose store is a file keeps its store in SQLite and gets the rest. The figures
+  include the load pull. `go test ./internal/leader -run '^$' -bench LeaderRequests` measures it.
+- **The load pull keeps its connections.** Every router asks each worker for its load twice a second, over a client that kept
+  100 connections in all: past 100 workers nearly every pull opened a new one. It now keeps one per worker, spreads a large
+  fleet's pulls over the interval, and drops the sample of a worker that was removed.
+- **The slow-worker check no longer grows with the square of the fleet.** With `routing.slowFactor` set, every answer compared
+  every worker with every other. It now reads one sorted list, and a model with more than 64 workers is judged every 100 ms.
+- **Many live conversations no longer slow the leader.** Past 4,096 session pins, every answer walked all of them.
 - **The leader reuses its connections to a worker.** It kept two, so with more requests in flight to one worker nearly every
   request opened a new connection, and a busy leader could run out of local ports. It now keeps up to 1,024 per worker, and
   still closes one after 2 s without use.

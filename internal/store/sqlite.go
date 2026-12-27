@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -152,7 +153,7 @@ const (
 // Draining reports whether an operator took the node out of rotation: it
 // keeps its in-flight work and receives nothing new — no request, no shard
 // part — until it is undrained.
-func (n Node) Draining() bool { return n.State == NodeStateDraining }
+func (n *Node) Draining() bool { return n.State == NodeStateDraining }
 
 type NodeStore interface {
 	Upsert(ctx context.Context, n Node) error
@@ -184,8 +185,25 @@ type Placement struct {
 	Cold bool
 }
 
+// Holder is one node with a ready placement of a model, as a pick reads it.
+type Holder struct {
+	NodeID string
+	node   *atomic.Pointer[Node]
+}
+
+// Node is the node's row now, nil when there is none. It is SHARED: read only.
+func (h Holder) Node() *Node {
+	if h.node == nil {
+		return nil
+	}
+	return h.node.Load()
+}
+
 type PlacementStore interface {
 	Upsert(ctx context.Context, p Placement) error
+	// Holders is GetByModel with each row's node, for a caller that walks every
+	// worker of a model on every request. The slice is shared: read only.
+	Holders(ctx context.Context, modelID string) ([]Holder, error)
 	GetByModel(ctx context.Context, modelID string) ([]Placement, error)
 	GetByNode(ctx context.Context, nodeID string) ([]Placement, error)
 	// All returns every placement row, whatever its status: one read for a
@@ -296,6 +314,8 @@ type ShardStore interface {
 	GetByModel(ctx context.Context, modelID string) ([]Shard, error)
 	// GetByGang returns one gang's parts. "" means DefaultGangID.
 	GetByGang(ctx context.Context, modelID, gangID string) ([]Shard, error)
+	// GetByNode returns every part placed on a node, in no promised order.
+	GetByNode(ctx context.Context, nodeID string) ([]Shard, error)
 	// GangsOf lists the model's gang ids, oldest gang first.
 	GangsOf(ctx context.Context, modelID string) ([]string, error)
 	UpdateStatus(ctx context.Context, id, status string) error

@@ -25,6 +25,9 @@ type nodeCaps struct {
 	engine string
 }
 
+// noCaps is what a node that registered no capabilities has.
+var noCaps = &nodeCaps{}
+
 // capsOf returns a node's parsed capabilities, parsing the blob only when it
 // is one this router has not seen for that node. Before this, roleOf and
 // revisionOf each json.Unmarshal'd the whole hardware_json and each ran twice
@@ -33,9 +36,9 @@ type nodeCaps struct {
 // for 8 workers, comparable to every SQLite query on the request path put
 // together (PLAN T15.6). In-memory only: the pair is derived from a column the
 // store already holds, and InvalidateNode drops it with the node.
-func (r *Router) capsOf(n *store.Node) nodeCaps {
+func (r *Router) capsOf(n *store.Node) *nodeCaps {
 	if n == nil || n.HardwareJSON == "" {
-		return nodeCaps{}
+		return noCaps
 	}
 	r.mu.RLock()
 	c, ok := r.caps[n.ID]
@@ -43,10 +46,10 @@ func (r *Router) capsOf(n *store.Node) nodeCaps {
 	if ok && c.raw == n.HardwareJSON {
 		return c
 	}
-	c = nodeCaps{raw: n.HardwareJSON, role: roleOf(n), revision: revisionOf(n), kvPeer: kvTierOf(n) == KVTierPeer, engine: engineOf(n)}
+	c = &nodeCaps{raw: n.HardwareJSON, role: roleOf(n), revision: revisionOf(n), kvPeer: kvTierOf(n) == KVTierPeer, engine: engineOf(n)}
 	r.mu.Lock()
 	if r.caps == nil {
-		r.caps = map[string]nodeCaps{}
+		r.caps = map[string]*nodeCaps{}
 	}
 	r.caps[n.ID] = c
 	r.mu.Unlock()

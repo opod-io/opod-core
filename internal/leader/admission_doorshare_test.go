@@ -86,6 +86,7 @@ func TestALeaderAdmitsItsShareAndGrowsWhenADoorLeaves(t *testing.T) {
 	// The door stops pushing: it leaves the count by the clock.
 	srv.gateways.mu.Lock()
 	srv.gateways.lastSeen["door-1"] = time.Now().Add(-gatewayLiveFor - time.Second)
+	srv.gateways.counted.Store(nil) // as the clock would: the count ends when the first live door goes quiet
 	srv.gateways.mu.Unlock()
 	beat(t, srv, "w1", 8)
 	select {

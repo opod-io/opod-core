@@ -136,8 +136,11 @@ func prefixBlocksFrom(ctx context.Context) []string {
 // request, and how many blocks that was, with no sibling to fetch from: the
 // local half of blockCredits. Caller holds r.mu (read).
 func (r *Router) blockCredit(ctx context.Context, nodeID string) (credit float64, blocks int) {
-	h := r.blockCredits(ctx, []string{nodeID}, func(string) bool { return false })[nodeID]
-	return h.credit, h.blocks
+	hits := r.blockCredits(ctx, []candidate{workerCandidate(nodeID, false)}, new([]blockHit))
+	if hits == nil {
+		return 0, 0
+	}
+	return hits[0].credit, hits[0].blocks
 }
 
 // blockHit is one candidate's credit against the request's block chain, and
@@ -153,9 +156,9 @@ type blockHit struct {
 // blockCredits scores every candidate against the request's chain, with the
 // peer view: a candidate that states a peer tier is credited, beyond its own
 // blocks, for the further leading blocks the best OTHER peer candidate holds.
-// Caller holds r.mu (read). nil when block scoring is off or the request has
-// no chain — every lookup then reads the zero hit, which is today's score.
-func (r *Router) blockCredits(ctx context.Context, ids []string, peer func(id string) bool) map[string]blockHit {
+// One hit per candidate, in their order, written in buf. Caller holds r.mu (read). nil when
+// block scoring is off or the request has no chain.
+func (r *Router) blockCredits(ctx context.Context, cands []candidate, buf *[]blockHit) []blockHit {
 	if r.blockWeight <= 0 || r.blockHeld == nil {
 		return nil
 	}
@@ -163,32 +166,36 @@ func (r *Router) blockCredits(ctx context.Context, ids []string, peer func(id st
 	if len(hashes) == 0 {
 		return nil
 	}
-	out := make(map[string]blockHit, len(ids))
+	*buf = sized(*buf, len(cands))
+	out := *buf
 	// The two longest chains among peer candidates: a candidate's best
 	// sibling is the first unless that is itself.
 	var best, second int
-	bestID := ""
-	for _, id := range ids {
-		n := r.blockHeld(id, hashes)
-		h := blockHit{blocks: n}
-		if r.blockHeldCPU != nil {
-			h.cpu = max(0, r.blockHeldCPU(id, hashes)-n)
+	bestAt := -1
+	for i, c := range cands {
+		if c.blocks == "" {
+			continue
 		}
-		out[id] = h
-		if !peer(id) {
+		n := r.blockHeld(c.blocks, hashes)
+		out[i].blocks = n
+		if r.blockHeldCPU != nil {
+			out[i].cpu = max(0, r.blockHeldCPU(c.blocks, hashes)-n)
+		}
+		if !c.peer {
 			continue
 		}
 		switch {
 		case n > best:
-			second, best, bestID = best, n, id
+			second, best, bestAt = best, n, i
 		case n > second:
 			second = n
 		}
 	}
-	for id, h := range out {
-		if peer(id) {
+	for i, c := range cands {
+		h := &out[i]
+		if c.peer && c.blocks != "" {
 			sib := best
-			if id == bestID {
+			if i == bestAt {
 				sib = second
 			}
 			h.peer = max(0, sib-h.blocks)
@@ -202,7 +209,6 @@ func (r *Router) blockCredits(ctx context.Context, ids []string, peer func(id st
 		case h.peer > 0:
 			h.kind = hitPeer
 		}
-		out[id] = h
 	}
 	return out
 }

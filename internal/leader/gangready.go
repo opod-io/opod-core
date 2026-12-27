@@ -74,6 +74,7 @@ func (s *Server) promoteAnsweringCoordinators(ctx context.Context) {
 			continue
 		}
 		if moved {
+			s.capacityChanged()
 			s.log.Info("gang coordinator answers: ready",
 				"model", sh.ModelID, "gang", sh.Gang(), "coordinator", sh.Address,
 				"loading_for", time.Since(sh.CreatedAt).Round(time.Second))

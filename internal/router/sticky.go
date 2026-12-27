@@ -60,13 +60,17 @@ func (r *Router) rememberSticky(ctx context.Context, model, nodeID string) {
 	r.stickyInserts++
 	// Opportunistic sweep: stickyPick only deletes the entry it looked
 	// up, so pins for users who never return would accumulate forever.
-	if r.stickyInserts%stickySweepEvery == 0 || len(r.stickiness) > stickySweepThreshold {
+	// Past the threshold it is due when the map has doubled since the last one:
+	// at every insert, a leader with more live conversations than that walked
+	// all of them on every answer.
+	if r.stickyInserts%stickySweepEvery == 0 || len(r.stickiness) > max(stickySweepThreshold, 2*r.stickyKept) {
 		now := time.Now()
 		for k, e := range r.stickiness {
 			if now.After(e.ExpiresAt) {
 				delete(r.stickiness, k)
 			}
 		}
+		r.stickyKept = len(r.stickiness)
 	}
 	r.mu.Unlock()
 }

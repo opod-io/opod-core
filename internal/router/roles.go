@@ -12,6 +12,7 @@ package router
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/opod-io/opod-core/internal/store"
 )
@@ -31,21 +32,14 @@ func roleOf(n *store.Node) string {
 }
 
 // decodeOnly drops prefill halves from the candidates when a decode half is
-// among them; roles come from the node rows the caller supplies.
-func decodeOnly(workers []store.Placement, role func(nodeID string) string) []store.Placement {
-	hasDecode := false
-	for _, w := range workers {
-		if role(w.NodeID) == "decode" {
-			hasDecode = true
-			break
-		}
-	}
-	if !hasDecode {
+// among them.
+func decodeOnly(workers []worker) []worker {
+	if !slices.ContainsFunc(workers, func(w worker) bool { return w.caps.role == "decode" }) {
 		return workers
 	}
 	out := workers[:0:0]
 	for _, w := range workers {
-		if role(w.NodeID) != "prefill" {
+		if w.caps.role != "prefill" {
 			out = append(out, w)
 		}
 	}

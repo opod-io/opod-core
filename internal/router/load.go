@@ -98,11 +98,12 @@ func (r *Router) SetSlotSource(fn SlotSource) {
 // slotsFull reports whether key's requests in flight have reached the slots
 // it reports. Caller holds r.mu (read). False when it reports none.
 func (r *Router) slotsFull(key string) bool {
-	if r.slotSource == nil {
-		return false
+	used := r.inflight[key]
+	if r.slotSource == nil || used == 0 {
+		return false // idle: most workers of a large fleet, and nothing to ask
 	}
 	n, ok := r.slotSource(key)
-	return ok && n > 0 && r.inflight[key] >= n
+	return ok && n > 0 && used >= n
 }
 
 // slotsFullLocked is slotsFull for a caller that does not hold r.mu.

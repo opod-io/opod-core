@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,21 +41,13 @@ func (r *Router) pick(ctx context.Context, model string) (engines.Engine, string
 	}
 
 	// 2. Find workers hosting it
-	placements, err := r.store.Placements().GetByModel(ctx, model)
+	holders, err := r.store.Placements().Holders(ctx, model)
 	if err != nil {
 		// Fall back to local — surface its error rather than hiding ours
 		metrics.ObserveRouterPick("fallback-to-local", "store-error")
 		return r.local, r.localNode, nil
 	}
-	// Filter out local (if present) — we already checked above
-	workers := placements[:0]
-	for _, p := range placements {
-		if p.NodeID != r.localNode {
-			workers = append(workers, p)
-		}
-	}
-
-	if len(workers) == 0 {
+	if !slices.ContainsFunc(holders, func(h store.Holder) bool { return h.NodeID != r.localNode }) {
 		// Nothing has it — let local try, it will return a clear error.
 		metrics.ObserveRouterPick("fallback-to-local", "no-workers")
 		return r.local, r.localNode, nil
@@ -67,7 +60,7 @@ func (r *Router) pick(ctx context.Context, model string) (engines.Engine, string
 	// worker and its share goes to the rest, and the load-aware scorer never
 	// ranks a node the walk would have skipped. What is in flight on such a
 	// node is not touched — it finishes on the engine it started on.
-	workers, nodes := r.takingRequests(ctx, model, workers)
+	workers := r.takingRequests(model, holders)
 	if len(workers) == 0 {
 		// Every holder is draining or lost (one only in the penalty box is
 		// still asked: takingRequests). Fall back to local —
@@ -80,21 +73,15 @@ func (r *Router) pick(ctx context.Context, model string) (engines.Engine, string
 		metrics.ObserveRouterPick("worker", "none-reachable")
 		return nil, "", noWorkerLeft(model)
 	}
-	// The capabilities each candidate registered, read once per candidate per
-	// pick and parsed only when the blob is new to this router (nodecaps.go).
-	caps := make(map[string]nodeCaps, len(nodes))
-	for id, n := range nodes {
-		caps[id] = r.capsOf(n)
-	}
 	// Roles (roles.go): generation never lands on a prefill half while a
 	// decode half is alive.
-	workers = decodeOnly(workers, func(id string) string { return caps[id].role })
+	workers = decodeOnly(workers)
 
 	// Revision weights (R15.17): when the policy splits traffic between plan
 	// revisions and more than one is serving, the group is chosen first and the
 	// load-aware ordering below then runs INSIDE it. A revision with no live
 	// worker is skipped, so a restarting canary pod never black-holes its share.
-	workers = r.pickRevisionGroup(ctx, model, workers, func(id string) int { return caps[id].revision })
+	workers = r.pickRevisionGroup(ctx, model, workers)
 
 	// 3. Pick least-loaded worker. The snapshot we sort against is
 	//    consistent under RLock, but the actual inflight increment
@@ -106,20 +93,21 @@ func (r *Router) pick(ctx context.Context, model string) (engines.Engine, string
 	//    Load-aware (load.go): the engine's own KV use and queue join the
 	//    in-flight count, and a saturated worker goes to the back of the
 	//    line — it stops receiving new requests before it errors.
-	cands := make([]candidate, len(workers))
+	buf := pickBufferPool.Get().(*pickBuffers)
+	defer pickBufferPool.Put(buf)
+	buf.cands = sized(buf.cands, len(workers))
+	cands := buf.cands
 	for i, w := range workers {
-		cands[i] = workerCandidate(w.NodeID, caps[w.NodeID].kvPeer)
+		cands[i] = workerCandidate(w.node.ID, w.caps.kvPeer)
 	}
 	// The shared ranking (rank.go): load with the block credit, saturated
 	// last, then the prefix pin, then the conversation's pin — the same order
 	// a gang is ranked by. Equal workers keep their placement order.
-	order, sticky := r.rankCandidates(ctx, model, cands, nil)
-
 	// The list holds only workers that take requests (takingRequests above)
-	// and is never empty here (every step after it keeps at least one), in
-	// order: the first is the pick.
-	node := nodes[order[0].key]
-	eng := r.getOrCreateRemote(node.ID, node.Address, node.WorkerToken, r.capsOf(node).engine)
+	// and is never empty here (every step after it keeps at least one).
+	best, sticky := r.rankCandidates(ctx, model, cands, nil)
+	node := workers[best].node
+	eng := r.getOrCreateRemote(node.ID, node.Address, node.WorkerToken, workers[best].caps.engine)
 	notePinOutcome(ctx, sticky, node.ID)
 	// NB: the pin is refreshed on the caller's *success* path
 	// (Chat/Embed), not here at pick time — a node that's picked but then
@@ -134,6 +122,15 @@ func (r *Router) pick(ctx context.Context, model string) (engines.Engine, string
 // plus the two things only a router knows: it needs an address to dial, and
 // it keeps a penalty box. why is the metric label of a refusal.
 func (r *Router) takesRequests(n *store.Node, now time.Time) (ok bool, why string) {
+	r.sweepCooldowns(now)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.takesRequestsLocked(n, now)
+}
+
+// takesRequestsLocked is takesRequests for a caller that holds r.mu and swept
+// the penalty box (sweepCooldowns).
+func (r *Router) takesRequestsLocked(n *store.Node, now time.Time) (ok bool, why string) {
 	switch {
 	case n == nil || n.Address == "":
 		return false, "error"
@@ -141,13 +138,13 @@ func (r *Router) takesRequests(n *store.Node, now time.Time) (ok bool, why strin
 		return false, "draining"
 	case !n.TakesNewWork(r.heartbeatMaxAge, now):
 		return false, "stale-heartbeat"
-	case r.engineDownWhy(n.ID) != "":
+	case r.engineDown != nil && r.engineDown(n.ID) != "":
 		// The worker said its engine is gone — a pod being terminated keeps
 		// heartbeating through its grace period, and routing into it is a 502
 		// the caller cannot act on (T11.2). Only a statement the worker MADE
 		// counts here: silence is the heartbeat rule above.
 		return false, "engine-stopped"
-	case r.inCooldown(n.ID):
+	case now.Before(r.cooldowns[n.ID]):
 		return false, "cooldown"
 	}
 	return true, ""
@@ -168,46 +165,68 @@ func (r *Router) staleEpisode(nodeID string, stale bool) (began bool) {
 	return !told
 }
 
-// takingRequests narrows placements to workers takesRequests accepts and
-// returns their node rows, read once for every later step of the pick.
-func (r *Router) takingRequests(ctx context.Context, model string, ps []store.Placement) ([]store.Placement, map[string]*store.Node) {
+// worker is one worker a request may go to: its row, shared and read only
+// (store.Holder), and its parsed capabilities.
+type worker struct {
+	node *store.Node
+	caps *nodeCaps
+}
+
+// takingRequests narrows a model's holders to the workers takesRequests
+// accepts, each read once for every later step of the pick. The leader's own
+// engine is not one: the pick asked it before.
+func (r *Router) takingRequests(model string, holders []store.Holder) []worker {
 	now := time.Now()
-	out := ps[:0:0]
-	var cooling []store.Placement // refused only for the penalty box
-	nodes := make(map[string]*store.Node, len(ps))
-	for _, p := range ps {
-		n, err := r.store.Nodes().Get(ctx, p.NodeID)
-		if err != nil {
-			n = nil
+	r.sweepCooldowns(now)
+	out := make([]worker, 0, len(holders))
+	var cooling []worker // refused only for the penalty box
+	unparsed := false
+	r.mu.RLock()
+	for _, h := range holders {
+		if h.NodeID == r.localNode {
+			continue
 		}
-		ok, why := r.takesRequests(n, now)
-		if r.staleEpisode(p.NodeID, why == "stale-heartbeat") && r.log != nil {
-			r.log.Warn("router skipping stale worker", "node", p.NodeID, "model", model,
+		n := h.Node()
+		ok, why := r.takesRequestsLocked(n, now)
+		if r.staleEpisode(h.NodeID, why == "stale-heartbeat") && r.log != nil {
+			r.log.Warn("router skipping stale worker", "node", h.NodeID, "model", model,
 				"last_heartbeat", n.LastHeartbeat, "max_age", r.heartbeatMaxAge)
 		}
 		if !ok {
 			metrics.ObserveRouterPick("worker", why)
-			if why == "cooldown" {
-				cooling = append(cooling, p)
-				nodes[p.NodeID] = n
-			}
+		}
+		if !ok && why != "cooldown" {
 			continue
 		}
-		nodes[p.NodeID] = n
-		out = append(out, p)
+		w := worker{node: n, caps: noCaps}
+		if n.HardwareJSON != "" {
+			if w.caps = r.caps[n.ID]; w.caps == nil || w.caps.raw != n.HardwareJSON {
+				w.caps, unparsed = nil, true
+			}
+		}
+		if ok {
+			out = append(out, w)
+		} else {
+			cooling = append(cooling, w)
+		}
 	}
+	r.mu.RUnlock()
 	// The penalty box is a preference, not a verdict: when every worker that
 	// is otherwise live is in it, asking one is better than answering from the
 	// leader's own engine, which does not hold the model. A worker whose engine
 	// restarted in two seconds is served again at once; one still down answers
 	// "nothing" and the request ends as no capacity (503 + Retry-After).
-	if len(out) == 0 && len(cooling) > 0 {
-		return cooling, nodes
+	if len(out) == 0 {
+		out = cooling
 	}
-	for _, p := range cooling {
-		delete(nodes, p.NodeID)
+	if unparsed { // a blob this router has not seen (nodecaps.go)
+		for i := range out {
+			if out[i].caps == nil {
+				out[i].caps = r.capsOf(out[i].node)
+			}
+		}
 	}
-	return out, nodes
+	return out
 }
 
 // shardCoordinator picks a gang of a sharded model and returns the engine
@@ -269,14 +288,12 @@ func (r *Router) shardCoordinator(ctx context.Context, modelID string) (engines.
 	// carried nothing, and a canary gang was never sent the requests it is
 	// judged on (run on a cluster, 2026-09-29: 209 of 209 to `g0`).
 	cands := make([]candidate, len(ready))
-	byKey := make(map[string]gangCandidate, len(ready))
 	for i, c := range ready {
 		cands[i] = c.candidate(modelID)
-		byKey[cands[i].key] = c
 	}
-	order, sticky := r.rankCandidates(ctx, modelID, cands, &r.gangTurn)
-	best := byKey[order[0].key]
-	notePinOutcome(ctx, sticky, order[0].key)
+	first, sticky := r.rankCandidates(ctx, modelID, cands, &r.gangTurn)
+	best := ready[first]
+	notePinOutcome(ctx, sticky, cands[first].key)
 
 	key := gangKey(modelID, best.gang)
 	NoteGang(ctx, modelID, best.gang, best.coord.NodeID) // the attempt span names the head worker, not the key (T32.42); the route token names the gang (T28.8)
@@ -521,16 +538,28 @@ func (r *Router) getOrCreateRemote(nodeID, address, token, engine string) engine
 	if !startsWithScheme(endpoint) {
 		endpoint = "http://" + endpoint
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	// The cached client is for this node AT this address: a worker
 	// re-created under its pinned id comes back elsewhere (T28.16).
-	if eng, ok := r.remotes[nodeID]; ok {
-		// Every client this router builds records its address; one with no
-		// record was placed by a test and is used as given.
-		if at, recorded := r.remoteAt[nodeID]; !recorded || at == endpoint {
-			return eng
+	cached := func() engines.Engine {
+		if eng, ok := r.remotes[nodeID]; ok {
+			// Every client this router builds records its address; one with no
+			// record was placed by a test and is used as given.
+			if at, recorded := r.remoteAt[nodeID]; !recorded || at == endpoint {
+				return eng
+			}
 		}
+		return nil
+	}
+	r.mu.RLock()
+	eng := cached()
+	r.mu.RUnlock()
+	if eng != nil {
+		return eng
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if eng := cached(); eng != nil {
+		return eng // another request built it
 	}
 	// Remote opod workers speak the OpenAI wire; the vllm driver is that client.
 	// A worker is not a plain OpenAI server, though: it authenticates the leader
@@ -538,7 +567,7 @@ func (r *Router) getOrCreateRemote(nodeID, address, token, engine string) engine
 	// token as a bearer (engines.NodeSigned). Without that a worker configured
 	// HMAC-only answers 401 to inference — every other leader→worker call
 	// signed, and the request path did not.
-	eng := engines.MustNew("vllm", endpoint, token)
+	eng = engines.MustNew("vllm", endpoint, token)
 	if signer, ok := eng.(engines.NodeSigned); ok {
 		signer.SignAsNode(nodeID, token)
 	}

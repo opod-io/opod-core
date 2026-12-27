@@ -162,7 +162,7 @@ type Router struct {
 	failures    map[string]int         // node_id → consecutive recent failures
 	stickiness  map[string]stickyEntry // user_id|model → pinned node + expiry
 	staleWarned sync.Map               // node_id → its current stale episode was logged once
-	caps        map[string]nodeCaps    // node_id → its capabilities blob parsed once (nodecaps.go)
+	caps        map[string]*nodeCaps   // node_id → its capabilities blob parsed once (nodecaps.go)
 
 	// stickyInserts counts rememberSticky calls so the map can be swept
 	// of expired entries opportunistically (every stickySweepEvery-th
@@ -170,6 +170,7 @@ type Router struct {
 	// Stickiness otherwise only deletes lazily in stickyPick, which
 	// never fires for one-shot users — the map would grow unboundedly.
 	stickyInserts int
+	stickyKept    int // entries the last sweep left
 
 	// Load-aware choice (load.go, R9.4): the workers' own engine samples,
 	// the policy's weights, and the prefix-affinity pins.
@@ -212,9 +213,9 @@ type Router struct {
 
 // stickySweepEvery and stickySweepThreshold tune the opportunistic
 // expired-entry sweep in rememberSticky. The sweep is O(map) under the
-// write lock, so it runs at most once per stickySweepEvery inserts —
-// unless the map has already grown past stickySweepThreshold, in which
-// case it runs on every insert until expiry brings it back down.
+// write lock, so it runs once per stickySweepEvery inserts, and sooner
+// only when the map is past stickySweepThreshold and has doubled since the
+// last one (rememberSticky).
 const (
 	stickySweepEvery     = 256
 	stickySweepThreshold = 4096
@@ -310,17 +311,6 @@ func (r *Router) SetEngineDown(f func(nodeID string) string) {
 	r.mu.Lock()
 	r.engineDown = f
 	r.mu.Unlock()
-}
-
-// engineDownWhy is the reason this worker cannot take work, or "".
-func (r *Router) engineDownWhy(nodeID string) string {
-	r.mu.RLock()
-	f := r.engineDown
-	r.mu.RUnlock()
-	if f == nil {
-		return ""
-	}
-	return f(nodeID)
 }
 
 // SetFallbackResolver wires a fallback chain provider into the router.

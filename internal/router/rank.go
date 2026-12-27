@@ -32,8 +32,10 @@ package router
 import (
 	"context"
 	"fmt"
-	"sort"
+	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -82,54 +84,76 @@ func (r *Router) candRank(c candidate) (saturated bool, score float64) {
 	return saturated, score
 }
 
+// pickBuffers is what one pick writes per candidate, kept for the next: over
+// thousands of workers it is hundreds of KB a request, and the garbage
+// collector cost as much as the walk.
+type pickBuffers struct {
+	cands []candidate
+	rank  []candidateRank
+	hits  []blockHit
+}
+
+var pickBufferPool = sync.Pool{New: func() any { return new(pickBuffers) }}
+
+// sized is buf with n zero elements, grown only when it is too small.
+func sized[T any](buf []T, n int) []T {
+	buf = slices.Grow(buf[:0], n)[:n]
+	clear(buf)
+	return buf
+}
+
 // candidateRank is a candidate's computed place, kept for the pin guard.
 type candidateRank struct {
 	saturated bool
 	score     float64
 }
 
-// rankCandidates orders cands for this request (steps 1–3 above) and returns
-// them, the first being the pick, with the conversation pin it consulted (""
-// = none). turn, when not nil, makes the candidates tied for first take turns
-// rather than the first in input order winning. cands must not be empty.
-// Takes r.mu itself; the caller must not hold it.
-func (r *Router) rankCandidates(ctx context.Context, model string, cands []candidate, turn *atomic.Uint64) ([]candidate, string) {
-	r.mu.RLock()
-	rank := make(map[string]candidateRank, len(cands))
-	byBlocks := make(map[string]bool, len(cands)) // blocks node → its peer tier
-	ids := make([]string, 0, len(cands))
-	for _, c := range cands {
-		if c.blocks != "" {
-			ids = append(ids, c.blocks)
-			byBlocks[c.blocks] = c.peer
-		}
+// before: a goes ahead of b.
+func (a candidateRank) before(b candidateRank) bool {
+	if a.saturated != b.saturated {
+		return !a.saturated
 	}
-	// Blocks the candidates' engines actually hold for this prompt, their own
-	// and — with a peer tier — a sibling's: a warm cache outweighs a little
-	// load, a peer-warm one less of it.
-	hits := r.blockCredits(ctx, ids, func(id string) bool { return byBlocks[id] })
+	return a.score < b.score
+}
+
+// rankCandidates picks one of cands for this request (steps 1–3 above): it
+// returns its index, and the conversation pin it consulted ("" = none). turn,
+// when not nil, makes the candidates tied for first take turns rather than the
+// first in input order winning. cands must not be empty. Takes r.mu itself; the
+// caller must not hold it.
+func (r *Router) rankCandidates(ctx context.Context, model string, cands []candidate, turn *atomic.Uint64) (int, string) {
+	buf := pickBufferPool.Get().(*pickBuffers)
+	defer pickBufferPool.Put(buf)
+	buf.rank = sized(buf.rank, len(cands))
+	rank := buf.rank
 	warm := false // some candidate holds blocks of this prompt, or can fetch them from a peer
 	chain, now := prefixBlocksFrom(ctx), time.Now()
 	var per []string // the debug line below, one entry per candidate
-	for _, c := range cands {
+	r.mu.RLock()
+	// Blocks the candidates' engines actually hold for this prompt, their own
+	// and — with a peer tier — a sibling's: a warm cache outweighs a little
+	// load, a peer-warm one less of it.
+	hits := r.blockCredits(ctx, cands, &buf.hits)
+	var sent map[string]int // what this router just sent each of them (ADR-130 §3)
+	if hits != nil {
+		sent = r.sentLeadingLocked(chain, now)
+	}
+	debug := hits != nil && r.log != nil && r.log.Enabled(ctx, slog.LevelDebug)
+	for i, c := range cands {
 		sat, sc := r.candRank(c)
 		var hit blockHit
-		if c.blocks != "" {
-			hit = hits[c.blocks]
-		}
-		reported := hit.blocks
 		if hits != nil {
-			hit = r.withSentLocked(hit, c.key, chain, now) // what this router just sent it (ADR-130 §3)
+			hit = r.withSentLocked(hits[i], sent[c.key])
 		}
 		if hit.kind != "" {
 			warm = true
 		}
 		// A worker slower than its siblings (slow.go) ranks as that many more
 		// requests in flight: a penalty, never saturation.
-		rank[c.key] = candidateRank{sat, sc - hit.credit + r.slowPenaltyLocked(model, c.key)}
-		if r.log != nil && hits != nil {
+		rank[i] = candidateRank{sat, sc - hit.credit + r.slowPenaltyLocked(model, c.key)}
+		if debug {
 			per = append(per, fmt.Sprintf("%s:card=%d,sent=%d,cpu=%d,peer=%d,credit=%.2f,load=%.2f,saturated=%t",
-				c.key, reported, hit.blocks-reported, hit.cpu, hit.peer, hit.credit, sc, sat))
+				c.key, hits[i].blocks, hit.blocks-hits[i].blocks, hit.cpu, hit.peer, hit.credit, sc, sat))
 		}
 	}
 	if len(per) > 0 {
@@ -141,44 +165,51 @@ func (r *Router) rankCandidates(ctx context.Context, model string, cands []candi
 	}
 	r.mu.RUnlock()
 
-	order := append([]candidate(nil), cands...)
-	sort.SliceStable(order, func(i, j int) bool {
-		a, b := rank[order[i].key], rank[order[j].key]
-		if a.saturated != b.saturated {
-			return !a.saturated
-		}
-		return a.score < b.score
-	})
-	if turn != nil {
-		tied := 1
-		for tied < len(order) && rank[order[tied].key] == rank[order[0].key] {
+	best, tied := 0, 1
+	for i := 1; i < len(rank); i++ {
+		switch {
+		case rank[i].before(rank[best]):
+			best, tied = i, 1
+		case rank[i] == rank[best]:
 			tied++
 		}
-		if tied > 1 {
-			order = preferKey(order, order[int(turn.Add(1)-1)%tied].key)
+	}
+	if turn != nil && tied > 1 {
+		first := rank[best]
+		for skip := int((turn.Add(1) - 1) % uint64(tied)); ; best++ {
+			if rank[best] != first {
+				continue
+			}
+			if skip == 0 {
+				break
+			}
+			skip--
 		}
 	}
 
 	// A pin is honoured only on a candidate of this pick with headroom.
+	index := func(key string) int {
+		return slices.IndexFunc(cands, func(c candidate) bool { return c.key == key })
+	}
 	usable := func(key string) bool {
-		rk, ok := rank[key]
-		return ok && !rk.saturated
+		i := index(key)
+		return i >= 0 && !rank[i].saturated
 	}
 	// 2. Prefix pin: the candidate that last served the longest part of this
 	// prompt's lead likely still holds it. Consulted only when nobody reports
 	// holding anything — the score above already decided from what engines hold.
 	if !warm {
 		if pin := r.prefixPick(ctx, model, usable); pin != "" {
-			order = preferKey(order, pin)
+			best = index(pin)
 		}
 	}
 	// 3. The conversation's pin, last: cache locality outweighs a small load
 	// difference, never a queue.
 	sticky := r.stickyPick(ctx, model)
 	if sticky != "" && usable(sticky) {
-		order = preferKey(order, sticky)
+		best = index(sticky)
 	}
-	return order, sticky
+	return best, sticky
 }
 
 // notePinOutcome records what the conversation's pin did on this pick, once:
@@ -194,22 +225,4 @@ func notePinOutcome(ctx context.Context, sticky, chosen string) {
 		metrics.ObserveStickyOutcome("miss")
 		notePin(ctx, PinMoved)
 	}
-}
-
-// preferKey moves the candidate keyed key to the front; the others keep their
-// relative order. Unchanged when key is not among them.
-func preferKey(cands []candidate, key string) []candidate {
-	for i, c := range cands {
-		if c.key != key {
-			continue
-		}
-		if i == 0 {
-			return cands
-		}
-		out := make([]candidate, 0, len(cands))
-		out = append(out, c)
-		out = append(out, cands[:i]...)
-		return append(out, cands[i+1:]...)
-	}
-	return cands
 }

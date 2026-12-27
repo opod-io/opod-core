@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,10 +49,18 @@ type Spend struct {
 	snap    Snapshot
 	at      time.Time
 	lastErr string
+	// place is Position's last answer, until the next snapshot: the pick asks
+	// once per worker.
+	place atomic.Pointer[frontPlace]
 
 	// OnFronts is called after a poll that changed the set of doors the leader
 	// counts: the door's slot share changed with it (PLAN T10.34).
 	OnFronts func()
+}
+
+type frontPlace struct {
+	self         string
+	rank, fronts int
 }
 
 func NewSpend(leaderURL, token string) *Spend {
@@ -88,6 +97,7 @@ func (s *Spend) Poll(ctx context.Context) error {
 	s.mu.Lock()
 	changed := !sameDoors(s.snap.Gateways, snap.Gateways)
 	s.snap, s.at, s.lastErr = snap, s.now(), ""
+	s.place.Store(nil)
 	s.mu.Unlock()
 	if changed && s.OnFronts != nil {
 		s.OnFronts()
@@ -104,14 +114,19 @@ func (s *Spend) Poll(ctx context.Context) error {
 // list at the next poll, so within about 55 s. Fail-static: a door that cannot
 // reach the leader keeps the last list it had.
 func (s *Spend) Position(self string) (rank, fronts int) {
+	if p := s.place.Load(); p != nil && p.self == self {
+		return p.rank, p.fronts
+	}
 	s.mu.RLock()
+	defer s.mu.RUnlock() // kept to the end: a poll must not land between the read and the store
 	doors := append([]string(nil), s.snap.Gateways...)
-	s.mu.RUnlock()
 	if !slices.Contains(doors, self) {
 		doors = append(doors, self)
 	}
 	slices.Sort(doors)
-	return 1 + slices.Index(doors, self), 1 + len(doors)
+	p := &frontPlace{self, 1 + slices.Index(doors, self), 1 + len(doors)}
+	s.place.Store(p)
+	return p.rank, p.fronts
 }
 
 // sameDoors reports whether two door lists name the same doors, in any order.

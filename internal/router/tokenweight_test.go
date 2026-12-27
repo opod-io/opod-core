@@ -135,7 +135,7 @@ func TestTokenWeightZeroRanksAsToday(t *testing.T) {
 		}
 		r.SetLoadSource(func(id string) (LoadSignal, bool) { s, ok := loads[id]; return s, ok })
 		r.SetLoadAware(float64(rng.Intn(3)), 90, false)
-		before, _ := r.rankCandidates(context.Background(), "m", cands, nil)
+		before := ranksOf(r, cands)
 
 		r.SetTokenWeight(0, nil)
 		for _, c := range cands {
@@ -144,21 +144,30 @@ func TestTokenWeightZeroRanksAsToday(t *testing.T) {
 			}
 			r.prefill[c.key] = rng.Intn(100_000) // even a ledger left over weighs nothing
 		}
-		after, _ := r.rankCandidates(context.Background(), "m", cands, nil)
+		after := ranksOf(r, cands)
 		for i := range before {
-			if before[i].key != after[i].key {
-				t.Fatalf("trial %d: weight 0 changed the order: %v → %v", trial, keysOf(before), keysOf(after))
+			if before[i] != after[i] {
+				t.Fatalf("trial %d: weight 0 changed the rank: %v → %v", trial, before, after)
 			}
 		}
 	}
 }
 
-func keysOf(cs []candidate) []string {
-	out := make([]string, len(cs))
-	for i, c := range cs {
-		out[i] = c.key
+// ranksOf is each candidate's place, in their order.
+func ranksOf(r *Router, cands []candidate) []candidateRank {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]candidateRank, len(cands))
+	for i, c := range cands {
+		out[i].saturated, out[i].score = r.candRank(c)
 	}
 	return out
+}
+
+// bestOf is the key of the candidate a request for "m" goes to.
+func bestOf(r *Router, ctx context.Context, cands []candidate) string { //nolint:revive // the router reads first
+	best, _ := r.rankCandidates(ctx, "m", cands, nil)
+	return cands[best].key
 }
 
 // The ledger's invariant (property test over random orders): it holds

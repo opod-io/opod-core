@@ -62,7 +62,7 @@ func pickStateOf(ctx context.Context) *pickState {
 }
 
 // withoutSkipped drops the workers this request already found unreachable.
-func withoutSkipped(ctx context.Context, workers []store.Placement) []store.Placement {
+func withoutSkipped(ctx context.Context, workers []worker) []worker {
 	st := pickStateOf(ctx)
 	if st == nil {
 		return workers
@@ -72,9 +72,9 @@ func withoutSkipped(ctx context.Context, workers []store.Placement) []store.Plac
 	if len(st.skipped) == 0 {
 		return workers
 	}
-	kept := make([]store.Placement, 0, len(workers))
+	kept := make([]worker, 0, len(workers))
 	for _, w := range workers {
-		if !st.skipped[w.NodeID] {
+		if !st.skipped[w.node.ID] {
 			kept = append(kept, w)
 		}
 	}

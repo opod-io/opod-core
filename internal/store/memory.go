@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -41,12 +42,13 @@ type memoryStore struct {
 }
 
 func newMemoryStore(rest *sqliteStore) *memoryStore {
+	nodes := &memNodes{}
 	return &memoryStore{
 		sqliteStore: rest,
 		keys:        &memKeys{byID: map[string]*APIKey{}, byHash: map[string]*APIKey{}},
-		nodes:       &memNodes{},
-		placements:  &memPlacements{byNode: map[string]map[string]*Placement{}, byModel: map[string][]*Placement{}},
-		shards:      &memShards{byID: map[string]Shard{}, byModel: map[string][]Shard{}},
+		nodes:       nodes,
+		placements:  &memPlacements{nodes: nodes, byNode: map[string]map[string]*memPlacement{}, byModel: map[string]*memModel{}},
+		shards:      &memShards{byID: map[string]Shard{}, byModel: map[string][]Shard{}, byNode: map[string][]Shard{}},
 	}
 }
 
@@ -144,18 +146,36 @@ func (s *memKeys) Update(_ context.Context, n APIKey) error {
 
 // ---- nodes ----
 
-// memNodes holds one immutable *Node per id: a write stores a new one, so the
-// pick's read per holder takes no lock.
+// memNodes holds one cell per id with an immutable *Node in it: a write stores a
+// new row in the cell, so a reader takes no lock, and one that keeps the cell
+// (memPlacements.Holders) reads the row as it is now.
 type memNodes struct {
 	mu   sync.Mutex // writers
-	rows sync.Map   // id → *Node, never written after it is stored
+	rows sync.Map   // id → *atomic.Pointer[Node]
+	// ids counts the nodes that came and went: a cell kept from before it moved
+	// may be one no write reaches any more.
+	ids atomic.Int64
 }
 
-func (s *memNodes) load(id string) *Node {
+func (s *memNodes) cell(id string) *atomic.Pointer[Node] {
 	if v, ok := s.rows.Load(id); ok {
-		return v.(*Node)
+		return v.(*atomic.Pointer[Node])
 	}
 	return nil
+}
+
+func (s *memNodes) load(id string) *Node { return Holder{node: s.cell(id)}.Node() }
+
+// storeLocked makes n the row of its id.
+func (s *memNodes) storeLocked(n *Node) {
+	if c := s.cell(n.ID); c != nil {
+		c.Store(n)
+		return
+	}
+	c := new(atomic.Pointer[Node])
+	c.Store(n)
+	s.rows.Store(n.ID, c)
+	s.ids.Add(1)
 }
 
 func (s *memNodes) Upsert(_ context.Context, n Node) error {
@@ -169,7 +189,7 @@ func (s *memNodes) Upsert(_ context.Context, n Node) error {
 	}
 	n.LastHeartbeat = seconds(n.LastHeartbeat)
 	n.EngineSilentSince = timeOrZero(unixOrZero(n.EngineSilentSince))
-	s.rows.Store(n.ID, &n)
+	s.storeLocked(&n)
 	return nil
 }
 
@@ -184,7 +204,12 @@ func (s *memNodes) Get(_ context.Context, id string) (*Node, error) {
 
 func (s *memNodes) List(context.Context) ([]Node, error) {
 	var out []Node
-	s.rows.Range(func(_, v any) bool { out = append(out, *v.(*Node)); return true })
+	s.rows.Range(func(_, v any) bool {
+		if n := v.(*atomic.Pointer[Node]).Load(); n != nil {
+			out = append(out, *n)
+		}
+		return true
+	})
 	slices.SortFunc(out, func(a, b Node) int {
 		return cmp.Or(cmp.Compare(a.Hostname, b.Hostname), cmp.Compare(a.ID, b.ID))
 	})
@@ -201,7 +226,7 @@ func (s *memNodes) change(id string, f func(*Node)) bool {
 	}
 	n := *old
 	f(&n)
-	s.rows.Store(id, &n)
+	s.storeLocked(&n)
 	return true
 }
 
@@ -235,7 +260,11 @@ func (s *memNodes) NoteEngineReport(_ context.Context, id string, reported bool,
 func (s *memNodes) Delete(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rows.Delete(id)
+	if c := s.cell(id); c != nil {
+		c.Store(nil)
+		s.rows.Delete(id)
+		s.ids.Add(1)
+	}
 	return nil
 }
 
@@ -247,22 +276,85 @@ func (s *memNodes) Delete(_ context.Context, id string) error {
 // this order, and with a fixed one an idle fleet would send every request to
 // the same worker.
 type memPlacements struct {
+	nodes   *memNodes
 	mu      sync.RWMutex
-	byNode  map[string]map[string]*Placement // node → model → row
-	byModel map[string][]*Placement
+	byNode  map[string]map[string]*memPlacement // node → model → row
+	byModel map[string]*memModel
+}
+
+type memPlacement struct {
+	Placement
+	node *atomic.Pointer[Node] // the node's cell as of memNodes.ids = ids
+	ids  int64
+}
+
+type memModel struct {
+	rows []*memPlacement
+	// holders is what Holders answers: made by the first read after a write to
+	// one of the rows (nil), or after a node came or went (ids).
+	holders []Holder
+	ids     int64
 }
 
 func (s *memPlacements) putLocked(p Placement) {
 	p.LastSeen = seconds(p.LastSeen)
+	m := s.byModel[p.ModelID]
+	if m == nil {
+		m = &memModel{}
+		s.byModel[p.ModelID] = m
+	}
+	m.holders = nil
 	if old := s.byNode[p.NodeID][p.ModelID]; old != nil {
-		*old = p
+		old.Placement = p
 		return
 	}
 	if s.byNode[p.NodeID] == nil {
-		s.byNode[p.NodeID] = map[string]*Placement{}
+		s.byNode[p.NodeID] = map[string]*memPlacement{}
 	}
-	s.byNode[p.NodeID][p.ModelID] = &p
-	s.byModel[p.ModelID] = append(s.byModel[p.ModelID], &p)
+	row := &memPlacement{Placement: p, ids: -1}
+	s.byNode[p.NodeID][p.ModelID] = row
+	m.rows = append(m.rows, row)
+}
+
+func (s *memPlacements) Holders(_ context.Context, modelID string) ([]Holder, error) {
+	// Read before the cells: a node that comes or goes meanwhile moves it past
+	// what is recorded here, and the next read makes the list again.
+	ids := s.nodes.ids.Load()
+	s.mu.RLock()
+	m := s.byModel[modelID]
+	if m == nil {
+		s.mu.RUnlock()
+		return nil, nil
+	}
+	if m.holders != nil && m.ids == ids {
+		defer s.mu.RUnlock()
+		return m.holders, nil
+	}
+	s.mu.RUnlock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Looked up again: a heartbeat may have replaced the model's last row, and
+	// with it the memModel read above.
+	m = s.byModel[modelID]
+	if m == nil {
+		return nil, nil
+	}
+	if m.holders != nil && m.ids == ids {
+		return m.holders, nil // another reader made it
+	}
+	out := make([]Holder, 0, len(m.rows))
+	for _, p := range m.rows {
+		if p.Status != "ready" {
+			continue
+		}
+		if p.ids != ids {
+			p.node, p.ids = s.nodes.cell(p.NodeID), ids
+		}
+		out = append(out, Holder{NodeID: p.NodeID, node: p.node})
+	}
+	m.holders, m.ids = out, ids
+	return out, nil
 }
 
 func (s *memPlacements) dropLocked(nodeID, modelID string) {
@@ -273,13 +365,12 @@ func (s *memPlacements) dropLocked(nodeID, modelID string) {
 	if delete(s.byNode[nodeID], modelID); len(s.byNode[nodeID]) == 0 {
 		delete(s.byNode, nodeID)
 	}
-	rows := s.byModel[modelID]
-	i := slices.Index(rows, row)
-	if rows = slices.Delete(rows, i, i+1); len(rows) == 0 {
+	m := s.byModel[modelID]
+	m.holders = nil
+	i := slices.Index(m.rows, row)
+	if m.rows = slices.Delete(m.rows, i, i+1); len(m.rows) == 0 {
 		delete(s.byModel, modelID)
-		return
 	}
-	s.byModel[modelID] = rows
 }
 
 func (s *memPlacements) Upsert(_ context.Context, p Placement) error {
@@ -292,14 +383,14 @@ func (s *memPlacements) Upsert(_ context.Context, p Placement) error {
 func (s *memPlacements) GetByModel(_ context.Context, modelID string) ([]Placement, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	rows := s.byModel[modelID]
-	if len(rows) == 0 {
+	m := s.byModel[modelID]
+	if m == nil {
 		return nil, nil
 	}
-	out := make([]Placement, 0, len(rows))
-	for _, p := range rows {
+	out := make([]Placement, 0, len(m.rows))
+	for _, p := range m.rows {
 		if p.Status == "ready" {
-			out = append(out, *p)
+			out = append(out, p.Placement)
 		}
 	}
 	return out, nil
@@ -315,7 +406,7 @@ func (s *memPlacements) GetByNode(_ context.Context, nodeID string) ([]Placement
 func (s *memPlacements) ofNodeLocked(out []Placement, nodeID string) []Placement {
 	from := len(out)
 	for _, p := range s.byNode[nodeID] {
-		out = append(out, *p)
+		out = append(out, p.Placement)
 	}
 	slices.SortFunc(out[from:], func(a, b Placement) int { return cmp.Compare(a.ModelID, b.ModelID) })
 	return out
@@ -364,6 +455,7 @@ func (s *memPlacements) SetStatus(_ context.Context, nodeID, modelID, status str
 		return fmt.Errorf("no placement for %s on %s", modelID, nodeID)
 	}
 	p.Status, p.LastSeen = status, seconds(time.Now())
+	s.byModel[modelID].holders = nil
 	return nil
 }
 
@@ -375,6 +467,7 @@ func (s *memPlacements) ResetStatus(_ context.Context, from, to string) (int64, 
 		for _, p := range rows {
 			if p.Status == from {
 				p.Status = to
+				s.byModel[p.ModelID].holders = nil
 				n++
 			}
 		}
@@ -385,12 +478,14 @@ func (s *memPlacements) ResetStatus(_ context.Context, from, to string) (int64, 
 // ---- shards ----
 
 // memShards holds every gang part. byModel is each model's parts in the order
-// the pick reads them, made again by the write that changes them: gangs change
-// rarely and are read by every request.
+// the pick reads them, byNode each node's; both are made again by the write
+// that changes a part: gangs change rarely, every request reads the first and
+// every heartbeat the second.
 type memShards struct {
 	mu      sync.RWMutex
 	byID    map[string]Shard
 	byModel map[string][]Shard
+	byNode  map[string][]Shard
 }
 
 func byGangRoleAge(a, b Shard) int {
@@ -398,11 +493,13 @@ func byGangRoleAge(a, b Shard) int {
 		a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 }
 
-// indexLocked makes byModel again after byID changed.
+// indexLocked makes byModel and byNode again after byID changed.
 func (s *memShards) indexLocked() {
 	clear(s.byModel)
+	clear(s.byNode)
 	for _, sh := range s.byID {
 		s.byModel[sh.ModelID] = append(s.byModel[sh.ModelID], sh)
+		s.byNode[sh.NodeID] = append(s.byNode[sh.NodeID], sh)
 	}
 	for _, rows := range s.byModel {
 		slices.SortFunc(rows, byGangRoleAge)
@@ -451,6 +548,12 @@ func (s *memShards) GetByModel(_ context.Context, modelID string) ([]Shard, erro
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return slices.Clone(s.byModel[modelID]), nil
+}
+
+func (s *memShards) GetByNode(_ context.Context, nodeID string) ([]Shard, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.byNode[nodeID]), nil
 }
 
 func (s *memShards) GetByGang(_ context.Context, modelID, gangID string) ([]Shard, error) {

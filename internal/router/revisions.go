@@ -110,14 +110,14 @@ func chooseRevision(ws []RevisionWeight, live map[int]int, roll func(int) int) i
 // A request is assigned to a group ONCE (nextworker.go): when it comes back for
 // another worker of the same model it stays in its group while that group has a
 // worker, instead of rolling the weights again.
-func (r *Router) pickRevisionGroup(ctx context.Context, model string, workers []store.Placement, revision func(nodeID string) int) []store.Placement {
+func (r *Router) pickRevisionGroup(ctx context.Context, model string, workers []worker) []worker {
 	ws := r.revisionWeights()
 	if len(ws) == 0 {
 		return workers
 	}
 	live := map[int]int{}
 	for _, w := range workers {
-		live[revision(w.NodeID)]++
+		live[w.caps.revision]++
 	}
 	chosen, again := assignedRevision(ctx, model)
 	if !again || live[chosen] == 0 {
@@ -132,7 +132,7 @@ func (r *Router) pickRevisionGroup(ctx context.Context, model string, workers []
 	}
 	out := workers[:0:0]
 	for _, w := range workers {
-		if revision(w.NodeID) == chosen {
+		if w.caps.revision == chosen {
 			out = append(out, w)
 		}
 	}

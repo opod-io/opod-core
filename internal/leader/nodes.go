@@ -15,6 +15,7 @@ import (
 	"github.com/opod-io/opod-core/internal/agent"
 	"github.com/opod-io/opod-core/internal/auth"
 	"github.com/opod-io/opod-core/internal/engines"
+	"github.com/opod-io/opod-core/internal/engines/openaicompat"
 	"github.com/opod-io/opod-core/internal/gateway"
 	"github.com/opod-io/opod-core/internal/store"
 	"github.com/opod-io/opod-core/pkg/nodeapi"
@@ -392,4 +393,13 @@ func (s *Server) callWorkerSleep(ctx context.Context, n *store.Node, action stri
 // chat is a hop of that chat's trace, as the chat itself is.
 func (s *Server) workerHTTP() *http.Client { return workerClient }
 
-var workerClient = &http.Client{Timeout: 2 * time.Minute, Transport: engines.TraceTransport(nil)}
+var workerClient = &http.Client{Timeout: 2 * time.Minute, Transport: engines.TraceTransport(workerTransport())}
+
+// workerTransport keeps a connection to every worker. Go's default keeps 100
+// in all, and the load pull (loadpull.go) asks every worker twice a second:
+// past 100 workers nearly every pull dialled its own connection.
+func workerTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 0, openaicompat.MaxIdleConns
+	return t
+}

@@ -14,7 +14,7 @@ import (
 // be dialled, its engine was down (engines.ErrWorkerEngineUnreachable), or its
 // stream broke before the first event — is kept from new requests. One
 // heartbeat interval: by then the worker's own report says whether its engine
-// is gone (engineDownWhy, which then keeps it out for as long as that lasts),
+// is gone (engineDown, which then keeps it out for as long as that lasts),
 // and a worker that was only restarting its engine is back in rotation.
 const setAsideFor = 5 * time.Second
 
@@ -63,29 +63,41 @@ func (r *Router) SetOnSetAside(fn func(nodeID string)) {
 // inCooldown reads the penalty box, which the configured breaker and setAside
 // both write.
 func (r *Router) inCooldown(nodeID string) bool {
+	now := time.Now()
+	r.sweepCooldowns(now)
 	r.mu.RLock()
-	until, ok := r.cooldowns[nodeID]
-	r.mu.RUnlock()
-	if !ok {
-		return false
-	}
-	if time.Now().After(until) {
-		// Cooldown expired — clean up so the gauge / debug view stays
-		// honest. We don't reset failures here; the next successful
-		// call does, so a still-flaky node re-enters cooldown on the
-		// very next failure.
-		r.mu.Lock()
-		if until2, ok := r.cooldowns[nodeID]; ok && time.Now().After(until2) {
-			delete(r.cooldowns, nodeID)
-			metrics.SetRouterCooldownsActive(len(r.cooldowns))
-			if r.log != nil {
-				r.log.Info("router cooldown expired", "node", nodeID)
-			}
+	defer r.mu.RUnlock()
+	return now.Before(r.cooldowns[nodeID])
+}
+
+// sweepCooldowns drops the cooldowns that have run out, so the gauge and the
+// debug view stay honest. It does not reset failures; the next successful call
+// does, so a still-flaky node re-enters cooldown on the very next failure.
+func (r *Router) sweepCooldowns(now time.Time) {
+	over := func(_ string, until time.Time) bool { return !now.Before(until) }
+	r.mu.RLock()
+	due := false
+	for id, until := range r.cooldowns {
+		if due = over(id, until); due {
+			break
 		}
-		r.mu.Unlock()
-		return false
 	}
-	return true
+	r.mu.RUnlock()
+	if !due {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, until := range r.cooldowns {
+		if !over(id, until) {
+			continue
+		}
+		delete(r.cooldowns, id)
+		if r.log != nil {
+			r.log.Info("router cooldown expired", "node", id)
+		}
+	}
+	metrics.SetRouterCooldownsActive(len(r.cooldowns))
 }
 
 // stickyPick returns the pinned node id for (user_id, model) when the

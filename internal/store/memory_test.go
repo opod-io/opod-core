@@ -238,9 +238,23 @@ func everything(t *testing.T, s Store) []any {
 	}
 	placements(s.Placements().All(ctx))
 	shards(s.Shards().List(ctx))
+	for i := range 5 {
+		rows, err := s.Shards().GetByNode(ctx, fmt.Sprintf("n%d", i))
+		slices.SortFunc(rows, func(a, b Shard) int { return cmp.Compare(a.ID, b.ID) })
+		shards(rows, err)
+	}
 	for i := range 3 {
 		m := fmt.Sprintf("m%d", i)
 		placements(s.Placements().GetByModel(ctx, m))
+		holders, err := s.Placements().Holders(ctx, m)
+		rows := map[string]Node{}
+		for _, h := range holders {
+			rows[h.NodeID] = Node{ID: "no such node"}
+			if n := h.Node(); n != nil {
+				rows[h.NodeID] = *n
+			}
+		}
+		add(rows, err)
 		shards(s.Shards().GetByModel(ctx, m))
 		shards(s.Shards().GetByGang(ctx, m, ""))
 		shards(s.Shards().GetByGang(ctx, m, "g1"))
@@ -301,6 +315,10 @@ func TestMemoryRowsAreCopies(t *testing.T) {
 				n, _ := st.Nodes().Get(ctx, "n")
 				ps, _ := st.Placements().GetByModel(ctx, "m")
 				sh, _ := st.Shards().GetByModel(ctx, "m")
+				if hs, _ := st.Placements().Holders(ctx, "m"); len(hs) != 1 || hs[0].Node() == nil {
+					t.Error("a heartbeat hid its worker from a reader")
+					return
+				}
 				if k.Name != "" || n.Hostname != "" || len(ps) != 1 || ps[0].NodeID != "n" || sh[0].Address != "" {
 					t.Error("a reader saw another reader's edit")
 					return
@@ -314,4 +332,65 @@ func TestMemoryRowsAreCopies(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// The list a pick walks is kept between requests, so what takes a worker out
+// must show in a list ALREADY handed out, or in the next one: a drain, a new
+// address, a node that went, one that came back under its id.
+func TestAHeldWorkerListShowsEveryChange(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenSQLite(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	list := func() []Holder {
+		hs, err := st.Placements().Holders(ctx, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hs
+	}
+	up := func(addr string) {
+		if err := st.Nodes().Upsert(ctx, Node{ID: "w", Address: addr, State: NodeStateReady}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = st.Placements().Upsert(ctx, Placement{NodeID: "w", ModelID: "m", Status: "ready"})
+	if hs := list(); len(hs) != 1 || hs[0].Node() != nil {
+		t.Fatalf("a placement whose node is not known yet: %v", hs)
+	}
+	up("a:1") // the node comes after its placement
+	held := list()
+	if n := held[0].Node(); n == nil || n.Address != "a:1" {
+		t.Fatalf("the node came: %+v", n)
+	}
+	_, _ = st.Nodes().SetState(ctx, "w", NodeStateDraining)
+	if n := held[0].Node(); !n.Draining() {
+		t.Fatal("a drain does not show in a list already handed out")
+	}
+	up("b:2")
+	if n := held[0].Node(); n.Address != "b:2" {
+		t.Fatalf("a new address does not show: %s", n.Address)
+	}
+	_ = st.Nodes().Delete(ctx, "w")
+	if held[0].Node() != nil || list()[0].Node() != nil {
+		t.Fatal("a removed node is still there")
+	}
+	up("c:3") // back under its id
+	if n := list()[0].Node(); n == nil || n.Address != "c:3" {
+		t.Fatalf("a node that came back: %+v", n)
+	}
+	_ = st.Placements().SetStatus(ctx, "w", "m", PlacementDraining)
+	if hs := list(); len(hs) != 0 {
+		t.Fatalf("a draining placement is still routable: %v", hs)
+	}
+	_, _ = st.Placements().ResetStatus(ctx, PlacementDraining, "ready")
+	if hs := list(); len(hs) != 1 {
+		t.Fatal("a placement set ready again is not routable")
+	}
+	_ = st.Placements().ReplaceForNode(ctx, "w", nil)
+	if hs := list(); len(hs) != 0 {
+		t.Fatalf("an unloaded model is still routable: %v", hs)
+	}
 }

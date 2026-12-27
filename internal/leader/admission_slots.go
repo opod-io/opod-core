@@ -49,6 +49,7 @@ package leader
 import (
 	"context"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"time"
 
@@ -117,6 +118,39 @@ func (s *Server) admitSlotsOfKey(key string) (n int, kv, ok bool) {
 		return s.frontShare(key, k), true, true
 	}
 	return s.frontShare(key, n), false, true
+}
+
+// nodeCapacity is what one worker adds to the pools it serves in: everything
+// slotsOf and gangServable read about it.
+type nodeCapacity struct {
+	takes, takesPart, engineGone bool
+	slots                        int
+	kvPool                       int64    // -1 = not said
+	serves                       []string // model and status of each placement
+}
+
+func (c nodeCapacity) equal(o nodeCapacity) bool {
+	return c.takes == o.takes && c.takesPart == o.takesPart && c.engineGone == o.engineGone &&
+		c.slots == o.slots && c.kvPool == o.kvPool && slices.Equal(c.serves, o.serves)
+}
+
+func (s *Server) capacityOf(ctx context.Context, nodeID string) nodeCapacity {
+	c := nodeCapacity{kvPool: -1, engineGone: s.engineGoneWhy(nodeID) != ""}
+	c.slots, _ = s.slotsOfKey(nodeID)
+	if kv := s.workerKVPool(nodeID); kv != nil {
+		c.kvPool = *kv
+	}
+	if n, err := s.store.Nodes().Get(ctx, nodeID); err == nil && n != nil {
+		maxAge, now := s.heartbeatMaxAge(), time.Now()
+		c.takes, c.takesPart = n.TakesNewWork(maxAge, now), n.TakesPartWork(maxAge, now)
+	}
+	if ps, err := s.store.Placements().GetByNode(ctx, nodeID); err == nil {
+		for _, p := range ps {
+			c.serves = append(c.serves, p.ModelID+"|"+p.Status)
+		}
+		slices.Sort(c.serves)
+	}
+	return c
 }
 
 // frontPosition is where this front stands among the fronts that share each
@@ -193,13 +227,14 @@ func (s *Server) routerSlots(key string) (int, bool) {
 func (s *Server) slotsOf(ctx context.Context, model string) (slots, ungoverned int, holders map[string]bool, kvBound bool) {
 	holders = map[string]bool{}
 	maxAge, now := s.heartbeatMaxAge(), time.Now()
-	if ready, err := s.store.Placements().GetByModel(ctx, model); err == nil {
+	if ready, err := s.store.Placements().Holders(ctx, model); err == nil {
+		holders = make(map[string]bool, len(ready))
 		for _, p := range ready {
 			if p.NodeID == "local" {
 				continue
 			}
-			n, err := s.store.Nodes().Get(ctx, p.NodeID)
-			if err != nil || n == nil || !n.TakesNewWork(maxAge, now) || s.engineGoneWhy(p.NodeID) != "" {
+			n := p.Node()
+			if n == nil || !n.TakesNewWork(maxAge, now) || s.engineGoneWhy(p.NodeID) != "" {
 				continue
 			}
 			holders[p.NodeID] = true

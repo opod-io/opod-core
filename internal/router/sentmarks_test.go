@@ -19,12 +19,12 @@ func TestAJustSentPromptCountsAsHeldUntilItsTTL(t *testing.T) {
 	cands := []candidate{workerCandidate("a", false), workerCandidate("b", false)}
 	r.inflight["b"] = 1 // b is busier: by load alone a goes first
 
-	if order, _ := r.rankCandidates(ctx, "m", cands, nil); order[0].key != "a" {
-		t.Fatalf("nothing sent yet: the idler worker goes first, got %s", order[0].key)
+	if got := bestOf(r, ctx, cands); got != "a" {
+		t.Fatalf("nothing sent yet: the idler worker goes first, got %s", got)
 	}
 	r.markSent(ctx, "b")
-	if order, _ := r.rankCandidates(ctx, "m", cands, nil); order[0].key != "b" {
-		t.Fatalf("the prompt was just sent to b: b holds its 8 blocks and goes first, got %s", order[0].key)
+	if got := bestOf(r, ctx, cands); got != "b" {
+		t.Fatalf("the prompt was just sent to b: b holds its 8 blocks and goes first, got %s", got)
 	}
 
 	r.mu.Lock()
@@ -32,8 +32,8 @@ func TestAJustSentPromptCountsAsHeldUntilItsTTL(t *testing.T) {
 		r.sentMarks[i].at = time.Now().Add(-sentMarkTTL - time.Millisecond)
 	}
 	r.mu.Unlock()
-	if order, _ := r.rankCandidates(ctx, "m", cands, nil); order[0].key != "a" {
-		t.Fatalf("past the TTL the mark is gone: load decides again, got %s", order[0].key)
+	if got := bestOf(r, ctx, cands); got != "a" {
+		t.Fatalf("past the TTL the mark is gone: load decides again, got %s", got)
 	}
 }
 
@@ -46,7 +46,7 @@ func TestAJustSentMarkCountsOnlyTheSharedLead(t *testing.T) {
 	r.markSent(ctx, "a")
 	other := []string{"a", "b", "c", "x", "y"}
 	r.mu.RLock()
-	got := r.sentLeadingLocked("a", other, time.Now())
+	got := r.sentLeadingLocked(other, time.Now())["a"]
 	r.mu.RUnlock()
 	if got != 3 {
 		t.Fatalf("the two chains share 3 leading blocks, got %d", got)

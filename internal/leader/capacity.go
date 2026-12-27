@@ -163,7 +163,7 @@ func (s *Server) modelServable(ctx context.Context, model string) bool {
 	// The request path's common case, kept to the rows the router itself
 	// reads: the model's routable placements, and the first holder that
 	// takes new work settles it.
-	if ready, err := s.store.Placements().GetByModel(ctx, model); err == nil {
+	if ready, err := s.store.Placements().Holders(ctx, model); err == nil {
 		maxAge, now := s.heartbeatMaxAge(), time.Now()
 		for _, p := range ready {
 			if p.NodeID == "local" {
@@ -173,7 +173,7 @@ func (s *Server) modelServable(ctx context.Context, model string) bool {
 			// gone (T11.2) — the router refuses such a worker, so counting it
 			// servable here would answer the caller 502 where it should have
 			// been 503 + Retry-After.
-			if n, err := s.store.Nodes().Get(ctx, p.NodeID); err == nil && n != nil && n.TakesNewWork(maxAge, now) && s.engineGoneWhy(p.NodeID) == "" {
+			if n := p.Node(); n != nil && n.TakesNewWork(maxAge, now) && s.engineGoneWhy(p.NodeID) == "" {
 				return true
 			}
 		}

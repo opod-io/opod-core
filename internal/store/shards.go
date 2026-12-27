@@ -106,6 +106,15 @@ func (s *sqliteShards) GetByGang(ctx context.Context, modelID, gangID string) ([
 	return scanShards(rows)
 }
 
+func (s *sqliteShards) GetByNode(ctx context.Context, nodeID string) ([]Shard, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+shardCols+` FROM shards WHERE node_id = ?`, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanShards(rows)
+}
+
 // GangsOf lists the model's gangs, oldest first — the order a caller that adds
 // or removes "a gang" should see them in.
 func (s *sqliteShards) GangsOf(ctx context.Context, modelID string) ([]string, error) {
