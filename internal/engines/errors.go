@@ -133,6 +133,18 @@ var errNoEnd = errors.New("the stream closed before the answer's end (no finish 
 // rather than a success.
 func StreamUnfinished(engine string) error { return StreamBroken(engine, errNoEnd) }
 
+// FinishAbort is the finish reason vLLM and SGLang give an answer they gave up:
+// not one of OpenAI's, and not an end. A caller that left never reads it, so
+// whoever does read it holds part of an answer. vLLM sends it, on a 200 with
+// [DONE], to every request in flight when it is told to stop (design-partner
+// cell, 2026-12-27: 333 of 3,900 tokens, counted as a success; PLAN T10.46).
+const FinishAbort = "abort"
+
+var errAborted = errors.New("the engine gave the answer up before its end (finish reason abort: it is stopping, or dropped the request): what arrived is incomplete")
+
+// StreamAborted is the break of an answer that ended in FinishAbort.
+func StreamAborted(engine string) error { return StreamBroken(engine, errAborted) }
+
 // ErrStreamErrored classifies a stream in which the server, having answered
 // 200, sent an error event of its own — an OpenAI-shaped `data: {"error":
 // {...}}` chunk — instead of the rest of the answer. It is the server's

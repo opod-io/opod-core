@@ -34,6 +34,12 @@ the last section.
   or busy with a long prompt, is left alone. Gang heads are watched too (`ServeAddr` in the process spec); a head that is not
   restarted in place loses its gang, which is formed again.
 
+- **An answer the engine gave up is an error, not a success.** vLLM told to stop ends every request in flight with the finish
+  reason `abort`, on a 200 with a normal `[DONE]`: a caller got part of an answer that read as whole. Such an answer is now a broken
+  stream: a 502, or an error event when the text has started; before the first token the next worker is asked.
+- **TensorRT-LLM comes back after a crash.** It cannot bind its port while connections of the engine before it are still closing
+  there (60 s on Linux), so it failed its three restarts within that minute and stayed dead. Its start now waits for the port.
+
 - **The CLI reaches the admin routes an operator needs (T24.195).** `opod node sleep|resume`, `opod status --check [MODEL]` (one
   real request through the router), `opod cache responses [--flush]`, and `opod status` names the front doors and which are silent.
 - **The default request limits are shared constants, and `routing.speedRank` is gone.** `pkg/nodeapi` now carries what a

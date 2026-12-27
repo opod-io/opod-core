@@ -331,6 +331,9 @@ func (c Client) ChatOnce(ctx context.Context, req engines.ChatRequest) (engines.
 	out := engines.ChatAnswer{KVTransfer: ans.KVTransfer}
 	if len(ans.Choices) > 0 {
 		out.Text, out.FinishReason = ans.Choices[0].Message.Content, ans.Choices[0].FinishReason
+		if out.FinishReason == engines.FinishAbort {
+			return engines.ChatAnswer{}, engines.StreamAborted(c.Driver)
+		}
 	}
 	if ans.Usage != nil {
 		out.Usage = ans.Usage.usage()
@@ -586,6 +589,10 @@ func consumeStream(ctx context.Context, body io.ReadCloser, out chan<- engines.S
 			}
 			if ch.FinishReason != nil {
 				finishReason = *ch.FinishReason
+				if finishReason == engines.FinishAbort {
+					send(engines.StreamEvent{Err: engines.StreamAborted("openai")})
+					return
+				}
 				// Don't return — wait for the usage-only chunk or [DONE].
 				// If the same chunk carries Usage, emit final immediately.
 				if ev.Usage != nil {
