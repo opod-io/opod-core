@@ -285,37 +285,16 @@ func (m *Mirror) dropUnlisted(ctx context.Context, rows []leaderNode) error {
 
 // syncShards makes the door's shard rows the leader's, exactly: parts the
 // leader no longer lists are removed, because a coordinator address that moved
-// is worse than none — the door would stream to a port nothing answers on.
+// is worse than none — the door would stream to a port nothing answers on. In one
+// step: a request picked between a part's delete and its re-insert found a
+// healthy gang without its head.
 func (m *Mirror) syncShards(ctx context.Context) error {
 	rows, err := m.fetchShards(ctx)
 	if err != nil {
 		return err
 	}
-	local, err := m.st.Shards().List(ctx)
-	if err != nil {
-		return fmt.Errorf("mirror shards: local list: %w", err)
-	}
-	want := make(map[string]bool, len(rows))
-	for _, sh := range rows {
-		want[sh.ID] = true
-	}
-	for _, sh := range local {
-		if !want[sh.ID] {
-			if err := m.st.Shards().Delete(ctx, sh.ID); err != nil {
-				return fmt.Errorf("mirror shards: drop %s: %w", sh.ID, err)
-			}
-		}
-	}
-	// Replace rather than patch: Create is an INSERT and a part's address,
-	// status and process id all move over its life. Delete-then-create keeps
-	// the row equal to the leader's without a second write path.
-	for _, sh := range rows {
-		if err := m.st.Shards().Delete(ctx, sh.ID); err != nil {
-			return fmt.Errorf("mirror shards: replace %s: %w", sh.ID, err)
-		}
-		if err := m.st.Shards().Create(ctx, sh); err != nil {
-			return fmt.Errorf("mirror shards: %s: %w", sh.ID, err)
-		}
+	if err := m.st.Shards().ReplaceAll(ctx, rows); err != nil {
+		return fmt.Errorf("mirror shards: %w", err)
 	}
 	return nil
 }

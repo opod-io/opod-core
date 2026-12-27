@@ -183,3 +183,25 @@ func TestARequestTheEngineReceivedAndDroppedIsNotSentTwice(t *testing.T) {
 		t.Fatalf("engine-side hits = %d, want 2: the dropped request was sent again", h)
 	}
 }
+
+// Rounds of concurrent requests to one worker share its connections. With Go's
+// two kept connections each round dialled nearly all of its own again.
+func TestConcurrentRequestsReuseConnections(t *testing.T) {
+	const together, rounds = 32, 10
+	eng := countingEngine(t, engineKeepAlive)
+	c := NewClient("vllm", eng.srv.URL, nil)
+	for range rounds {
+		var wg sync.WaitGroup
+		for range together {
+			wg.Go(func() {
+				if err := chatOnce(t, c); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	if got := eng.accepted.Load(); got > 2*together {
+		t.Fatalf("%d connections for %d requests, at most %d at once", got, rounds*together, together)
+	}
+}

@@ -83,6 +83,14 @@ const ConnectTimeout = 3 * time.Second
 // one handshake to a worker under TLS.
 const IdleConnTimeout = 2 * time.Second
 
+// MaxIdleConns is how many unused connections one client keeps for its server.
+// Go keeps two, so with three or more requests in flight to one worker every
+// further request dialled a connection and closed it after one use. A leader
+// with one worker ran out of local ports that way in seconds ("can't assign
+// requested address", BenchmarkLeaderRequests), and each dial to a worker under
+// TLS is a handshake. What a burst leaves behind goes after IdleConnTimeout.
+const MaxIdleConns = 1024
+
 // streamingHTTPClient has no overall deadline, a bounded connect and an idle
 // timeout below the engines' keep-alive. Everything else is Go's default
 // transport. Every request carries its trace on (engines.TraceTransport,
@@ -92,6 +100,7 @@ func streamingHTTPClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{Timeout: ConnectTimeout, KeepAlive: 30 * time.Second}).DialContext
 	tr.IdleConnTimeout = IdleConnTimeout
+	tr.MaxIdleConns, tr.MaxIdleConnsPerHost = MaxIdleConns, MaxIdleConns // one client, one server
 	return &http.Client{Timeout: 0, Transport: engines.TraceTransport(tr)}
 }
 

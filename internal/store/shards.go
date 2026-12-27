@@ -26,8 +26,32 @@ func gangOr(gangID string) string {
 
 type sqliteShards struct{ db *sql.DB }
 
-func (s *sqliteShards) Create(ctx context.Context, sh Shard) error {
-	_, err := s.db.ExecContext(ctx,
+// execer is a database or one transaction on it.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func (s *sqliteShards) Create(ctx context.Context, sh Shard) error { return insertShard(ctx, s.db, sh) }
+
+func (s *sqliteShards) ReplaceAll(ctx context.Context, rows []Shard) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM shards`); err != nil {
+		return fmt.Errorf("replace shards: %w", err)
+	}
+	for _, sh := range rows {
+		if err := insertShard(ctx, tx, sh); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func insertShard(ctx context.Context, db execer, sh Shard) error {
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO shards(`+shardCols+`)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		sh.ID, sh.ModelID, sh.Gang(), sh.Role, sh.NodeID, sh.Address, sh.ProcessID,

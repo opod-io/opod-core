@@ -91,7 +91,7 @@ func (r *Router) HoldsNode(nodeID string) bool {
 	if _, ok := r.caps[nodeID]; ok {
 		return true
 	}
-	if _, ok := r.staleWarned[nodeID]; ok {
+	if _, ok := r.staleWarned.Load(nodeID); ok {
 		return true
 	}
 	if _, ok := r.inflight[nodeID]; ok {

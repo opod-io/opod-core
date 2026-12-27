@@ -53,6 +53,7 @@ import (
 
 	"github.com/opod-io/opod-core/internal/api"
 	"github.com/opod-io/opod-core/internal/config"
+	"github.com/opod-io/opod-core/internal/engines/openaicompat"
 	"github.com/opod-io/opod-core/pkg/adminapi"
 	"golang.org/x/sync/singleflight"
 )
@@ -279,6 +280,9 @@ func (d *CellDoor) transport(ca string) (http.RoundTripper, error) {
 		return rt, nil
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
+	// Go keeps two unused connections per leader and 100 in all: past that every
+	// request would dial its own (openaicompat.MaxIdleConns).
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 0, openaicompat.MaxIdleConns
 	if ca != "" {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM([]byte(ca)) {

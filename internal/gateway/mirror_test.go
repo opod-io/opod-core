@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -460,5 +461,61 @@ func TestAKickRefreshesTheMirrorAtOnce(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if syncs.Load() != 2 {
 		t.Fatalf("kicks within a second must merge: %d syncs", syncs.Load())
+	}
+}
+
+// A door goes on routing while it copies the leader's list, so no read may see
+// a gang with a part missing: without its head a healthy gang takes nothing,
+// and the request picked in that moment fails.
+func TestAGangIsWholeWhileTheDoorRefreshes(t *testing.T) {
+	ctx := context.Background()
+	leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/admin/v1/shards" {
+			fmt.Fprint(w, `[{"ID":"n_a","Address":"10.0.0.1:8081","state":"ready"}]`)
+			return
+		}
+		fmt.Fprint(w, `[{"ID":"sh_1","ModelID":"big","GangID":"g0","Role":"coordinator","NodeID":"n_a","Address":"10.0.0.1:9000","Status":"ready"},
+			{"ID":"sh_2","ModelID":"big","GangID":"g0","Role":"rpc","NodeID":"n_a","Address":"10.0.0.1:9001","Status":"ready"}]`)
+	}))
+	defer leader.Close()
+	for _, dsn := range []string{":memory:", filepath.Join(t.TempDir(), "state.db")} {
+		st, err := store.OpenSQLite(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		m := NewMirror(leader.URL, "tok", st)
+		if err := m.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			for i := 0; i < 200 && err == nil; i++ {
+				err = m.Sync(ctx)
+			}
+			done <- err
+		}()
+		for reads, broken := 0, 0; ; reads++ {
+			parts, err := st.Shards().GetByModel(ctx, "big")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(parts) != 2 {
+				broken++
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+				if broken > 0 {
+					t.Errorf("%s: %d of %d reads found the gang with a part missing", dsn, broken, reads+1)
+				}
+			default:
+				continue
+			}
+			break
+		}
 	}
 }

@@ -664,6 +664,15 @@ Only `lan` ships today; the backend is not yet configurable.
 - Plain `database/sql` with hand-written queries; no ORM, no sqlx
 - Schema is created in code: the DDL lives as a string in `internal/store/sqlite.go` and is applied at `OpenSQLite()` time, followed by idempotent inline column migrations (each checks `PRAGMA table_info` before `ALTER TABLE`) — there is no separate migrations directory
 
+### In memory (managed)
+
+With an in-memory store ([Managed mode](#managed-mode)) the four tables every request reads — `api_keys`, `nodes`,
+`model_placements`, `shards` — are Go maps (`internal/store/memory.go`); the other tables stay in an in-memory SQLite
+database, which has one connection. The maps are the rows, not a cache of them, so a write is seen by the next request. A
+store in a file stays wholly in SQLite, because `opod token revoke` and `opod node drain` write that file from another
+process. `memory_test.go` sends the same random writes to both and compares every read; `BenchmarkLeaderRequests` measures
+whole requests by worker count.
+
 ### Tables
 
 ```
@@ -1335,7 +1344,7 @@ All three bind to whichever Prometheus data source you pick at import time via t
 - The leader has a small fixed set of goroutines: HTTP server, cache reaper, desired-placement restore (startup), and per-process supervisor watchers (sharding). Workers add the heartbeat loop.
 - Each in-flight request spawns one goroutine in the gateway and one streaming connection to the worker.
 - Locks are scoped to single subsystems. There is no global lock.
-- All shared state is in SQLite (durable) or in-memory maps protected by per-key locks (caches).
+- All shared state is in SQLite (durable), in the memory tables of a managed leader, or in in-memory maps protected by per-key locks (caches).
 
 Rules of thumb:
 

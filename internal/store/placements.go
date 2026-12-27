@@ -111,11 +111,7 @@ func (s *sqlitePlacements) ReplaceForNode(ctx context.Context, nodeID string, ps
 		return err
 	}
 	for _, p := range ps {
-		status := p.Status
-		switch mark := marked[p.ModelID]; {
-		case mark == PlacementDraining, mark == PlacementReleased && p.Cold:
-			status = mark
-		}
+		status := carriedStatus(marked[p.ModelID], p)
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO model_placements(node_id, model_id, status, last_seen, cold) VALUES(?,?,?,?,?)
 			 ON CONFLICT(node_id, model_id) DO UPDATE SET
@@ -125,6 +121,15 @@ func (s *sqlitePlacements) ReplaceForNode(ctx context.Context, nodeID string, ps
 		}
 	}
 	return tx.Commit()
+}
+
+// carriedStatus is the status a worker's report p gets when the row it
+// replaces carried the leader's mark ("" = none).
+func carriedStatus(mark string, p Placement) string {
+	if mark == PlacementDraining || mark == PlacementReleased && p.Cold {
+		return mark
+	}
+	return p.Status
 }
 
 func (s *sqlitePlacements) Delete(ctx context.Context, nodeID, modelID string) error {

@@ -157,19 +157,15 @@ func (r *Router) takesRequests(n *store.Node, now time.Time) (ok bool, why strin
 // it BECAME stale: the WARN is for that moment, not for every pick that walks
 // past the row. A worker whose pod was replaced keeps its row indefinitely, and a
 // per-pick warning was one log line per request per dead row. The metric still
-// counts every skip.
+// counts every skip. It runs for every candidate of every pick, so it never
+// takes r.mu: for a live worker with no episode it is one lock-free read.
 func (r *Router) staleEpisode(nodeID string, stale bool) (began bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if !stale {
-		delete(r.staleWarned, nodeID)
+		r.staleWarned.Delete(nodeID)
 		return false
 	}
-	if r.staleWarned[nodeID] {
-		return false
-	}
-	r.staleWarned[nodeID] = true
-	return true
+	_, told := r.staleWarned.LoadOrStore(nodeID, struct{}{})
+	return !told
 }
 
 // takingRequests narrows placements to workers takesRequests accepts and
@@ -471,7 +467,7 @@ func (r *Router) InvalidateNode(nodeID string) {
 	delete(r.remotes, nodeID)
 	delete(r.remoteAt, nodeID)
 	delete(r.caps, nodeID)
-	delete(r.staleWarned, nodeID)
+	r.staleWarned.Delete(nodeID)
 	delete(r.cooldowns, nodeID)
 	delete(r.failures, nodeID)
 	delete(r.inflight, nodeID)

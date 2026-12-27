@@ -144,6 +144,11 @@ type samplingDefaulter interface {
 // prefill worker that computed them, or false when the request is to be
 // served whole (the reason is counted).
 func (r *Router) prefillHandoff(ctx context.Context, model, decodeNode string, req engines.ChatRequest) (json.RawMessage, string, bool) {
+	// Most requests stop here, on one row: the scan of the model's workers below
+	// is only for a pick that landed on a decode half.
+	if n, err := r.store.Nodes().Get(ctx, decodeNode); err != nil || r.capsOf(n).role != "decode" {
+		return nil, "", false // a complete server was picked: nothing to hand off
+	}
 	placements, err := r.store.Placements().GetByModel(ctx, model)
 	if err != nil {
 		return nil, "", false // no store, no roles: nothing to split by
@@ -151,8 +156,8 @@ func (r *Router) prefillHandoff(ctx context.Context, model, decodeNode string, r
 	workers, nodes := r.takingRequests(ctx, model, placements)
 	workers = withoutSkipped(ctx, workers)
 	dn, ok := nodes[decodeNode]
-	if !ok || r.capsOf(dn).role != "decode" {
-		return nil, "", false // a complete server was picked: nothing to hand off
+	if !ok {
+		return nil, "", false // it stopped taking requests since the pick
 	}
 	var prefill []store.Placement
 	failing := 0

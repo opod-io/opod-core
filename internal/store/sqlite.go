@@ -285,6 +285,9 @@ func (s Shard) SameIncarnation(o Shard) bool {
 
 type ShardStore interface {
 	Create(ctx context.Context, s Shard) error
+	// ReplaceAll makes rows the whole table in one step: no reader sees a gang
+	// with a part missing while a door copies the leader's list.
+	ReplaceAll(ctx context.Context, rows []Shard) error
 	Get(ctx context.Context, id string) (*Shard, error)
 	// GetByModel returns every part of every gang of the model. Callers that
 	// reason about one gang — routing, liveness, teardown — want GetByGang or
@@ -331,12 +334,15 @@ type AuditStore interface {
 
 // ---- open ----
 
+// OpenSQLite opens the store at dsn: a file, or ":memory:" for one that lives
+// in this process alone.
 func OpenSQLite(dsn string) (Store, error) {
 	db, err := sql.Open("sqlite", appendPragmas(dsn))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	if dsn == ":memory:" || strings.Contains(dsn, "mode=memory") {
+	inMemory := dsn == ":memory:" || strings.Contains(dsn, "mode=memory")
+	if inMemory {
 		db.SetMaxOpenConns(1) // an in-memory database lives in one connection
 	}
 	if err := db.Ping(); err != nil {
@@ -346,6 +352,9 @@ func OpenSQLite(dsn string) (Store, error) {
 	if err := applySchema(context.Background(), db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+	if inMemory {
+		return newMemoryStore(&sqliteStore{db: db}), nil // the routing tables are maps (memory.go)
 	}
 	return &sqliteStore{db: db}, nil
 }
