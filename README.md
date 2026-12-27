@@ -38,7 +38,7 @@ Core is complete on its own: everything on this page is open source with no usag
 | To know which card holds what | A **per-GPU memory ledger**: every card measured, every model's KV cache sized, models packed onto cards instead of one per card |
 | Changes without outages | **Verified rollouts** of a new model, engine or image, judged before the old one is removed |
 | Capacity that follows load | An autoscaler per endpoint, down to zero and back |
-| Who used what | Usage facts per key, team and model, exported to your warehouse (Postgres, ClickHouse, BigQuery, …) |
+| Who used what | Usage facts per key, team and model, exported to your own store: Postgres, ClickHouse or S3 (Parquet) |
 | Your identity system | SSO with any OIDC provider, roles, audit |
 | A screen for operators | A web console for endpoints, GPUs, rollouts, keys and usage |
 
@@ -48,9 +48,9 @@ The Control Plane drives core through the same open contract a script would (the
 
 > **Scope (ADR-022, 2026-09-06).** Core is the CLI-only inference runtime: `opod up` / `opod join`, the OpenAI-compatible
 > gateway, API keys + join tokens, engine adapters, model load, multi-machine sharding (llama.cpp RPC · vLLM + Ray · SGLang), and a stable `/admin/v1` surface for an
-> external manager. Everything product-shaped — console, invites, vendor egress and cloud key pools, routing chains, callbacks and
-> sinks, dollar budgets, usage/audit query APIs, automatic update checks — lives in the control plane (`opodcp`). Prompt checks (PII,
-> injection) are your gateway's job: the leader runs no guardrail webhook.
+> external manager. A web console, SSO and roles, usage and audit history, rollouts and autoscaling live in the control plane (`opodcp`).
+> Rate limits, budgets, hosted-model vendors and prompt checks (PII, injection) are the job of a gateway in front of the leader
+> (LiteLLM, for example): core has none of them.
 
 ```
       Cursor · Claude Code · Aider · Codex CLI · OpenAI SDK · curl
@@ -85,7 +85,7 @@ If you have **one machine** and Ollama does what you need, keep Ollama. Opod sta
 
 | You want to… | Ollama alone | Opod |
 |---|---|---|
-| Run a model **bigger than one machine** — two 24 GB PCs as one 48 GB model | ❌ one machine per model | ✅ a gang: llama.cpp RPC (any vendor), vLLM + Ray (NVIDIA) |
+| Run a model **bigger than one machine** — two 24 GB PCs as one 48 GB model | ❌ one machine per model | ✅ a gang: llama.cpp RPC (any vendor), vLLM + Ray (NVIDIA), SGLang (NVIDIA, Intel Arc) |
 | Put an **NVIDIA, an AMD and an Intel card** under one model | ❌ | ✅ llama.cpp RPC gang |
 | Serve from **many machines behind one URL**, load-balanced | ❌ one server per machine | ✅ the leader routes to the least-loaded worker |
 | Use the **production engines** — vLLM, SGLang, TensorRT-LLM — for throughput | ❌ its own runtime only | ✅ six engines behind the same URL, mixed in one fleet |
@@ -99,7 +99,7 @@ Ollama stays one of the six engines Opod drives. Opod does not replace an engine
 
 ## 🚀 Try it in 60 seconds (one machine)
 
-Pick the block for your machine. Both start **one** leader that also serves the model, so you can call it right away. Every other engine — SGLang, TensorRT-LLM, MLX-LM, Ollama, and the ready-made container images — is in **[docs/ENGINES.md](docs/ENGINES.md)**.
+Pick the block for your machine. Each one ends with a model you can call. On a Mac or a llama.cpp box one process is both leader and engine; the vLLM block runs a leader and a worker side by side. Every other engine — SGLang, TensorRT-LLM, MLX-LM, Ollama, and the ready-made container images — is in **[docs/ENGINES.md](docs/ENGINES.md)**.
 
 ### 🍎 Mac (Apple Silicon) — llama.cpp
 
@@ -233,10 +233,10 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://<leader-host>:80
 | Goal | Engine | Status |
 |---|---|---|
 | Try Opod on one machine | llama.cpp (Mac, any GPU, CPU), vLLM (NVIDIA), MLX-LM (Mac), Ollama | ✅ Works. Ollama refuses tool calls through Opod. Install steps per engine: [docs/ENGINES.md](docs/ENGINES.md) |
-| One model across **two or more PCs**, any vendor mix | llama.cpp RPC gang (`opod shard create`) | ✅ Proven: mixed-vendor gangs (NVIDIA + Intel, NVIDIA + Intel + AMD) served; an uneven split over a 48 GB and an 8 GB card served (2026-09-29) |
-| **Two or more NVIDIA cards in one box** | vLLM or SGLang tensor parallel (the engine's own flag) | ✅ Works — the engine does the split; Opod routes to it |
-| One model across **two NVIDIA machines** | vLLM + Ray gang (`sharding.engine: vllm`, `--pp`) | ✅ Proven: pipeline parallel 2 over two 48 GB cards in two machines served (2026-09-14). An uneven layer split on it has not served yet |
-| One model across machines on SGLang | SGLang's own launcher | Built; see [`images/README.md`](images/README.md) for what is proven per vendor |
+| One model across **two or more PCs**, any vendor mix | llama.cpp RPC gang (`opod shard create`) | ✅ Proven: mixed-vendor gangs (NVIDIA + AMD, NVIDIA + Intel, all three together) served; an uneven split over a 48 GB and an 8 GB card served (2026-09-29) |
+| **Two or more NVIDIA cards in one box** | vLLM or SGLang tensor parallel (the engine's own flag) | Built: the worker sets the flag and the engine does the split. Tensor parallel 2 has served across two NVIDIA machines on both engines; a single box with two NVIDIA cards has not been in our test fleet |
+| One model across **two NVIDIA machines** | vLLM + Ray gang (`sharding.engine: vllm`, `--pp`) | ✅ Proven: pipeline parallel 2 served over two 48 GB cards (2026-09-14) and two 8 GB cards (2026-12-25), each pair in two machines. An uneven layer split on it has not served yet |
+| One model across machines on SGLang | SGLang's own launcher (`sharding.engine: sglang`) | ✅ Proven over two machines: tensor and pipeline parallel 2 on NVIDIA (2026-10-16), tensor parallel 2 on Intel Arc A770 (2026-11-07). Not run on AMD. A pipeline needs a model whose output layer is not tied to its embeddings; Opod refuses a Llama-family model that ties them, by name |
 
 **What a split across machines costs.** Every token's activations cross the network between parts. On plain ethernet a gang is slower than the same model on one big card; it lets you run a model you could not run at all. Keep the machines on one fast LAN.
 
@@ -250,7 +250,9 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://<leader-host>:80
 
 ## What's shipped
 
-See [CHANGELOG.md](CHANGELOG.md) for the full feature inventory, grouped by area (gateway, cluster, models, keys, observability, connect snippets, release + ops — and what moved to the control plane). For the per-release diff see [Releases](https://github.com/opod-io/opod-core/releases) — every `feat:` / `fix:` commit on `main` cuts a new tag automatically.
+See [CHANGELOG.md](CHANGELOG.md) for the full feature inventory, grouped by area (gateway, cluster, models, keys, observability, connect snippets, release + ops — and what moved to the control plane). For the per-release diff see [Releases](https://github.com/opod-io/opod-core/releases) .
+
+> **This page describes `main`.** The installer gives you the latest release, **v0.4.10** (December 2026). On `main` and in the next release: `opod node sleep|resume`, `opod status --check`, `opod cache responses`, and thinking blocks on `/v1/messages` (v0.4.10 refuses extended thinking there). To use them now, [build from source](#build-from-source).
 
 **For new users**: see [QUICKSTART.md](QUICKSTART.md) — 3-minute install + first chat completion.
 **For full usage docs**: keep reading this file.
@@ -261,8 +263,11 @@ See [CHANGELOG.md](CHANGELOG.md) for the full feature inventory, grouped by area
 
 ## Table of contents
 
+- [Enterprise: Opod Control Plane](#-enterprise-opod-control-plane)
+- [Try it in 60 seconds](#-try-it-in-60-seconds-one-machine)
+- [Pool your GPUs](#-pool-your-gpus-one-model-across-machines)
 - [Why Opod?](#why-opod)
-- [60-second quick start](#60-second-quick-start)
+- [Using Opod](#using-opod)
 - [Who is this for?](#who-is-this-for)
 - [Architecture overview](#architecture-overview)
 - [Features](#features)
@@ -285,58 +290,30 @@ See [CHANGELOG.md](CHANGELOG.md) for the full feature inventory, grouped by area
 
 ## Why Opod?
 
-AI coding tools are the new dev tax. Cursor, Claude Code, Copilot, custom agents — every team uses them, and the bill grows with usage. A single engineer running modern agentic tools heavily can burn $200–500/month in API tokens. For a team of 10 that's $30–60k a year, and rising. Every request also sends proprietary code to a third party.
+AI coding tools and agents run on tokens, and the bill grows with usage. Every request to a hosted model also sends your code or your data to a third party.
 
-There are excellent open-weight models now — Qwen3-Coder, Llama 3.3, DeepSeek-V3 — that match or exceed paid APIs for most coding work. But running them across a few machines, exposing them through one API, routing traffic intelligently, and making it all feel as easy as `pip install` is *not* solved.
+Open-weight models — Qwen3-Coder, gpt-oss, Llama, DeepSeek, GLM — now cover a large share of that work on hardware you own. Running one of them on one machine is easy. Running several of them across a few machines, with different cards, behind one API, with keys and usage records, is the part that is still work.
 
-**Opod is the orchestration layer.** It does for self-hosted LLMs what Kubernetes did for web services — minus the YAML. One binary. One install command. Auto-discovery. Auto-placement. Drop-in compatibility with every tool you already use.
+**Opod is the orchestration layer.** It is one binary and one install command. A machine joins with one command, the leader learns its hardware and what its engine serves, and every request goes to a worker that holds the model. Your tools need a base URL and a key.
 
 ### Design principles
 
 1. **One binary, zero dependencies.** Static Go executable. No Python, no Docker (unless you want it), no virtualenv. Curl it down and run.
 2. **Zero config to first response.** Smart defaults everywhere. Hardware auto-detected. Model auto-picked.
 3. **The CLI tells you the next step.** `opod up` prints the key, a test `curl` and what to run next; `opod doctor` names the fix for what it finds; a mistyped command gets a "did you mean". Juniors should never stare at a blank prompt.
-4. **Heterogeneous is invisible.** Apple Silicon, NVIDIA and AMD workers behind one gateway (Intel and Tenstorrent worker images ship; see [`images/README.md`](images/README.md) for what is proven on hardware) — the user picks models, not hardware.
+4. **Heterogeneous is invisible.** NVIDIA, AMD, Intel Arc, Tenstorrent, Apple Silicon and CPU workers behind one gateway — the user picks models, not hardware. `opod image ls` says which engine has served on which vendor.
 5. **OpenAI-compatible first.** Every OpenAI-shape client connects with a base URL and a key. The few other shapes core serves — Anthropic Messages and a Vertex AI custom container (ADR-092 §1) — are translated onto the same chat path, so every engine serves them; anything else is a shim in front of the gateway, not core's job (ADR-022).
-6. **Permissive open source.** Apache 2.0. No open-core gotchas.
-7. **The CLI is the interface.** Every capability is an `opod` command, and behind it an `/admin/v1` route. There is no UI in core (ADR-022): what you can do at a terminal you can do in CI, scripts and SSH sessions, and an external manager drives the same routes.
-8. **Adding or switching a model is one action.** No hand-written YAML, no manual GGUF downloads, no separate worker-side setup. `opod model add hf:owner/repo` does the rest — picks engine, picks quant, shards if needed, distributes weights, warms the model. The default model is auto-picked from hardware on first `opod up`; to change it later, set `router.default_model` in `~/.opod/config.yaml` and restart, or `OPOD_DEFAULT_MODEL=<id> opod up`.
+6. **Permissive open source.** Apache 2.0, no usage limit, no telemetry. The separate control plane is proprietary; nothing in core is held back for it or switched off without it.
+7. **The CLI is the interface.** You run a cluster with `opod` commands, and the leader's `/admin/v1` routes stand behind them. There is no UI in core (ADR-022): what you can do at a terminal you can do in CI, scripts and SSH sessions, and an external manager drives the same routes.
+8. **Adding or switching a model is one action.** `opod model add <id>` checks that the model fits, checks that the upstream exists and pulls the weights; for a sharded catalog entry it forms the gang. The default model is auto-picked from hardware on first `opod up`; to change it later, set `router.default_model` in `~/.opod/config.yaml` and restart, or `OPOD_DEFAULT_MODEL=<id> opod up`.
 
 ---
 
-## 60-second quick start
+## Using Opod
 
-### On the first machine (becomes the leader)
+You have a leader running (the [60-second blocks](#-try-it-in-60-seconds-one-machine) above). This is what daily use looks like.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/opod-io/opod-core/main/installer/install.sh | sh
-brew install llama.cpp              # the engine; other engines: docs/ENGINES.md
-OPOD_ENGINE=llamacpp OPOD_DEFAULT_MODEL=llama-3.2-3b-gguf OPOD_PULL_DEFAULT_MODEL=1 opod up
-# without OPOD_PULL_DEFAULT_MODEL=1 the leader is router-only and serves no model of its own
-```
-
-You'll see:
-
-```
-▶ detected darwin/arm64 · 24 GB RAM · 8 cores
-✔ default model: llama-3.2-3b-gguf
-▶ auto-spawning llama-server for llama-3.2-3b-gguf on :8089 ...
-✔ llama-server ready (auto-spawned)
-✔ engine: llamacpp at http://127.0.0.1:8089
-✔ model ready: llama-3.2-3b-gguf
-
-  Opod is ready.
-
-  API:        http://localhost:8080/v1
-  Health:     http://localhost:8080/healthz
-
-  Admin API key (shown once — store it now):
-    sk-orc-<printed once>
-```
-
-The key is also saved to `~/.opod/admin.key` on the leader.
-
-### On any additional machine
+### Add a machine
 
 ```bash
 # on the leader: mint a join token
@@ -347,29 +324,72 @@ curl -fsSL https://raw.githubusercontent.com/opod-io/opod-core/main/installer/in
 OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://<leader-host>:8080?token=<token>"   # NVIDIA + pip install vllm
 ```
 
-The worker registers with the leader over plain HTTP — the leader's port must be reachable from it (same LAN or your own VPN) — reports its hardware and engine, and heartbeats every 5 s. A worker serves whatever its engine has loaded; `opod model add <id> --node <node-id>` on the leader pulls and warms a model on a specific worker.
+The worker registers with the leader over plain HTTP — each must reach the other: the worker dials the leader's port, and the leader dials the worker back on `:8081` (same LAN or your own VPN) — reports its hardware and engine, and heartbeats every 5 s. A worker serves whatever its engine has loaded; `opod model add <id> --node <node-id>` on the leader pulls and warms a model on a specific worker. A second worker with the same model is more throughput: the leader balances between them.
 
-### Test it from your terminal
+### Give each person a key
 
 ```bash
-curl http://localhost:8080/v1/chat/completions \
+opod token create dave --ttl 30d       # a user key: it can call /v1, not /admin/v1
+opod connect cursor --token <key>      # the exact settings for their tool
+```
+
+### Call it
+
+```bash
+curl http://<leader-host>:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-orc-<your-key>" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "auto",
+    "model": "llama-3.1-8b",
     "messages": [{"role":"user","content":"write fizzbuzz in rust"}]
   }'
 ```
 
-### Use it from an OpenAI-shape tool
+`GET /v1/models` lists what you can put in `model`; `"auto"` is the leader's default model. From a tool that speaks the OpenAI API:
 
 ```bash
-export OPENAI_BASE_URL=http://localhost:8080/v1
+export OPENAI_BASE_URL=http://<leader-host>:8080/v1
 export OPENAI_API_KEY=sk-orc-<your-key>
-aider --model openai/llama-3.2-3b-gguf     # the model the leader serves; any id from `opod model ls`
+aider --model openai/llama-3.1-8b
 ```
 
-Aider is now talking to your local model. Same UX, your hardware.
+### Per-request options
+
+A client can steer one request without touching the config. The body fields are for chat; the first four headers also work on embeddings and rerank. The body wins when both are set, except that `X-Opod-Session` wins over `user`.
+
+| Body field | Header | What it does |
+|---|---|---|
+| `opod.fallbacks` | `X-Opod-Fallbacks: a,b` | Models to try, in order, when the first one fails. Replaces the catalog's `fallback:` list for this request |
+| `opod.num_retries` | `X-Opod-Num-Retries: 2` | Tries each candidate up to N more times (at most 5) before the next one. A stream that has started is never retried |
+| `opod.retry_backoff_ms` | `X-Opod-Retry-Backoff-Ms: 200` | The first wait between retries; it doubles, up to 5000 |
+| `opod.sort` | `X-Opod-Sort: latency` | Orders the candidates by `latency` or `throughput`. A model name that ends in `:nitro` means `throughput` |
+| `user` | `X-Opod-Session: <id>` | Names the conversation (up to 128 bytes). With sticky sessions on, its turns go back to the worker that holds its cache |
+| — | `X-Opod-Class: sheddable` | Lowers this request's priority class (`critical`, `standard`, `sheddable`) when the policy file defines classes. It can never raise it |
+| — | `X-Opod-Probe: 1` | Marks a health check: served like any request, not counted as load |
+
+```bash
+curl http://<leader-host>:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-orc-<your-key>" -H "Content-Type: application/json" \
+  -d '{"model":"qwen3.6-27b","opod":{"fallbacks":["qwen3-14b"],"num_retries":1},
+       "messages":[{"role":"user","content":"hi"}]}'
+```
+
+Every answer carries `X-Opod-Request-Id`: quote it when you look for a request in the logs or the usage records.
+
+### Watch how the hardware is used
+
+```bash
+opod status                                  # this host, the models and the nodes
+opod status --check                          # one real request through the router, timed (newer than v0.4.10)
+opod node ls                                 # every worker and the state the leader acts on
+opod model ps                                # what is in the local engine's memory, and what is free
+curl http://<leader-host>:8080/loadz         # in flight, queue depth, KV-cache use, tokens/s, time to first token
+curl http://<leader-host>:8080/metrics       # the same story for Prometheus
+```
+
+`queue_depth` above zero for long, or `kv_used_pct` near 100, means the workers are full: add a worker with the same model. Both near zero on several workers of one model means you have a card to spare: `opod node drain <id>`, then use it for something else. [docs/SCALING-SIGNALS.md](docs/SCALING-SIGNALS.md) explains every number and how an autoscaler reads them.
+
+For who used what, set `OPOD_USAGE_OTLP_ENDPOINT` to an OpenTelemetry collector: the leader sends one record per request with the key, model, tokens, cached tokens, latency and worker. Core stores no usage history itself.
 
 ---
 
@@ -377,7 +397,7 @@ Aider is now talking to your local model. Same UX, your hardware.
 
 | You are… | Opod helps you… |
 |---|---|
-| A **10–50 person dev team** spending $30k+/yr on Claude/GPT APIs | Run the same workflows on hardware that pays for itself in <6 months |
+| A **dev team** with a growing API bill | Move the work open models handle well onto hardware you own, with a key and a usage record per person |
 | A **regulated org** (legal, health, defense) that can't send code to third parties | Keep 100% of inference on-prem — core has no vendor egress |
 | An **AI/ML lab** with mixed-spec workstations and lab Macs | Pool all of it into one cluster behind one API |
 | A **solo developer** who wants one endpoint covering their laptop, home server, and lab GPU | Use Cursor or Aider anywhere with the same key |
@@ -403,7 +423,7 @@ Aider is now talking to your local model. Same UX, your hardware.
    │  gateway   OpenAI-compatible · auth · usage push │
    │  router    placement · load · fallback chain     │
    │  admin     /admin/v1 · event stream              │
-   │  store     SQLite (nodes, models, keys, usage)   │
+   │  store     SQLite (nodes, models, keys, gangs)   │
    └────────────────────┬─────────────────────────────┘
                         │  HTTP on your LAN / VPN
         ┌───────────────┼──────────────────┐
@@ -439,22 +459,19 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 
 ### Cluster
 
-- Sleep tier: a worker's engine can drop its GPU working set and keep the process (vLLM sleep mode) — `POST /v1/model/sleep|resume` on the worker, proxied by the leader as `/admin/v1/nodes/{id}/sleep|resume`; a sleeping worker is resident but not routed to until resumed — and a request for its model resumes it: the leader wakes the worker, holds the request through the wake (up to 3 s) and serves it (`request_wake`)
-
+- Sleep tier: a worker's engine can drop its GPU working set and keep the process (vLLM sleep mode) — `POST /v1/model/sleep|resume` on the worker, from the CLI `opod node sleep|resume <id>` (`/admin/v1/nodes/{id}/sleep|resume`); the engine must have been started with sleep mode, `OPOD_SLEEP_MODE=1`; a sleeping worker is resident but not routed to until resumed — and a request for its model resumes it: the leader wakes the worker, holds the request through the wake (up to 3 s) and serves it (`request_wake`)
 - Worker unload (`worker_unload`): `POST /v1/model/unload` on a worker is the counterpart of `/v1/model/load` — the engine's unload (Ollama), or a stop of the engine process the worker launched (vLLM, SGLang, llama.cpp); idempotent, `409` while a shard part or an adapter of the model is held there, `501` when the engine cannot. The leader calls it; there is no CLI verb on it yet
-
 - One-command join — `opod join "<leader-url>?token=…"` registers a worker (hardware, and which engine it runs); heartbeats every 5 s carry the models it answers for and, from an engine that loads on request (Ollama), which of them are in memory
 - Placement by residency — a worker serves what its engine has loaded (`opod model add <id> --node a,b` pulls and warms it there; on a worker whose engine serves one model per process — vLLM, SGLang, llama.cpp — that would stop what it serves, so it is refused naming both models unless you add `--force`); the router prefers local, then the least-loaded worker
 - **Memory lifecycle** — admission control against live engine residency (a machine is never overcommitted), `opod model load --swap` with LRU evict-and-drain, `--pin` to protect a model, desired placements restored on restart, `opod down` releases engine memory by default, `--exclusive` for one-model-per-machine
 - Heterogeneous sharding for a model larger than any single node — `opod shard create <model> [N]` orchestrates every part end to end. Three backends, picked by the catalog entry's `sharding.engine`: llama.cpp **RPC parts** (layer-split, the default), a **vLLM + Ray** cluster (tensor and pipeline parallel), and **SGLang's own distributed launcher** (rank 0 serves the group). A model may run **several gangs** under one leader (`--gang <id>`) and the router picks the least loaded ready one
 - Live model migration — **built**: `opod model move <id> --from <node> --to <node>` hands a whole model to another worker by overlap, so no request fails and none waits for a cold load (no KV-cache transfer; a gang is rebuilt, not moved)
 - **Admission by worker slots, ranked by request class** (`slot_admission`, `admission_classes`): each worker states how many requests its engine serves at once (llama.cpp slots, SGLang's running-request limit, vLLM `--max-num-seqs`); the leader dispatches only into a free slot and holds the rest — `critical` before `standard` before `sheddable`, fair per key or team inside a class, each class capped at its `maxShare` of the slots (sheddable a quarter by default) while a higher class waits; with none waiting a class borrows idle slots, leaving one per worker free for the classes above — so a batch cannot push interactive callers into the engine's own queue, and an idle endpoint still runs a batch at nearly every slot. A worker that states no slot count is ungoverned and named on `/gatewayz`. When the plan's workload states the endpoint's context, a worker counts no more requests than its engine's KV pool holds at that context (`admission_kv_bound`; `/loadz` `admission_bound` says which bound applied).
-- **Prefill/decode disaggregation** (`pd_roles`, `pd_handoff`): workers started with `OPOD_WORKER_ROLE=prefill|decode` register their role; the leader prefills a chat on a prefill worker and hands the KV to a vLLM decode worker. A request is served whole on one worker — never failed — when no prefill worker takes requests or the handoff cannot apply
+- **Prefill/decode disaggregation** (`pd_roles`, `pd_handoff`): workers started with `OPOD_WORKER_ROLE=prefill|decode` register their role; the leader prefills a chat on a prefill worker and hands the KV to a vLLM decode worker. A request is served whole on one worker — never failed — when no prefill worker takes requests or the handoff cannot apply. Proven with both workers on one NVIDIA card (2026-10-26); a pair on two cards has not run yet
 - **Front doors** (`opod up --role gateway --leader <url>`): extra copies of the gateway for one endpoint. A door serves `/v1` only — no `/admin/v1`, no join surface, no engine — mirrors the leader's worker list, pushes its usage rows to the leader (the single writer) and polls back the leader's door count and lag bound (`/admin/v1/spend`)
 - **One URL for many endpoints** (`opod up --role door --routes <file>`): a door reads each request's `model`, finds the endpoint that answers it in a watched routes file (`{revision, routes[{alias, upstream, model, ca}]}`) and forwards the request there unchanged, streaming included. A name route is a lookup, not a router — no worker choice, no retry, no fallback. An **auto route** maps one name to an ordered list of endpoints (`pick: first` or `least-loaded` from each one's `/loadz`) and tries the next one, up to `maxHops`, on a 429, a 5xx, a context-length refusal or no answer — never once a stream has started. Either way the door holds no credential: the endpoint's leader checks the caller's key, and every answer names the endpoint that served it in `X-Opod-Endpoint`. `GET /v1/models` lists the models whose endpoint accepts the caller's key; an unknown model is OpenAI's `404 model_not_found`
-- Cross-platform workers: Mac (MLX), Linux+NVIDIA (vLLM, SGLang, llama.cpp, TensorRT-LLM — one node only, from NVIDIA's own `nvcr.io` image, used as NVIDIA publishes it), Linux+AMD (llama.cpp ROCm and vLLM ROCm both proven on a Radeon host; SGLang ROCm is an Instinct-only upstream build), Linux+Intel Arc (llama.cpp SYCL proven), Tenstorrent (vLLM on tt-metal, proven), CPU (llama.cpp)
+- Cross-platform workers: Mac (MLX), Linux+NVIDIA (vLLM, SGLang, llama.cpp, TensorRT-LLM — one node only, from NVIDIA's own `nvcr.io` image, used as NVIDIA publishes it), Linux+AMD (llama.cpp ROCm and vLLM ROCm both proven on a Radeon host; SGLang ROCm is an Instinct-only upstream build, not run by us), Linux+Intel Arc (llama.cpp SYCL and SGLang XPU both proven on an Arc A770; vLLM XPU needs an Xe2 card and has not served yet), Tenstorrent (vLLM on tt-metal, proven), CPU (llama.cpp)
 - No HA leader in core: a leader that dies is restarted by whatever runs it (systemd, Kubernetes); workers re-register by themselves
-
 - **Uneven layer splits, per worker** — `flags.tensor_split` (llama.cpp) and `flags.pp_layer_partition` (vLLM, SGLang) are declared per engine and validated, so a worker can weight its own split towards a bigger card instead of being bounded by the smallest. **On a llama.cpp gang the split is in force too**: a gang's flags reach its coordinator, and on a 48 GB and an 8 GB card `tensor_split` `12,8` left 11.0 GB on the one and 6.4 GB on the other, serving (measured 2026-09-29). **A vLLM or SGLang gang is not there**: `pp_layer_partition` is delivered and each rank loads its share, but the one vLLM gang it was tried on never finished starting, so do not plan a cross-machine split on those engines
 - **A worker says when its leader accepts it** (`worker_readyz`): `GET /readyz` on the worker's own port answers `200` only while the leader accepted its last register or heartbeat **and** its engine answers, else `503` saying which; `?join=only` asks the join alone (a gang part whose engine the leader starts later). Point a readiness probe there and keep `/healthz` for startup, so a worker its leader refuses leaves its Service, and a leader restart does not restart the workers
 - **A worker says goodbye on `SIGTERM`** — a process being stopped leaves the router's rotation at once, instead of costing a request per shutdown while its heartbeat ages out
@@ -476,7 +493,7 @@ opod token renew k_abc --ttl 30d                           # extend expiry
 - Prometheus metrics endpoint (`/metrics`) — per-model RPS, latency, tokens, errors — plus `vllm:num_requests_waiting`, `vllm:num_requests_running` and `vllm:kv_cache_usage_perc` beside the `opod_*` names, so a picker that reads vLLM's names can route to a leader unmodified
 - `GET /loadz` for an external autoscaler: in-flight, rpm, waking 503s, TTFT p50/p95, how many workers hold a card with a dead engine, plus the workers' own engine signals (KV-cache %, queue depth, tokens/s, prefix-cache hits) gathered from their heartbeats — a sharded endpoint's pressure comes from its gang coordinator. `OPOD_PROBE_LISTEN` puts the probes on a second, always-plain port so a scraper needs no certificate, and a request marked `X-Opod-Probe` is served like any other and counted in none of it. `GET /gatewayz` is the same idea for the front doors: how many there are and what the endpoint carries across them. See [docs/SCALING-SIGNALS.md](docs/SCALING-SIGNALS.md). How to lay out prompts so the prefix cache is reused: [docs/PROMPT-CACHE.md](docs/PROMPT-CACHE.md)
 - Per-call usage records (model, protocol, operation, tokens, cached prompt tokens, request class, latency, time to first token, worker, outcome — `ok`, `error` and `cancelled` alike: a caller who hangs up mid-stream still leaves a record), pushed as one OTLP log record per request to `OPOD_USAGE_OTLP_ENDPOINT` — your collector, or a control plane. The leader keeps no usage table: records wait in a queue bounded by `OPOD_USAGE_QUEUE_MB` (default 64 MiB, about 440 000 records) and leave it only on the receiver's 2xx, so an outage loses nothing until the queue is full; past that the oldest go first, counted on `opod_usage_dropped_total`. Each record carries `opod.leader.boot` + `opod.usage.seq`, a key a receiver deduplicates a resend by
-- Admin actions are recorded and streamed to the control plane on `/admin/v1/events/stream`
+- Admin actions and lifecycle events are recorded and streamed on `/admin/v1/events/stream`, by cursor with replay, to whatever manager or script follows it
 - OpenTelemetry / OTLP traces. Set `observability.otlp_endpoint` (or `OPOD_OTLP_ENDPOINT`) to your collector — e.g. `http://localhost:4318` — and Opod emits a full span hierarchy per request: `http.request` → `router.Chat` (covers the whole stream) → `router.Chat.attempt` (one per fallback retry) → `<engine>.Chat` (engine call with prompt/completion token counts). All six engine drivers (ollama, vllm, sglang, mlx, llamacpp, trtllm) export the same span shape. W3C `traceparent` propagation is always on so Opod participates correctly between two services that both export, and every engine call carries the trace on (through the worker, into vLLM, SGLang, llama.cpp, TensorRT-LLM or ollama), so an engine that exports its own spans joins the caller's trace; the leader's own load, unload, wake, tokenize and fallback calls carry it too. Attempt spans name the gang, its head worker and the request class; driver spans carry the engine's cached-token count when it reports one. `OPOD_TRACE_SAMPLE_RATIO` (0–1, default 1) samples the traces the leader starts; a sampled caller is always kept. Empty endpoint = no-op (zero overhead beyond the NoopTracerProvider).
 - OTLP logs. Set `OPOD_OTLP_LOGS_ENDPOINT` and the leader's own `slog` records also go to your collector (and through it to Loki, Splunk, Datadog, Elastic…), beside stderr, never instead of it. `log_level` applies to both; a slow or absent collector drops the oldest queued records and never delays a request. A collector that wants a token or sits behind a path: `OPOD_OTLP_HEADERS=Authorization=Bearer <token>` applies to traces and logs, and an endpoint's URL path is kept as a prefix (`https://gw.example.com/otel` → `…/otel/v1/logs`).
 
@@ -537,8 +554,6 @@ Opod ships a curated catalog of **49 open-weight models**, embedded in the binar
 
 Run `opod model search` to list everything live with sizes and capabilities, or `opod model info <id>` for one model's full spec. Add `--sort=released` for newest-first, `--since 2026-01-01` to filter by date, or `--json` for machine-readable output. `opod model ls`, `opod status`, `opod config show` and `opod cache ls|prune` also accept `--json`. Running any `opod model add|info|remove` or `opod connect` with no ID launches an interactive picker (type to filter; arrow keys to navigate). Output is colored when stdout is a TTY; set `NO_COLOR=1` (or `OPOD_NO_COLOR=1`) to disable.
 
-Aggregates (summaries, breakdowns) are computed by the control plane from the streams; core keeps only the raw facts.
-
 Engine reliability: when Opod auto-spawned the engine itself (`opod up` with `OPOD_ENGINE=llamacpp`), a health watchdog polls every 30 s and force-restarts the process after three consecutive failures — so a hung `llama-server` no longer requires manual intervention. For user-managed engines (Ollama, vLLM) Opod leaves the process alone but `/v1/chat/completions` now returns a typed `engine_unreachable` error with the engine name, endpoint, and the exact command to start it (`ollama serve`, `mlx_lm.server …`, etc.) when the engine isn't responding.
 
 ### Roadmap — model families not yet in catalog
@@ -548,7 +563,7 @@ These work today via `opod model add hf:owner/repo` but don't have curated YAML 
 - **Larger general / agent models** — Qwen3-235B, MiniMax-M2.7, MiMo-V2 sharded variants — pending sharded YAML entries.
 
 Shipped recently (don't fall in this list):
-- **Vision (image input)** — `gemma4-12b`, `gemma4-26b`, `gemma4-31b`, `gemma4-e2b`, `gemma4-e4b`, `qwen3-vl-8b`, `qwen3-vl-32b`, `pixtral-12b`, `moondream3`, `mimo-vl-7b`, `llama-4-scout` all serve through `/v1/chat/completions` with `image_url` content blocks.
+- **Vision (image input)** — `gemma4-12b`, `gemma4-26b`, `gemma4-31b`, `gemma4-e2b`, `gemma4-e4b`, `qwen3-vl-8b`, `qwen3-vl-32b`, `pixtral-12b`, `moondream3`, `mimo-vl-7b`, `llama-4-scout` all take `image_url` content parts on `/v1/chat/completions` when an Ollama or vLLM worker serves them; the other engines refuse an image by name.
 - **Embeddings (for RAG)** — `/v1/embeddings` is live; install `nomic-embed-text` and call it from any OpenAI-shape embedding client.
 - **Reranking (for RAG)** — `/v1/rerank` is live; `bge-reranker-v2-m3-gguf` serves on llama.cpp started with `--reranking`.
 - **Audio (input)** — `mimo-audio`, `gemma4-12b`, `gemma4-e2b`, `gemma4-e4b` declare `audio` capability for future routing; today they serve as `chat` models.
@@ -604,18 +619,17 @@ message after the tool result, so it needs a model and engine that take images.
 | Mac Mini M4 Pro, 64 GB | up to 32B Q4 | Solo agent-grade |
 | Linux + RTX 4090 (24 GB) | up to 32B AWQ | Solo agent-grade, batched |
 
-### Team of ~10 (recommended)
+### Team of ~10 (an example)
 
-| Role | Box | Cost |
-|---|---|---|
-| Big chat/agent model | Linux + 2× RTX 5090 (64 GB total), Threadripper, 128 GB RAM | ~$11k |
-| Code completion #1 | Mac Mini M4 Pro 64 GB | ~$2k |
-| Code completion #2 | Mac Mini M4 Pro 64 GB | ~$2k |
-| Leader (gateway + router, no GPU needed) | Mac Mini base / NUC | ~$1k |
-| Network | 10 GbE switch + cables | ~$0.5k |
-| **Total** | | **~$16k** |
+| Role | Box |
+|---|---|
+| Big chat/agent model | Linux + 2× RTX 5090 (64 GB total), 128 GB RAM |
+| Code completion #1 | Mac Mini M4 Pro 64 GB |
+| Code completion #2 | Mac Mini M4 Pro 64 GB |
+| Leader (gateway + router, no GPU needed) | Mac Mini base / NUC |
+| Network | 10 GbE switch + cables |
 
-Serves ~10 heavy users with headroom. Power draw ~300 W idle, ~900 W peak. Fits one 20 A circuit. Breaks even vs. typical Claude/GPT spend in ~5 months.
+This is a starting shape, not a measured capacity. How many people it carries depends on the model, the context length and how much they send at once: start here, watch [`/loadz`](#watch-how-the-hardware-is-used), and add a worker when the queue stays above zero.
 
 ### Larger team / production
 
@@ -623,7 +637,7 @@ Serves ~10 heavy users with headroom. Power draw ~300 W idle, ~900 W peak. Fits 
 - 2× Mac Mini for completion
 - 1× dedicated leader box
 
-Serves 25–50 users comfortably.
+Add workers of the flagship model for throughput; the leader balances between them.
 
 ---
 
@@ -633,8 +647,8 @@ Serves 25–50 users comfortably.
 
 Opod is a **gateway** — it doesn't include an LLM engine. You need one of the six it drives. Pick by what you want to do:
 - **llama.cpp** `llama-server` + `rpc-server` — **to pool GPUs**: one model split across machines and vendors (NVIDIA, AMD, Intel, CPU). GGUF anywhere; the engine Opod can also launch for you
-- **vLLM** — NVIDIA / ROCm / XPU at scale, Linux only: tensor parallel across the cards of one box, and a Ray gang across NVIDIA machines
-- **SGLang** — NVIDIA, and AMD Instinct; RadixAttention prefix caching; its own multi-node launcher. Linux only
+- **vLLM** — NVIDIA, AMD (ROCm) and Tenstorrent, Linux only (an Intel XPU image exists; it has not served yet): tensor parallel across the cards of one box, and a Ray gang across NVIDIA machines
+- **SGLang** — NVIDIA and Intel Arc (an AMD Instinct image exists; it has not been run); RadixAttention prefix caching; its own multi-node launcher. Linux only
 - **Ollama** — **the simplest first run** on one machine (Mac, Linux, NVIDIA, CPU). It serves each model whole on one machine, so it cannot be part of a gang, and Opod refuses tool calls on it; serve agent models through vLLM, SGLang or llama.cpp
 - **MLX-LM** — fastest on Apple Silicon, one machine
 - **TensorRT-LLM** `trtllm-serve` — NVIDIA only, one node; NVIDIA's own container image
@@ -678,13 +692,13 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://127.0.0.1:8080?t
 
 ### What the installer does
 
-1. Detects your OS + architecture (must be macOS/arm64, Linux/x86_64, or Linux/arm64)
-2. Checks for required shell tools (curl, tar)
+1. Detects your OS + architecture (macOS or Linux, arm64 or x86_64; on Windows use WSL2). The Intel Mac build is published but not tested
+2. Checks for required shell tools (curl, tar, uname)
 3. Looks for an inference engine on PATH (`llama-server`, `vllm`, `trtllm-serve`, `mlx_lm.server`, `ollama`) and, when none is there, names the one to install for your machine
 4. When Ollama is the engine, detects the broken Homebrew `ollama` formula on macOS and tells you how to fix it
 5. Fetches the **latest release** binary from GitHub Releases
 6. Verifies SHA-256 against `checksums.txt` and, when `cosign` is installed, the signature of `checksums.txt` (releases after v0.4.8; a missing or bad signature is refused — see SECURITY.md)
-7. Installs to `~/.local/bin/opod` (or `/usr/local/bin/opod` with sudo)
+7. Installs to `~/.local/bin/opod`, or `~/bin` when only that one exists (`/usr/local/bin/opod` with sudo when your home is not writable)
 8. Creates `~/.opod/catalog/` for your own catalog overrides (the bundled catalog is embedded in the binary)
 9. Prints next steps + tells you if PATH needs updating
 
@@ -703,7 +717,7 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://127.0.0.1:8080?t
 ```bash
 # pin a specific version (skips the GH API lookup — also avoids the 60/hr rate limit)
 curl -fsSL https://raw.githubusercontent.com/opod-io/opod-core/main/installer/install.sh \
-  | OPOD_VERSION=v0.1.0 sh
+  | OPOD_VERSION=v0.4.10 sh
 
 # install to a custom dir
 curl -fsSL https://raw.githubusercontent.com/opod-io/opod-core/main/installer/install.sh \
@@ -725,8 +739,9 @@ curl -fsSL https://raw.githubusercontent.com/opod-io/opod-core/main/installer/in
 
 ```bash
 # upgrade in place (no need to re-run the installer)
-opod update              # downloads latest release, verifies SHA-256, swaps binary
-opod update --check      # just check, don't install
+opod update              # downloads the latest release, verifies its checksum (and signature, with cosign), swaps the binary
+opod update --check      # just check: exit code 10 when an update is available
+opod down && opod up     # then restart the leader if it was running
 
 # uninstall — remove binary, catalog, and data dir
 rm -f ~/.local/bin/opod       # (sudo-installed? then /usr/local/bin/opod)
@@ -761,9 +776,10 @@ Requires Go 1.27+. See [ARCHITECTURE.md → Build from source](ARCHITECTURE.md#b
 | `command not found: opod` after install | Install dir not on PATH | `export PATH="$HOME/.local/bin:$PATH"` in your shell rc |
 | `opod up` works, but chat returns 502 `llama-server binary not found` | Homebrew `ollama` formula on Apple Silicon | `brew uninstall ollama && brew install --cask ollama` |
 | `opod up` says "engine not reachable" | Ollama daemon not running | `ollama serve &` (Linux: `sudo systemctl start ollama`) |
-| `Port 8080 in use` | Another process is using the port | `OPOD_LISTEN=:8081 opod up` |
+| `port :8080 is in use` | Another program listens there | `OPOD_LISTEN=:9000 opod up` (not `:8081`: a worker on the same machine listens there) |
+| `already running (pid …)` | This host's leader is up already | `opod status`, or `opod down` first |
 | `checksum MISMATCH` | Corrupt download or tampering | Re-run installer; if it persists, file a security report (see SECURITY.md) |
-| GH API rate-limited during install | Anonymous GH API limit (60/hr) | Wait, or set `OPOD_VERSION` to a release tag (e.g. `OPOD_VERSION=v0.1.0`) to skip the lookup |
+| GH API rate-limited during install | Anonymous GH API limit (60/hr) | Wait, or set `OPOD_VERSION` to a release tag (e.g. `OPOD_VERSION=v0.4.10`) to skip the lookup |
 
 ---
 
@@ -771,7 +787,9 @@ Requires Go 1.27+. See [ARCHITECTURE.md → Build from source](ARCHITECTURE.md#b
 
 Opod follows a strict "no config required for defaults" rule. Every flag has a sensible default. The config file is YAML at `~/.opod/config.yaml`, or use env vars (`OPOD_LISTEN`, `OPOD_DATA_DIR`, …).
 
-### Minimal config (auto-generated on first `opod up`)
+### Minimal config
+
+No file is written for you: without one, every setting keeps its default. `opod config path` says where to put it and `opod config show` prints what is in force.
 
 ```yaml
 # ~/.opod/config.yaml
@@ -970,7 +988,7 @@ These features are mentioned elsewhere in this README but have no YAML knob toda
 - **OIDC / SSO** — out of scope for core (see [Deliberately out of scope](#deliberately-out-of-scope)). `internal/auth/` ships API keys only.
 - **Automatic replication / a placement policy engine** — `internal/scheduler/` ships gang orchestration, the part-count picker, GGUF distribution and `model move`; nothing decides on its own that a hot model needs a second replica, or moves one to balance a fleet. That is deliberate — an external manager owns capacity (ADR-022). What *is* tunable today: `placement.*` (admission, reserve, drain), `router.placement_allowed_fails` / `placement_cooldown_seconds` (the circuit breaker), and the load-aware routing weights a manager mounts in the policy snapshot (`routing.kvWeight`, `kvSaturationPct`, `prefixAffinity`, and `stickyTtlSeconds`, which overrides `router.sticky_session_ttl_seconds` live).
 - Replication and a **mesh backend** (above) are the two real gaps. `/metrics` is no longer one of them: it is served on the main listener *and*, when `probe_listen` / `OPOD_PROBE_LISTEN` is set, on a second always-plain port beside `/healthz`, `/readyz` and `/loadz`. What is still missing there is a way to serve *only* metrics, or to authenticate them.
-- **Per-node config** — `~/.opod/node.yaml` records the last join (node id, leader URL, token, address), but only the node id is read back, by the next `opod join`; it holds no settings. A worker takes its engine endpoints from its own `config.yaml` or env vars.
+- **Per-node config** — `~/.opod/node.yaml` records the last join (node id, leader URL, address, time — never the token), but only the node id is read back, by the next `opod join`; it holds no settings. A worker takes its engine endpoints from its own `config.yaml` or env vars.
 
 ### Per-node engine override
 
@@ -990,7 +1008,7 @@ OPOD_ENGINE=vllm OPOD_VLLM_ENDPOINT=http://127.0.0.1:8000 opod join "http://lead
 opod up
 ```
 
-Re-running it after a stop reuses the store and the admin key (re-displayed from `~/.opod/admin.key` while that file exists). There is no already-running check: a second `opod up` on the same port fails with `listen :8080: … address already in use` — `opod status` shows the one that is running.
+Re-running it after a stop reuses the store and the admin key (saved in `~/.opod/admin.key`). One leader runs per data directory and port: a second `opod up` refuses with `already running (pid …)`, or with `port :8080 is in use` when another program holds the port.
 
 ### Add a node
 
@@ -1009,7 +1027,7 @@ Each worker answers `GET /readyz` on its own port (`:8081`): `200` only while th
 opod node drain <node-id>   # no new requests or shard parts go to it; what is in flight finishes
 opod node undrain <node-id> # changed your mind: back in rotation
 opod node remove <node-id>  # forget it
-opod node sleep <node-id>   # vLLM: give the GPU memory back, keep the engine running; the next request wakes it
+opod node sleep <node-id>   # vLLM started with OPOD_SLEEP_MODE=1: give the GPU memory back, keep the engine running; the next request wakes it
 opod node resume <node-id>  # wake it now
 ```
 
@@ -1097,7 +1115,7 @@ opod shard create llama-3.3-70b-sharded 2
 
 What Opod does:
 
-1. Picks 2 workers (highest RAM among the rows that can take a part) and refuses up front, with the numbers, if it cannot find them
+1. Picks 2 workers — one with a GPU before one without, then the biggest card, then the most RAM — and refuses up front, with the numbers, if it cannot find them
 2. Picks the coordinator host — the shard worker with the most GPU memory, or the one named by `head` in `POST /admin/v1/shards/create` / `OPOD_COORDINATOR_NODE`
 3. Sends `POST /v1/process/start` to every OTHER worker → launches `rpc-server -p 50052`, and waits for each to be TCP-reachable (readiness probe). The coordinator's own worker runs no rpc-server: llama-server serves that part's layers on its host's GPU, so one card never holds two parts (with `OPOD_COORDINATOR_NODE=local` the coordinator is no part and every worker runs one)
 4. On the coordinator host, launches `llama-server -m <gguf> --rpc <worker2>:50052 --port 9001 --metrics` — `--rpc` lists the other parts
@@ -1142,7 +1160,7 @@ refused create answers 409, changes nothing (the model's serving gangs keep serv
 **Caveats:**
 - Shard crash recovery is automatic for up to 5 restarts with exponential backoff (1s, 2s, 4s, 8s, 16s). After that the process enters `crashloop` state and the admin must intervene — typically by re-running `opod shard create`. Both `rpc-server` and the `llama-server` coordinator restart this way. See `internal/agent/supervisor.go`.
 - The coordinator runs on the shard worker with the most **GPU memory** — it holds the KV cache, and picking by host RAM once put it on an 8 GB card behind a 31 GB host and llama.cpp died allocating its KV buffer. The leader runs it only when the shard set has no workers. `OPOD_COORDINATOR_NODE=<node-id>` pins it (`local` forces the leader), and `POST /admin/v1/shards/create` can name a `head`.
-- Worker selection for the *parts* is naive (descending registered RAM) and doesn't factor current load; the **count** picker does read free memory (above).
+- When you give a count, the *parts* go to the strongest workers (a GPU first, then the biggest card, then the most RAM) whatever they already hold; name them with `--nodes` to choose. With no count, the picker reads free memory (above).
 
 ### List nodes
 
@@ -1182,24 +1200,24 @@ opod model search vision
 
 ```bash
 opod model add qwen3-coder-30b                  # from catalog
-opod model add hf:Qwen/Qwen3-72B-AWQ            # from HuggingFace (scheme prefix)
+opod model add hf:Qwen/Qwen3-32B-AWQ            # from HuggingFace (scheme prefix)
 opod model add ollama:phi3:mini                 # any Ollama tag
 opod model add file:/abs/path/my-finetune.gguf  # pre-downloaded GGUF
-opod model add --from ./my-model.yaml           # from a user-supplied catalog YAML
+opod model add --file ./my-model.yaml           # from a user-supplied catalog YAML
 ```
 
 **Four ways to install a model:**
 
 1. **Curated catalog** — the 49 entries embedded from `pkg/catalog` (`opod catalog ls`). Hardware-floor checks apply.
 2. **Scheme prefix** (`hf:` / `ollama:` / `file:`) — one-liner for anything the engine supports; no hardware check.
-3. **`--from <my.yaml>`** — install from a user-written catalog YAML. The file is copied into `~/.opod/catalog/` so it persists and shows up in `opod model search` / `info` next run.
+3. **`--file <my.yaml>`** — install from a user-written catalog YAML. The file is copied into `~/.opod/catalog/` so it persists and shows up in `opod model search` / `info` next run.
 4. **Drop-in dir** — write a YAML to `~/.opod/catalog/<id>.yaml` directly, then `opod model add <id>` treats it like a built-in entry. Same schema as `pkg/catalog/*.yaml` (`id`, `display_name`, `source.{type,repo,ollama_name,path}`, `hardware`, `capabilities`).
 
 This:
 1. Checks the entry's `hardware.min_ram_gb` (and `min_vram_gb`) against the cluster — an install that overshoots the floor is refused with a clear error. Pass `--force` to override (e.g. when you know swap or a quantization knob will save you).
 2. **Verifies the upstream exists** — a 5s HEAD against the Ollama registry / HuggingFace. A typo'd `hf:owner/repo` or renamed tag is refused immediately with the URL that 404'd, instead of "succeeding" and failing later at engine launch. Network trouble only warns (never blocks); `OPOD_SKIP_SOURCE_CHECK=1` for air-gapped mirrors. `--dry-run` shows the same check as a "Source check" row.
 3. Records the model in the registry
-4. Pulls the weights — on this node's engine, or on each worker named by `--node a,b` (a worker whose engine serves one model per process is refused, naming both models, unless you add `--force`). An interrupted download **starts over**: every pull is atomic and digest-checked, but HTTP resume is not implemented
+4. Pulls the weights — on this node's engine, or on each worker named by `--node a,b` (a worker whose engine serves one model per process is refused, naming both models, unless you add `--force`). Every pull is atomic. An interrupted download resumes only when you pinned the file's digest (`OPOD_MODEL_SHA256`, or `opod fetch --sha256`), because only then can the result be checked; without one it starts over
 5. Launches or asks the engine for the model, and for an entry with `sharding.required: true` hands off to `opod shard create`
 6. The gateway serves it as soon as a heartbeat reports it loaded
 
@@ -1267,7 +1285,7 @@ opod image recommend hf:Qwen/Qwen2.5-7B-Instruct --json
 `recommend` is a lookup, not a measurement: it walks the model's `recommended_engines` in order, keeps the engines
 whose images load the entry's weights (a GGUF file → llama.cpp; a safetensors Hugging Face repo → vLLM or SGLang; an
 Ollama-library entry → no image), narrows a model that must be split across workers to images that can join a gang
-(`rpc`, `ray`), and stars one pick per vendor — images proven on hardware first. Everything it passed over is listed
+(`rpc`, `ray`, `sglang`), and stars one pick per vendor — images proven on hardware first. Everything it passed over is listed
 with the reason. Whether the model fits a card is `min_vram_gb` in the answer and your call. Every sub-verb takes
 `--json`; image fields are `name`, `repository`, `role`, `engine`, `vendor`, `arch`, `dockerfile`, `base`, `weights`,
 `gang`, `proven`, `hardware`, `families`, `requires`, `summary`, `notes` (plus `tag` on a release binary — there is no floating `latest`, pin a digest).
@@ -1323,7 +1341,7 @@ Prints the exact commands to roll back whatever `opod connect` set up — does N
 ### For a teammate: `opod token create <name>`
 
 ```bash
-opod token create hadi            # a user-scope API key, printed once
+opod token create alice           # a user-scope API key, printed once
 opod connect cursor --token <key> # the snippet for their tool, with that key
 ```
 
@@ -1396,7 +1414,6 @@ print(resp.choices[0].message.content)
 | `POST` | `/v1/embeddings` | Embedding models (e.g. `nomic-embed-text`): Ollama's own API, or the OpenAI `/v1/embeddings` of a vLLM / SGLang / MLX-LM / llama.cpp engine |
 | `POST` | `/v1/rerank` | `{model, query, documents, top_n, return_documents}` → `results` most relevant first, each `{index, relevance_score, document.text}`. Served by a reranker model on vLLM, SGLang, or llama.cpp started with `--reranking`; Ollama and MLX-LM have no rerank route and answer `501 rerank_not_supported` (ADR-084) |
 | `GET` | `/v1/models` | Lists the models a request can be answered for now: installed on the leader, or held by a worker that takes new work. A model held only by drained or lost workers is not listed; one that is merely asleep (sleeping workers, or a plan that scales to zero) is, because a request for it is how it wakes (`503` + `Retry-After`) |
-
 | `POST` | `/v1/messages` | Anthropic Messages (streamed or not) on every chat model, translated to the chat path (`pkg/protocol`): system, text and base64 images, `tool_use` / `tool_result`, tools and `tool_choice`, `thinking` (the engine's reasoning as `thinking` blocks) and `output_config`. `cache_control`, `context_management` and unknown fields are ignored; server tools, `mcp_servers`, `container`, documents and image URLs are refused `400` in Anthropic's envelope (ADR-092 §1). Usage rows say protocol `anthropic` |
 | `POST` | `/v1/messages/count_tokens` | Anthropic's token count for a Messages body |
 | `POST` / `GET` | `AIP_PREDICT_ROUTE` / `AIP_HEALTH_ROUTE` | Only with `OPOD_VERTEX=1`: Vertex AI's predict (`{instances, parameters}` → `{predictions}`) and health routes, no key (Vertex's IAM authenticates). Vertex's gRPC `PredictionService` is served on the same port over HTTP/2 |
@@ -1419,6 +1436,8 @@ The legacy `/v1/completions` route and the Responses API are not served.
 | `GET` | `/admin/v1/nodes` | List nodes |
 | `POST` | `/admin/v1/nodes/register` | (scope=admin or node) Worker registration |
 | `POST` | `/admin/v1/nodes/heartbeat` | (scope=admin or node) Worker heartbeat with loaded models, the engine's load sample and whether it sleeps |
+| `POST` | `/admin/v1/nodes/kv-blocks` | (scope=admin or node) A worker's prefix-cache changes, sent as they happen, so the leader routes on what each worker holds |
+| `GET` | `/admin/v1/prefix-blocks` | The leader's relay of that index to its front doors (newline-delimited JSON) |
 | `POST` | `/admin/v1/nodes/{id}/drain` `/undrain` | Take a worker out of rotation (no new requests or shard parts; in-flight finishes; survives heartbeats and a re-register) / put it back. The leader's own `local` node is refused |
 | `POST` | `/admin/v1/nodes/{id}/sleep` `/resume` | Sleep tier: the worker's engine drops its GPU working set / wakes (vLLM sleep mode; engines without one answer 501 `unsupported`) |
 | `DELETE` | `/admin/v1/nodes/{id}` | Forget a node |
@@ -1445,11 +1464,11 @@ The legacy `/v1/completions` route and the Responses API are not served.
 | `DELETE` | `/admin/v1/shards/{model_id}` | Tear down every gang of a sharded model |
 | `DELETE` | `/admin/v1/shards/{model_id}/{gang_id}` | Tear down one gang (feature `shard_groups`); the model keeps its placement while any gang is left |
 | `GET` | `/admin/v1/events/stream` | Lifecycle + admin-action events, by cursor with replay |
-| `GET` | `/admin/v1/events` | Server-Sent Events. Push-on-change for `models` / `nodes` / `shards` topics. Sends a 25 s `keepalive` comment so proxies don't idle. Auth via Bearer or `?key=` query param. |
+| `GET` | `/admin/v1/events` | Server-Sent Events. Push-on-change for the `models`, `nodes`, `shards`, `usage` and `audit` topics. Sends a 25 s `keepalive` comment so proxies don't idle. Auth via Bearer or `?key=` query param. |
 | `GET` | `/admin/v1/cache/stats` | Response-cache driver + counters |
 | `DELETE` | `/admin/v1/cache` | Flush the response cache (`?namespace=…` or `?all=1`) |
 
-All `/admin/v1` routes require an admin key (`opod token create --admin`), except the worker pair, which also accepts a node key. The subset an external manager may rely on across releases is frozen in `internal/leader/contract.go` and served by `/admin/v1/capabilities`; see [ARCHITECTURE.md → Stable admin surface](ARCHITECTURE.md#stable-admin-surface-v1).
+All `/admin/v1` routes require an admin key (`opod token create --admin`), except the three worker routes (`nodes/register`, `nodes/heartbeat`, `nodes/kv-blocks`), which also accept a node key. The subset an external manager may rely on across releases is frozen in `internal/leader/contract.go` and served by `/admin/v1/capabilities`; see [ARCHITECTURE.md → Stable admin surface](ARCHITECTURE.md#stable-admin-surface-v1).
 
 ### Model routing rules
 
@@ -1466,7 +1485,7 @@ All `/admin/v1` routes require an admin key (`opod token create --admin`), excep
 
 ## CLI reference
 
-The CLI is the whole interface: every admin action is a command here, and each one calls an `/admin/v1` route you can also script. Most subcommands launch an interactive picker (type to filter, ↑↓/enter) when called with no argument or an unknown ID, so you rarely need to memorize an ID.
+The CLI is core's interface: a cluster is run with the commands here, and the leader's `/admin/v1` routes do the same from a script (runtime LoRA adapters are API-only today). `opod model add|info|remove` and `opod connect` open an interactive picker (type to filter, ↑↓/enter) when called without an ID.
 
 ```
 # --- lifecycle ---
@@ -1488,13 +1507,17 @@ opod up [--no-wizard] [--auto-pull=false] [--exclusive] [--unload-on-exit]
 opod down [--no-unload]          Stop the local node and release engine memory
                                   (--no-unload leaves models resident)
 opod status [--json]             Show local + cluster status, and the front doors the leader hears from
-opod status --check [MODEL]      Send one real request through the router and time it (no MODEL: one that is loaded)
-opod cache responses [--flush]   The leader's response cache: hits and misses, or drop it
+opod status --check [--json] [MODEL]
+                                  Send one real request through the router and time it (no MODEL: one that is loaded)
+opod cache responses [--flush [--namespace N]] [--json]
+                                  The leader's response cache: hits and misses, or drop it
 opod join "<url>?token=…" [--gpu N] [--vram-budget GB]
                                   Join an existing cluster as a worker (optionally
-                                  pinned to one GPU and a memory budget)
-opod doctor                      Diagnose common problems
-opod update [--check] [--version vX.Y.Z] [--force]
+                                  pinned to one GPU and a memory budget). Without
+                                  ?token= it uses $OPOD_JOIN_TOKEN, which keeps the
+                                  token out of the process list
+opod doctor [--json]             Diagnose common problems; each one with its fix
+opod update [--check] [--version vX.Y.Z] [--force] [--yes]
                                   Check / install the latest (or a pinned) Opod release
 opod upgrade                     Alias for `update`
 opod completion <bash|zsh|fish>  Print a shell completion script
@@ -1506,13 +1529,15 @@ opod node ls                     List nodes
 opod node show <id>              Inspect a node
 opod node drain <id>             Drain a node (no new requests or shard parts; in-flight finishes)
 opod node undrain <id>           Put a drained node back in rotation
+opod node sleep <id>             Free a vLLM worker's GPU memory, engine kept running
+opod node resume <id>            Wake it now (a request for its model also does)
 opod node remove <id> [--yes]    Forget a node (prompts unless --yes)
 
 # --- models (non-sharded) ---
 opod model search [q] [--sort=released] [--since YYYY-MM-DD] [--json]
                                   Search catalog with optional date filters
 opod model ls [--json]           List installed models
-opod model add <id> [--force] [--dry-run] [--node a,b] [--from file.yaml]
+opod model add <id> [--force] [--dry-run] [--node a,b] [--file file.yaml]
                                   Install a model. --dry-run previews size/RAM/
                                   engine/ETA without pulling weights; --node pulls
                                   and warms it on the named workers.
@@ -1524,7 +1549,7 @@ opod catalog export <dir>        Write it out as files (overrides go beside them
 # --- container images (embedded manifest; offline, read-only) ---
 opod image ls [--engine E] [--vendor V] [--json]
                                   The published images: engine, vendor,
-                                  platforms, gang (rpc | ray | -), proven
+                                  platforms, gang (rpc | ray | sglang | -), proven
 opod image show <image> [--json] One image: node requirements, limits, base
 opod image recommend <model> [--vendor V] [--json]
                                   Which image serves a catalog model (or
@@ -1607,12 +1632,13 @@ opod batch run (--input <file|url> | --input-url <signed url>) --base-url <url>
                                   Key: $OPOD_API_KEY
 
 # --- sharded models (one model split across N machines) ---
-opod shard create <model> [N] [--nodes a,b,c] [--tp N] [--pp N] [--gang ID]
+opod shard create <model> [N] [--nodes a,b,c] [--tp N] [--pp N] [--gang ID] [--dry-run]
                                   Orchestrate a sharded model across N workers
                                   (--nodes pins them; --tp/--pp for a vLLM or SGLang
                                   gang; --gang names a SECOND copy of the model that
                                   serves in parallel. Without --gang, a create
-                                  replaces every gang of the model)
+                                  replaces every gang of the model. --dry-run checks
+                                  the shape and creates nothing)
 opod shard ls                    List every part + coordinator, per gang
 opod shard remove <model> [--gang ID] [--yes]
                                   Tear down a sharded model, or just one gang
@@ -1652,7 +1678,7 @@ opod doctor
 
 Common issues:
 
-- Port 8080 in use → set `listen: ":8081"` in config
+- Port 8080 in use → set `listen: ":9000"` in config (a worker on the same machine uses `:8081`)
 - macOS firewall blocking the listen port → System Settings → Network → Firewall → allow incoming connections for `opod`
 - Insufficient memory → pick a smaller model (`opod model add llama-3.2-3b`)
 
@@ -1661,7 +1687,7 @@ Common issues:
 - Token revoked or expired — mint a fresh one on the leader: `opod token create --node`
 - Clock skew >5 minutes between leader and node (the HMAC replay window) — fix NTP
 - `node <id> is bound to a different key` — that node id was registered by another node key. Join with the same token, join with a node certificate, or forget the old row on the leader (`opod node remove <id>`) first
-- Leader unreachable from the worker — joining happens over plain LAN HTTP today (no built-in tailnet/mesh; there are no `mesh.*` config keys). Make sure the worker can reach `http://<leader-host>:8080` directly (same LAN or VPN, no firewall in between)
+- Leader unreachable from the worker — joining happens over plain LAN HTTP today (no built-in tailnet/mesh; there are no `mesh.*` config keys). Make sure the worker can reach `http://<leader-host>:8080` directly (same LAN or VPN, no firewall in between), and the leader can reach the worker on `:8081`; set `OPOD_ADVERTISE_ADDR=<ip>:8081` on the worker when its default address is the wrong one
 
 ### Slow inference
 
@@ -1721,6 +1747,11 @@ machine limit, not an image one). SGLang's ROCm build is Instinct-only upstream,
 through llama.cpp or vLLM instead. Per-image limits are in [`images/README.md`](images/README.md) and in
 `opod image show <image>`.
 
+**Does Opod support Intel and Tenstorrent?**
+Yes, on Linux. On an Intel Arc A770, llama.cpp (alone and inside mixed-vendor gangs) and SGLang (one card, and tensor
+parallel over two machines) have served; vLLM needs a newer Xe2 card and has not served there yet. On Tenstorrent, vLLM has
+served on one Blackhole chip and on four chips in one machine.
+
 **Can I run this on Windows?**
 Workers no (no MLX, no native vLLM). Leader/CLI yes via WSL2. Native Windows isn't a near-term priority.
 
@@ -1735,7 +1766,7 @@ Opod is a **self-hosted LLM gateway** and **inference router**. If you found thi
 - **Ollama frontend / multi-machine Ollama** — Opod puts several Ollama (or vLLM / MLX-LM / llama.cpp) nodes behind one gateway with keys and usage records. Each Ollama node serves whole models; to split one model across machines, those nodes run llama.cpp or vLLM instead.
 - **Private inference cluster / on-prem LLM gateway** — keep all inference on a trusted LAN or Tailscale; nothing leaves your network.
 - **Self-hosted Cursor / Aider / Continue backend** — drop-in OpenAI-compatible URL for IDE coding tools.
-- **AI gateway with per-user keys + usage records + audit** for teams of 10-50 spending $30k+/yr on Claude / GPT.
+- **AI gateway with per-user keys + usage records + audit** for teams that want open models on their own hardware.
 - **Sharded inference orchestrator / distributed LLM inference** — split a model larger than any single machine across multiple workers via `llama.cpp` RPC (layer split), vLLM + Ray (tensor and pipeline parallelism), or SGLang's distributed launcher; several gangs of one model behind one URL.
 - **Heterogeneous GPU cluster / multi-vendor GPU inference** — NVIDIA (CUDA), AMD (ROCm), Intel Arc (SYCL), Tenstorrent, Apple Silicon (MLX) and CPU workers behind one endpoint; one llama.cpp gang can mix vendors. What has served per engine × vendor: [`images/README.md`](images/README.md).
 - **KV-cache-aware routing / prefix caching** — the leader routes by each worker's KV-cache use and by the prompt prefixes its engine already caches, isolates caches per team or key, bounds admission by the KV pool, and hands KV from prefill to decode workers (prefill/decode disaggregation on vLLM).

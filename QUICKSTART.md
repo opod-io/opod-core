@@ -652,7 +652,7 @@ Other options:
 
 ```bash
 opod update --check              # see if there's a new version, don't install
-opod update --version v0.1.0     # pin a specific version (see github.com/opod-io/opod-core/releases)
+opod update --version v0.4.10     # pin a specific version (see github.com/opod-io/opod-core/releases)
 opod update --force              # reinstall even if already on the latest
 opod upgrade                     # alias of `update`
 ```
