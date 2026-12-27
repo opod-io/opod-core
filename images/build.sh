@@ -75,9 +75,9 @@ SGLANG_INTEL_BASE=${SGLANG_INTEL_BASE:-lmsysorg/sglang:v0.5.22-xpu@sha256:faa2df
 # build is a thin layer on a very fat base — bump the tag deliberately and check
 # it against the tt-kmd version on the fleet, which tt-metal is strict about.
 # The tag must match the tt-metal/vLLM commits of the model spec being served
-# (see images/worker-tt/Dockerfile): the default is the one tt-inference-server
-# 0.10.1 names for Blackhole P150 / P150X4 LLMs.
-VLLM_TT_BASE=${VLLM_TT_BASE:-ghcr.io/tenstorrent/tt-inference-server/vllm-tt-metal-src-release-ubuntu-22.04-amd64:0.10.0-55fd115-aa4ae1e@sha256:e48d532e8ea57141896af4cd2f098b406b081476a6cbb48d110c7f124873ea8f}
+# (see images/worker-tt/README.md): the default is the one tt-inference-server
+# 0.28.0 names for Llama-3.1-8B-Instruct on one Blackhole P150.
+VLLM_TT_BASE=${VLLM_TT_BASE:-ghcr.io/tenstorrent/tt-inference-server/vllm-tt-metal-src-release-ubuntu-22.04-amd64:0.18.0-c49bb76-6b4a3a7@sha256:b1d9d8421069c0bc83541defa11769c5d92b4e87c49326bbbb04e29f0b158c91}
 ARCH=${ARCH:-amd64}
 PLATFORM=linux/$ARCH
 LLAMA_RELEASE=$(sed -nE 's/^ARG LLAMA_RELEASE=(.*)$/\1/p' images/worker-llamacpp/Dockerfile.rpc-cuda)
