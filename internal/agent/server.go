@@ -951,6 +951,7 @@ func (s *Server) launchVLLM(model, servedName string) error {
 		Command:     "/bin/sh",
 		Args:        []string{"-lc", cmdline},
 		Env:         env,
+		ServeAddr:   net.JoinHostPort(host, strconv.Itoa(port)),
 		Restart:     true,
 		MaxRestarts: 3,
 		Adapt:       vllmFitContext(s.EngineFlags, cmdline),
@@ -1146,6 +1147,7 @@ func (s *Server) launchSGLang(model, servedName string) error {
 		ID:          "sglang-serve",
 		Command:     "/bin/sh",
 		Args:        []string{"-lc", cmdline},
+		ServeAddr:   net.JoinHostPort(host, strconv.Itoa(port)),
 		Restart:     true,
 		MaxRestarts: 3,
 		Explain:     sglangMemFractionExplain,
@@ -1296,6 +1298,7 @@ func (s *Server) launchLlamaServer(nativeName, repo, file, path, alias string) e
 		ID:          "llama-server",
 		Command:     "/bin/sh",
 		Args:        []string{"-lc", "exec llama-server " + strings.Join(quoted, " ")},
+		ServeAddr:   net.JoinHostPort(host, strconv.Itoa(port)),
 		Restart:     true,
 		MaxRestarts: 5,
 	})

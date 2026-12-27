@@ -27,6 +27,13 @@ the last section.
 - **A front door never sees half a gang.** Each refresh of its list deleted and re-added every gang part, so a request in that
   moment could find a healthy gang without its head. The list is now replaced in one step.
 
+- **An engine that stops listening but does not exit is ended and restarted.** vLLM 0.33 on `SIGTERM` closes its port and
+  waits for its clients, who wait for it: their requests hung with no error, and the worker went on reporting its engine as
+  `serving`. The worker now ends, as a crash, an engine whose address accepted connections and then refuses them for 15 s. Its
+  open requests end in an error, and the engine restarts under its usual limit. Only a refusal counts: an engine that is loading,
+  or busy with a long prompt, is left alone. Gang heads are watched too (`ServeAddr` in the process spec); a head that is not
+  restarted in place loses its gang, which is formed again.
+
 - **The CLI reaches the admin routes an operator needs (T24.195).** `opod node sleep|resume`, `opod status --check [MODEL]` (one
   real request through the router), `opod cache responses [--flush]`, and `opod status` names the front doors and which are silent.
 - **The default request limits are shared constants, and `routing.speedRank` is gone.** `pkg/nodeapi` now carries what a

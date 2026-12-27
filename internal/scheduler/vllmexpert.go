@@ -55,6 +55,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -211,6 +212,9 @@ func (o *Orchestrator) createShardedVLLMExpert(ctx context.Context, entry models
 			// restart: a rank restarted alone cannot rejoin a formed group — the
 			// gang is re-formed whole, by the manager or the heal loop.
 			Restart: false,
+		}
+		if rank == 0 { // the only rank that serves
+			spec.ServeAddr = net.JoinHostPort(host, strconv.Itoa(servePort))
 		}
 		if _, err := o.callWorkerStart(ctx, w, spec); err != nil {
 			o.rollback(ctx, created)

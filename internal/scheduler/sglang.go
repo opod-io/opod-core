@@ -36,6 +36,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -132,6 +133,9 @@ func (o *Orchestrator) createShardedSGLang(ctx context.Context, entry models.Ent
 			// the vLLM backend makes.
 			Restart:  false,
 			KVEvents: rank == 0 && kvArgs != "", // rank 0's worker subscribes
+		}
+		if rank == 0 { // the only rank that serves
+			spec.ServeAddr = net.JoinHostPort(host, strconv.Itoa(servePort))
 		}
 		if _, err := o.callWorkerStart(ctx, w, spec); err != nil {
 			o.rollback(ctx, created)

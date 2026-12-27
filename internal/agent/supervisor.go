@@ -66,6 +66,14 @@ type ProcessSpec struct {
 	// Callers that launch a model server should set this generously.
 	ReadyTimeout time.Duration
 
+	// ServeAddr is the host:port an engine answers requests on. When set, the
+	// supervisor ends the process if that address, having accepted a
+	// connection, then refuses them (supervisor_deaf.go). It gates nothing: an
+	// engine whose load is too long to probe for readiness still sets it.
+	// Defaults to the health address of a process with a HealthPath. A worker
+	// older than the field ignores it.
+	ServeAddr string `json:",omitempty"`
+
 	// Restart, when true, makes the supervisor re-launch the process on
 	// abnormal exit (anything other than an explicit Stop). Sharding uses
 	// this so a single rpc-server dying mid-stream doesn't take a whole
@@ -147,6 +155,9 @@ type Process struct {
 	// reaper recorded for the current generation.
 	exited  chan struct{}
 	exitErr error
+	// endedWhy is set when the supervisor itself ended the current generation
+	// (endDeaf); it is reported in place of the bare "signal: killed".
+	endedWhy error
 	// readyAt is when the current generation passed its readiness probe;
 	// used for the stableUptime restart-counter reset.
 	readyAt time.Time
@@ -168,6 +179,8 @@ type Supervisor struct {
 	// crashloop: the moments the worker's heartbeat would otherwise report up
 	// to one interval late (Changes).
 	changed chan struct{}
+	// How an engine that stopped listening is noticed (supervisor_deaf.go).
+	deafFor, deafEvery time.Duration
 }
 
 func NewSupervisor(log *slog.Logger) *Supervisor {
@@ -175,9 +188,11 @@ func NewSupervisor(log *slog.Logger) *Supervisor {
 		log = slog.Default()
 	}
 	return &Supervisor{
-		procs:   make(map[string]*Process),
-		log:     log,
-		changed: make(chan struct{}, 1),
+		procs:     make(map[string]*Process),
+		log:       log,
+		changed:   make(chan struct{}, 1),
+		deafFor:   deafFor,
+		deafEvery: deafEvery,
 	}
 }
 
@@ -269,6 +284,9 @@ func (s *Supervisor) register(spec ProcessSpec) (*Process, error) {
 	addr := ""
 	if spec.HealthPort > 0 {
 		addr = net.JoinHostPort(spec.HealthHost, strconv.Itoa(spec.HealthPort))
+		if spec.HealthPath != "" && spec.ServeAddr == "" {
+			spec.ServeAddr = addr
+		}
 	}
 
 	p := &Process{
@@ -395,6 +413,7 @@ func (s *Supervisor) launchProc(ctx context.Context, p *Process) error {
 	p.cancel = cancel
 	p.exited = exited
 	p.exitErr = nil
+	p.endedWhy = nil
 	p.readyAt = time.Time{}
 	p.Info.PID = cmd.Process.Pid
 	p.Info.StartedAt = time.Now()
@@ -451,6 +470,9 @@ func (s *Supervisor) launchProc(ctx context.Context, p *Process) error {
 	s.notifyChanged()
 
 	go s.superviseExit(p, gen, exited)
+	if spec.ServeAddr != "" {
+		go s.watchDeaf(p, gen, spec.ServeAddr, exited)
+	}
 
 	s.log.Info("process started", "id", spec.ID, "pid", p.Info.PID, "command", spec.Command, "addr", p.Info.Address, "restarts", p.Info.Restarts)
 	return nil
@@ -642,6 +664,9 @@ func (s *Supervisor) superviseExit(p *Process, gen int, exited <-chan struct{}) 
 		p.Info.Restarts = 0
 	}
 	exitErr := p.exitErr
+	if p.endedWhy != nil {
+		exitErr = p.endedWhy
+	}
 	if exitErr != nil {
 		p.Info.Status = "failed"
 		// Carry the engine's own output on the ExitErr. A process that started

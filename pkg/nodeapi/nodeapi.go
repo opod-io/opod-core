@@ -880,6 +880,11 @@ type ProcessSpec struct {
 	// ReadyTimeout bounds the readiness probe; 0 = the worker's default, which
 	// suits a process that listens immediately and not one that loads a model.
 	ReadyTimeout time.Duration `json:"ReadyTimeout"`
+	// ServeAddr is the host:port an engine answers requests on. The worker ends
+	// the process, as a crash, when that address has accepted a connection and
+	// then refuses them for 15 s. Omitted = the health address when HealthPath
+	// is set, else not watched.
+	ServeAddr string `json:"ServeAddr,omitempty"`
 	// Restart re-launches the process on an abnormal exit, up to MaxRestarts
 	// (0 = the worker's default) with RestartBackoff doubling between tries.
 	Restart        bool          `json:"Restart"`

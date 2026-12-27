@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -195,8 +196,9 @@ func (o *Orchestrator) createShardedVLLMRay(ctx context.Context, entry models.En
 		// No auto-restart: a crashed vLLM leaves stale Ray actors that poison the
 		// next attempt (ActorHandleNotFound across sessions). One clean try; the
 		// operator recreates the Ray cluster to retry.
-		Restart:  false,
-		KVEvents: kvArgs != "", // the head's worker subscribes
+		Restart:   false,
+		ServeAddr: net.JoinHostPort(headHost, strconv.Itoa(vllmPort)),
+		KVEvents:  kvArgs != "", // the head's worker subscribes
 	}
 	if _, err := o.callWorkerStart(ctx, head, vllmSpec); err != nil {
 		o.rollback(ctx, created)

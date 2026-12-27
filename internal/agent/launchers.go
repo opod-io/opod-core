@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -96,6 +97,7 @@ func (s *Server) launchTRTLLM(model, servedName string) error {
 		ID:          "trtllm-serve",
 		Command:     "/bin/sh",
 		Args:        []string{"-lc", cmdline},
+		ServeAddr:   net.JoinHostPort(host, strconv.Itoa(port)),
 		Restart:     true,
 		MaxRestarts: 3,
 	})
