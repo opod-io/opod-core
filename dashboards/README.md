@@ -21,10 +21,11 @@ build your own: `opod_time_to_first_token_seconds{model}` (streamed answers only
 feels), the router series (`opod_router_picks_total{path,outcome}`, `opod_router_inflight{node}`,
 `opod_router_fallback_total{op,reason}`, `opod_router_attempt_duration_seconds{model,outcome}`,
 `opod_router_cooldowns_active`, `opod_router_sticky_hits_total{outcome}`), the response cache
-(`opod_cache_hits_total{path}` / `opod_cache_misses_total{path}`). Two names you will see in the registry are
-**declared but never incremented** — `opod_callback_sent_total` and `opod_callback_queue_depth`:
-the callback sinks left core with ADR-022 and the declarations are the last thing to remove. Do not
-build a panel on them. `internal/metrics/metrics.go` is the list that decides.
+(`opod_cache_hits_total{path}` / `opod_cache_misses_total{path}`), the admission gate
+(`opod_admission_slots{model}`, `opod_admission_in_flight{model,class}`, `opod_admission_held{class}`,
+`opod_admission_wait_seconds{class}`, `opod_admission_shed_total{class,reason}`), the usage queue
+(`opod_usage_queue_bytes`, `opod_usage_dropped_total{reason}`, `opod_usage_sent_total`) and the
+prefill/decode handoff (`opod_pd_handoff_total{outcome}`). `internal/metrics/metrics.go` is the list that decides.
 
 For anything the metrics cannot answer about *capacity* — queue depth, KV-cache use, TTFT
 percentiles, how many workers hold a card with a dead engine — read `GET /loadz` instead; it is the
@@ -51,13 +52,13 @@ scrape_configs:
       - targets: ['localhost:8080']
 ```
 
-**Scrape the probe port instead, when there is one.** Setting `probe_listen` (`OPOD_PROBE_LISTEN=:8081`)
+**Scrape the probe port instead, when there is one.** Setting `probe_listen` (`OPOD_PROBE_LISTEN=:8082`; not `:8081`, where a worker on the same machine listens)
 puts `/healthz`, `/readyz`, `/loadz` and `/metrics` on a second listener that is **always plain HTTP**,
 whatever TLS the main one speaks. That is the target you want: if the leader serves a certificate
 (`tls_cert` / `tls_key`), scraping the main port means handing Prometheus that CA — or, in practice,
 turning verification off. Nothing authenticated is routed to the probe port and its router is built
 from scratch, so a new `/admin/v1` route cannot appear there by accident. Point the scrape config at
-`localhost:8081` and leave `:8080` for clients.
+`localhost:8082` and leave `:8080` for clients.
 
 **Note:** `/metrics` is registered before the auth middleware and is always unauthenticated by design — `auth.require_keys` only protects the `/v1/*` API surface, not metrics. There is no way to authenticate it or to serve metrics *only*. So if the port is reachable beyond localhost, protect it at the network level: bind to a private interface, firewall it to your Prometheus host, or front it with a reverse proxy that enforces auth. (An `authorization:` bearer block in the scrape config is only meaningful if such a proxy requires it — Opod itself ignores it on `/metrics`.)
 

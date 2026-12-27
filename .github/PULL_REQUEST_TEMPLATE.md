@@ -25,10 +25,11 @@ Closes #
 
 - [ ] One change per PR — no drive-by edits in unrelated files
 - [ ] `make check` (or `go vet ./... && go test ./...`) passes locally
+- [ ] Every commit is signed off (`git commit -s`, the DCO)
 - [ ] Added or updated tests where behavior changed
 - [ ] Updated docs in the same PR — `README.md`, `QUICKSTART.md`, `MODELS.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, or CLI `--help` as applicable
 - [ ] If a new CLI command: added it to `cmd/opod/main.go` help + `opod <cmd> --help` examples
-- [ ] If a new container image: the row exists in all four of `images/build.sh`, `.github/workflows/images.yml`, `images/images.yaml` and `images/README.md` (`make integration` checks this)
+- [ ] If a new container image: the row exists in all four of `images/build.sh`, `.github/workflows/images.yml`, `images/images.yaml` and `images/README.md` (`make check` tests this)
 - [ ] PR title follows the convention from existing commits (e.g. `feat: ...`, `fix: ...`, `docs: ...`, `images: ...`)
 - [ ] No secrets, API keys, or tokens committed
 

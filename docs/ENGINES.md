@@ -6,7 +6,7 @@ Opod does not run models itself. A **worker** (`opod join`) drives one **engine*
 - [How a worker runs its engine](#how-a-worker-runs-its-engine)
 - [llama.cpp](#llamacpp) — any vendor, gangs across machines
 - [vLLM](#vllm) — NVIDIA throughput, tensor parallel, Ray gangs
-- [SGLang](#sglang) — NVIDIA, prefix-cache heavy workloads
+- [SGLang](#sglang) — NVIDIA and Intel Arc, prefix-cache heavy workloads
 - [TensorRT-LLM](#tensorrt-llm) — NVIDIA's own serving stack, one node
 - [MLX-LM](#mlx-lm) — Apple Silicon
 - [Ollama](#ollama) — the simplest single machine
@@ -30,7 +30,7 @@ opod token create --node         # prints the join token the workers use below a
 | Your hardware | Your goal | Engine |
 |---|---|---|
 | One NVIDIA card or a box of them | Throughput, many users, tool calls | **vLLM** |
-| Two or more NVIDIA machines | One model across them | **vLLM** + Ray gang, or **llama.cpp** RPC gang |
+| Two or more NVIDIA machines | One model across them | **vLLM** + Ray gang, **SGLang** gang, or **llama.cpp** RPC gang |
 | Mixed cards: NVIDIA + AMD + Intel, or big + small | One model across them | **llama.cpp** RPC gang |
 | AMD Radeon or Intel Arc | One card | **llama.cpp** (or vLLM ROCm on AMD) |
 | NVIDIA, long shared prompts (agents, RAG) | Prefix-cache reuse | **SGLang** |
@@ -43,7 +43,7 @@ What has served on real hardware, per engine and vendor (from [`images/images.ya
 | Engine | NVIDIA | AMD | Intel | Tenstorrent | CPU | Gang across machines |
 |---|---|---|---|---|---|---|
 | llama.cpp | ✅ | ✅ one card | ✅ Arc A770 | — | ✅ | ✅ RPC parts, mixed vendors |
-| vLLM | ✅ | ✅ one card | ❌ not yet | ✅ | — | ✅ Ray, pipeline parallel 2 on NVIDIA |
+| vLLM | ✅ | ✅ one card | ❌ not yet | ✅ | — | ✅ Ray, pipeline and tensor parallel 2 on NVIDIA |
 | SGLang | ✅ one card | ❌ Instinct build, not run | ✅ Arc A770 | — | — | ✅ tensor and pipeline parallel 2 on NVIDIA, tensor parallel 2 on Intel A770; not run on AMD |
 | TensorRT-LLM | ✅ one card | — | — | — | — | ❌ one node only |
 | MLX-LM | Apple Silicon only | | | | | ❌ |
@@ -53,7 +53,7 @@ The proof is for the container images on hardware. The plain `pip` and `brew` in
 
 ## How a worker runs its engine
 
-You never start vLLM, SGLang, TensorRT-LLM or llama-server by hand. You tell the worker **which engine** and **which model**, and the worker:
+You do not start vLLM, SGLang, TensorRT-LLM or llama-server by hand (MLX-LM and Ollama you do start: see below). You tell the worker **which engine** and **which model**, and the worker:
 
 1. starts the engine process with the right flags (`--served-model-name`, tensor parallel, memory fraction, tool-call parser),
 2. waits until it answers,
@@ -66,7 +66,7 @@ OPOD_ENGINE=<engine> OPOD_LOAD_MODEL=<catalog id> opod join "http://<leader-host
 | Variable | Meaning |
 |---|---|
 | `OPOD_ENGINE` | `llamacpp`, `vllm`, `sglang`, `trtllm`, `mlx` or `ollama` |
-| `OPOD_LOAD_MODEL` | A catalog id (`opod catalog ls`). The catalog names the repo and file to download |
+| `OPOD_LOAD_MODEL` | A catalog id (`opod catalog ls`). The catalog names the repo and file to download. An entry whose source is `ollama:` has none for the other engines: add `OPOD_LOAD_REPO` |
 | `OPOD_LOAD_REPO`, `OPOD_LOAD_FILE` | Use another Hugging Face repo (and GGUF file) under that id |
 | `OPOD_ENGINE_FLAGS` | JSON of engine knobs — see [Engine flags](#engine-flags) |
 | `HF_TOKEN` | For gated Hugging Face repos |
@@ -75,7 +75,13 @@ OPOD_ENGINE=<engine> OPOD_LOAD_MODEL=<catalog id> opod join "http://<leader-host
 
 Instead of `OPOD_LOAD_MODEL`, you can also join an idle worker and place a model from the leader: `opod model add <id> --node <node-id>`.
 
-One worker serves one model at a time on vLLM, SGLang, TensorRT-LLM and llama.cpp. For a second model on the same machine, start a second worker (`opod join --gpu <index>` pins it to one card).
+One worker serves one model at a time on vLLM, SGLang, TensorRT-LLM and llama.cpp. For a second model on the same machine, start a second worker. It needs its own port, node id, data directory and engine port:
+
+```bash
+OPOD_NODE_ID=worker-b OPOD_DATA_DIR=~/.opod-b OPOD_ADVERTISE_ADDR=<this host's ip>:8091 \
+OPOD_ENGINE=vllm OPOD_VLLM_ENDPOINT=http://127.0.0.1:8001 OPOD_LOAD_MODEL=<catalog id> \
+  opod join --gpu 1 "http://<leader-host>:8080?token=<token>"      # --gpu pins it to one card
+```
 
 ---
 
@@ -154,18 +160,18 @@ The worker runs `vllm serve <repo> --served-model-name llama-3.1-8b …`. On a b
 
 `llama-3.1-8b` is 16 GB of weights, so it needs a 24 GB card. Any Hugging Face repo vLLM can serve works under a catalog id with `OPOD_LOAD_REPO=<owner>/<repo>`. vLLM-ready catalog entries include `llama-3.1-8b`, `mimo-7b`, `pixtral-12b`, `moondream3`.
 
-**A gang across two NVIDIA machines** uses a catalog entry whose `sharding.engine` is `vllm` (for example `mimo-7b-ray`): `opod shard create mimo-7b-ray --pp 2`. Pipeline parallel 2 over two 48 GB cards in two machines served on 2026-09-14.
+**A gang across two NVIDIA machines** uses a catalog entry whose `sharding.engine` is `vllm` (for example `mimo-7b-ray`): `opod shard create mimo-7b-ray --pp 2`. Pipeline parallel 2 over two 48 GB cards in two machines served on 2026-09-14, and again over two 8 GB cards on 2026-12-25. Tensor parallel across the two machines (`--tp 2`) also served (2026-12-07); on plain ethernet it is the slow shape.
 
 ---
 
 ## SGLang
 
-**For:** NVIDIA workloads that repeat long prompts — agents, RAG, chat with long system prompts — where RadixAttention reuses the prefix cache. Linux only.
+**For:** NVIDIA workloads that repeat long prompts — agents, RAG, chat with long system prompts — where RadixAttention reuses the prefix cache. Also Intel Arc through its image. Linux only.
 
 ### Install
 
 ```bash
-pip install uv && uv pip install sglang     # the worker runs `python3 -m sglang.launch_server`, so python3 must see it
+pip install uv && uv pip install sglang     # in a virtualenv; the worker runs `python3 -m sglang.launch_server`, so python3 must see it
 ```
 
 ### Run
@@ -175,6 +181,8 @@ OPOD_ENGINE=sglang OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://<leader-host>:
 ```
 
 The worker starts SGLang on port 30000 with the model's tool-call parser from the catalog. Tensor parallel: `OPOD_ENGINE_FLAGS='{"tp":"2"}'`.
+
+**A gang across machines** uses SGLang's own launcher and a catalog entry with `sharding.engine: sglang` (none is bundled: write one, see [`pkg/catalog/README.md`](../pkg/catalog/README.md#sharding)). Served over two machines: tensor and pipeline parallel 2 on NVIDIA (2026-10-16), tensor parallel 2 on Intel Arc A770 (2026-11-07).
 
 One known limit: SGLang v0.5.21 cannot run a **pipeline** (pp > 1) of a Llama-family model with tied embeddings; Opod refuses that gang by name. Use tensor parallel or vLLM.
 
@@ -236,21 +244,25 @@ Ollama is Opod's default engine when `OPOD_ENGINE` is not set. As a worker: `OPO
 
 ## Container images
 
-Every engine except TensorRT-LLM and MLX-LM ships as a worker image with `opod` inside. The same images run under the Opod Control Plane on Kubernetes. On a plain Docker host:
+vLLM, SGLang and llama.cpp ship as worker images with `opod` inside. Ollama and MLX-LM run on the host, and TensorRT-LLM runs in NVIDIA's own image (above). The same images run under the Opod Control Plane on Kubernetes. On a plain Docker host:
 
 ```bash
 docker run -d --name opod-worker --gpus all --ipc host --network host \
   -v /data/models:/data/models \
   -e OPOD_ROLE=worker -e OPOD_LEADER_URL=http://<leader-host>:8080 -e OPOD_JOIN_TOKEN=<token> \
   -e OPOD_ENGINE=vllm -e OPOD_LOAD_MODEL=llama-3.1-8b \
-  ghcr.io/opod-io/opod-worker-vllm-nvidia:latest
+  ghcr.io/opod-io/opod-worker-vllm-nvidia:0.4.10      # the release you run; there is no maintained `latest`
 ```
 
 | Image | Engine · vendor | Docker device flags |
 |---|---|---|
 | `opod-worker-vllm-nvidia` | vLLM · NVIDIA | `--gpus all --ipc host` |
 | `opod-worker-vllm-amd` | vLLM · AMD ROCm | `--device /dev/kfd --device /dev/dri --group-add video --ipc host` |
+| `opod-worker-vllm-intel` | vLLM · Intel Xe2 (has not served yet) | `--device /dev/dri --ipc host` |
+| `opod-worker-vllm-tt` | vLLM · Tenstorrent | see [`images/worker-tt/README.md`](../images/worker-tt/README.md) |
 | `opod-worker-sglang-nvidia` | SGLang · NVIDIA (driver 580+) | `--gpus all --ipc host` |
+| `opod-worker-sglang-intel` | SGLang · Intel Arc | `--device /dev/dri --ipc host` |
+| `opod-worker-sglang-amd` | SGLang · AMD Instinct (has not been run) | `--device /dev/kfd --device /dev/dri --group-add video --ipc host` |
 | `opod-worker-llamacpp-nvidia` | llama.cpp + RPC · NVIDIA | `--gpus all` |
 | `opod-worker-llamacpp-amd` | llama.cpp + RPC · AMD ROCm | `--device /dev/kfd --device /dev/dri --group-add video` |
 | `opod-worker-llamacpp-intel` | llama.cpp + RPC · Intel SYCL | `--device /dev/dri` |
@@ -271,6 +283,7 @@ All pull from `ghcr.io/opod-io/` without a login. Set `OPOD_ENGINE` to match the
 | llama.cpp | `ctx`, `ngl`, `parallel`, `kv_cache_type`, `kv_unified`, `tensor_split`, `log_verbosity`, `extra` |
 | vLLM, SGLang, llama.cpp | `context_scale` + `context_native` (YaRN past the native window: vLLM `--hf-overrides {"rope_parameters":…,"max_position_embeddings":N×F}`, SGLang `--json-model-override-args` with `rope_scaling` and `rope_parameters`, llama.cpp `--rope-scaling yarn --rope-scale F --yarn-orig-ctx N`; the control plane writes `context_native`) |
 | llama.cpp | `slot_cache` (`on`: `--slot-save-path` under the models volume, one folder per model; the worker saves every slot that holds a prompt on the way out and restores them once the engine answers again) |
+| vLLM | `kv_tier_fs` (an absolute directory: a disk tier below the host-memory tier that `extra` sets with `--kv-offloading-size N`; ignored without one). Bound it with `opod cache kv-prune` |
 | vLLM | `perf_profile` (`default`; `latency` → `--performance-mode interactivity`; `throughput` → `--performance-mode throughput`) |
 | vLLM, SGLang, llama.cpp | `reasoning` (`auto` default: vLLM/SGLang `--reasoning-parser` from the catalog's `reasoning_parser`; llama.cpp extracts on its own. `off`: no parser; llama.cpp `--reasoning-format none`) |
 | vLLM, SGLang, llama.cpp | `prefill_chunk_tokens` (vLLM `--max-num-batched-tokens`, SGLang `--chunked-prefill-size`, or llama.cpp `-ub`, with `-b` raised to it above 2048; 256–65536. On llama.cpp it is also the longest input an embeddings or rerank server takes) |
@@ -282,7 +295,7 @@ All pull from `ghcr.io/opod-io/` without a login. Set `OPOD_ENGINE` to match the
 
 Example: `OPOD_ENGINE_FLAGS='{"tp":"2","max_model_len":"16384"}'`.
 
-To share one card between two workers, give each a memory budget: `opod join --gpu 0 --vram-budget 12 "…"`. The worker turns it into the engine's own memory knob.
+To share one card between two workers, give each a memory budget: `opod join --gpu 0 --vram-budget 12 "…"`. The worker turns it into the engine's own memory knob. The second worker also needs its own port and node id ([above](#how-a-worker-runs-its-engine)).
 
 ---
 
@@ -290,7 +303,7 @@ To share one card between two workers, give each a memory budget: `opod join --g
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `opod node ls` shows the worker, but requests for its model answer 404 | The engine is still loading (vLLM takes minutes on a large model) | Wait for the next heartbeat; `opod node show <id>` prints the node's full record as JSON |
+| `opod node ls` shows the worker, but requests for its model answer `503` ("no workers are awake for this model") | The engine is still loading (vLLM takes minutes on a large model) | Wait for the next heartbeat; `opod node show <id>` prints the node's full record as JSON |
 | `auto-spawn failed: … not reachable` on `opod up` with llama.cpp | `llama-server` is not on PATH, or the download outran the budget | `which llama-server`; then run `opod up` again |
 | `400 … tools` on an Ollama model | Ollama's tool protocol is a different shape | Serve that model on vLLM, SGLang or llama.cpp |
 | A gang will not form: `rpc-server not found` | llama.cpp built without `-DGGML_RPC=ON`, or the Homebrew bottle | Build from source as above |

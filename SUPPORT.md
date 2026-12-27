@@ -13,6 +13,7 @@
 
 - [README](README.md) — install, configuration reference, CLI reference
 - [QUICKSTART](QUICKSTART.md) — a two-machine cluster in a few minutes
+- [docs/ENGINES](docs/ENGINES.md) — install and run each engine
 - [MODELS](MODELS.md) — the shipped catalog and the picker table
 - [ARCHITECTURE](ARCHITECTURE.md) — how the leader, workers, router and engines fit together
 - [CHANGELOG](CHANGELOG.md) — what shipped, newest first
@@ -20,7 +21,7 @@
 ## What to include in a question
 
 - `opod version` and your OS / architecture
-- The engine you run (Ollama, vLLM, SGLang, llama.cpp, MLX-LM) and its version
+- The engine you run (Ollama, vLLM, SGLang, TensorRT-LLM, llama.cpp, MLX-LM) and its version
 - The command you ran and the full output, with any key or token redacted (`sk-orc-…`)
 - For a cluster question: how many nodes, which one is the leader, and `opod node ls`
 

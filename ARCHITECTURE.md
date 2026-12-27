@@ -44,15 +44,15 @@ Deep-dive design for contributors and maintainers. For user-facing docs, see [RE
 
 1. Run on a single laptop *and* a multi-node cluster with the same binary.
 2. One-command install. Zero config to first response.
-3. Drop-in compatibility with the OpenAI API (chat, embeddings, models) — the one protocol surface (ADR-022).
-4. Mac + Linux + NVIDIA in one fleet, transparently.
+3. Drop-in compatibility with the OpenAI API (chat, embeddings, models) and `/v1/rerank`. Anthropic Messages and a Vertex AI container are translated onto the same chat path (ADR-022, ADR-084, ADR-092).
+4. NVIDIA, AMD, Intel, Tenstorrent, Apple Silicon and CPU workers in one fleet, transparently.
 5. Strong defaults; expert overrides via YAML.
 6. Maintainable by junior engineers — small surface, no magic.
 
 ### Non-goals
 
 1. Training or fine-tuning.
-2. Beating frontier models. We surface them via fallback.
+2. Beating frontier models, or proxying to them: core has no vendor egress (ADR-022).
 3. Replacing Kubernetes for general workloads.
 4. Windows-native workers.
 
@@ -99,7 +99,7 @@ Two distinct planes:
 - **North-south** — clients → gateway → router → engine (local or remote). Data plane. Latency-sensitive. Per-request work; KV caches live in the chosen engine.
 - **East-west** — control plane ↔ agents. Cluster management. Lower volume. Direct HTTP: agents POST register/heartbeat to the leader's admin API, and the leader calls each worker's HTTP server directly. There is no message broker.
 
-A control-plane DB outage does **not** kill in-flight requests — the router keeps using its in-memory cache of node addresses + worker tokens. If a node disappears mid-stream, the next request will surface the routing error; the cache is rebuilt from the placements table once the DB is back.
+A store outage does **not** kill in-flight requests: their connections to the workers are already open. A new request reads the placements table, so while the store does not answer the router falls back to the leader's own engine (`fallback-to-local`, outcome `store-error`).
 
 ---
 
@@ -114,8 +114,8 @@ One binary, seven modes determined by subcommand (and by `--role` on `opod up`):
 | `opod up --role door --routes <file>` | **Door (one URL for many endpoints, ADR-087)**: an HTTP surface and a watched routes file (`adminapi.DoorRoutes`), nothing else — no store, no engine, no catalog, no key, no Router. Reads each request's `model`, looks the alias up and forwards the request to that endpoint through the stdlib reverse proxy, headers and body as sent (`Authorization` included; the one change is `model`, rewritten to the route's `model` when it differs from the alias, because a leader routes by its own model id) and every stream chunk flushed as it arrives. Chooses no worker: there is still one router per endpoint, its leader. A name route retries nothing and falls back to nothing. An **auto route** (ADR-092 §8, `doorauto.go`) is a name the owner maps to an ordered `candidates` list: `pick` `first` (the owner's order) or `least-loaded` (each candidate's `/loadz`, in-flight plus queued per serving worker, cached 2 s; no serving worker or no answer → last); the door tries the next candidate up to `maxHops` (default 1) on 429, any 5xx (a status line precedes the first token, so a started stream is never retried), a context-length refusal or no answer, and a request carrying `tools` skips a candidate without `tools`. Every answer carries `X-Opod-Endpoint` (the endpoint that served); that endpoint's leader records the usage. The endpoint's leader verifies the caller's key, so a key for A sent with B's model is refused by B. `GET /v1/models` asks every endpoint with the caller's key and lists the aliases answered 200, cached 10 s per SHA-256 of the key. Unknown / empty model, or `auto` with no auto route of that name → `404 model_not_found`; an unreachable endpoint → `502 upstream_unavailable` for that model only. Body caps are the leader's per route. An https upstream is trusted through the route's `ca` PEM only. Serves `/healthz`, `/readyz` (ready once a routes file has been read) and `/gatewayz` (`role: door`, routes revision and age) |
 | `opod join "<url>?token=…"` | **Worker**: agent.Loop (heartbeat with loaded_models) · agent.Server (OpenAI-compat passthrough bound to the LAN/tailnet address) · local engine adapter |
 | `opod <cmd>` (e.g. `node ls`, `model add`) | One-shot CLI; reads SQLite directly or calls the leader's admin API |
-| `opod doctor` | Stand-alone diagnostics — port availability, Ollama reachability, catalog count, hardware summary |
-| `opod update` / `opod upgrade` | Hits `api.github.com/repos/opod-io/opod-core/releases/latest`, downloads the matching platform tarball, verifies SHA-256 against `checksums.txt` when the release ships one (a listed-but-mismatched or unlisted asset is refused), atomically replaces the running binary. Restarts are user-driven (`opod down && opod up`). |
+| `opod doctor` | Stand-alone diagnostics — hardware, config, leader, port, admin key, engine reachability, llama.cpp binaries, data dir, catalog (and its signatures); each problem with its fix, exit 1 when there is one |
+| `opod update` / `opod upgrade` | Hits `api.github.com/repos/opod-io/opod-core/releases/latest`, downloads the matching platform tarball, asks before replacing (`--yes` skips it), verifies SHA-256 against `checksums.txt` (a missing list, a mismatched or an unlisted asset is refused) and, when `cosign` is on PATH, that list's signature for releases after v0.4.8, then atomically replaces the running binary. Restarts are user-driven (`opod down && opod up`). |
 
 The leader and worker share the same internal packages; the difference is which subsystems are wired up in `cmd/opod/main.go`. A gateway is the leader's own code with the admin surface not mounted (`internal/leader/server.go` returns the router before the `/admin/v1` group) and three loops running in place of a registry it owns (`internal/gateway`).
 
@@ -132,7 +132,7 @@ The leader and worker share the same internal packages; the difference is which 
 ### Graceful shutdown
 
 - Stop accepting new HTTP connections
-- Wait up to 30 s on a leader (10 s on a worker's HTTP server) for in-flight requests
+- Wait up to 23 s on a leader (10 s on a worker, `OPOD_DRAIN_SECONDS`) for in-flight requests
 - Stop background goroutines (heartbeat loop on workers, supervised engine processes, cache reaper)
 - Flush metrics, traces, logs
 - Close DB
@@ -147,31 +147,35 @@ The Router is what makes "leverage multiple machines" mean something. It impleme
    Handler.Chat(req)
         │
         ▼
-   Router.pick(model)              ← internal/router/router.go
+   Router.pick(model)              ← internal/router/pick.go
         │
-        ├─ store.Placements.GetByNode("local", model) → has it? → return local engine
+        ├─ a sharded model with a ready gang? → return that gang's coordinator
         │
-        └─ store.Placements.GetByModel(model)
+        ├─ store.Placements.GetByNode("local") → has it? → return local engine
+        │
+        └─ store.Placements.Holders(model)     (rows with status "ready")
                 │
                 ▼
-           filter: status == "ready"
+           keep the workers that take new work (takingRequests)
                 │
                 ▼
-           sort by router.inflight[nodeID] ASC
+           rank by load, then prefix and session pins (rankCandidates)
                 │
                 ▼
-           pick first → store.Nodes.Get(id) → build/cached VLLM driver
-                                              pointing at node.Address
-                                              with node.WorkerToken
+           pick first → build/cached vLLM-wire client
+                                              pointing at node.Address,
+                                              signing as the node
                 ▼
            return remoteEngine
 ```
 
-### Selection policy (v0.3)
+### Selection policy in short
+
+The full order is under [Router](#router).
 
 1. **Local first.** If the leader's local engine has the model, use it. Lowest latency, no network hop.
-2. **Least-loaded worker** otherwise. The router maintains an in-process `map[nodeID]int` of in-flight request counts and picks the lowest.
-3. **Fall back to local** if no node has the model. Local will return a clear "model not found" the client can act on.
+2. **Least-loaded worker** otherwise: in-flight requests, the engine's queue and its KV-cache use together (see [Router](#router)).
+3. **Fall back to local** if no node has the model. A leader that serves only through workers answers `503` + `Retry-After` before it gets there (`capacity.go`); a leader with an engine of its own returns that engine's answer.
 
 The router's wrapping of the engine channel decrements the in-flight counter when the upstream stream closes, so counts stay accurate without explicit acknowledgement from the caller.
 
@@ -237,17 +241,18 @@ no control plane to tell it, falls back to what it can detect.
 
 ### Worker HTTP server (`internal/agent/server.go`)
 
-Each worker runs a thin HTTP server bound to the address it reported at registration time. `GET /healthz` and `GET /readyz` are the only unauthenticated routes; every other one is signed (below). The whole surface, as registered in `agent.Server.Start`:
+Each worker runs a thin HTTP server bound to the address it reported at registration time (or to `OPOD_BIND_ADDR` when that is set). `GET /healthz` and `GET /readyz` are the only unauthenticated routes; every other one is signed (below). The whole surface, as registered in `agent.Server.Start`:
 
 | Route | Behavior |
 |---|---|
 | `GET /healthz` | Calls `Engine.Health(ctx)`; returns 200 if the local engine is reachable. No auth. |
-| `GET /readyz` | Feature `worker_readyz`: 200 only when the leader accepted this worker's last register or heartbeat AND the engine is reachable; otherwise 503 saying which (the leader's status code, an unreachable leader, or the engine). `?join=only` asks the join alone, for a gang part whose engine the leader starts later. A worker its leader refuses serves nothing, so a manager points readiness here and keeps `/healthz` for a startup check — a leader restart must not restart its workers. No auth. |
+| `GET /readyz` | Feature `worker_readyz`: 200 only when the leader accepted this worker's last register or heartbeat AND the engine is reachable and has answered one generation (`warmup.go`); otherwise 503 saying which (the leader's status code, an unreachable leader, or the engine). `?join=only` asks the join alone, for a gang part whose engine the leader starts later. A worker its leader refuses serves nothing, so a manager points readiness here and keeps `/healthz` for a startup check — a leader restart must not restart its workers. No auth. |
 | `GET /v1/models` | Calls `Engine.List(ctx)` and emits the OpenAI `{"object":"list","data":[…]}` shape. |
 | `POST /v1/chat/completions` | Decodes the OpenAI request, calls `Engine.Chat(ctx, req)`, re-emits as SSE (stream=true) or aggregated JSON (stream=false). |
 | `POST /v1/embeddings` | The same for the embedding shape — the leader talks to a worker over the OpenAI wire, not only for chat. |
 | `POST /v1/rerank` | The same for rerank (ADR-084): the worker's engine scores, the worker answers in vLLM's shape, and an engine with no rerank route is a named `501 rerank_not_supported`. |
 | `POST /v1/model/load` · `/unload` | Pull + load a model on this worker, or let it go (`worker_unload`: the engine's unload, or a stop of the engine process the worker launched). |
+| `GET /v1/load` · `GET /v1/sampling-defaults` · `POST /v1/tokenize` | What the leader's router asks: a fresh engine load sample (`load_pull`), the served model's own sampling defaults (`pd_handoff`), and a prompt's tokens (`kv_block_events`; the leader has no tokenizer). |
 | `POST /v1/model/sleep` · `/resume` | Sleep tier (`worker_sleep`): the engine drops its GPU working set and keeps the process; `501 unsupported` on an engine without one. |
 | `GET /v1/adapters` · `POST /v1/adapters/load` · `/unload` | LoRA variants held, loaded and dropped at runtime (`lora`), served as `<base>:<name>`. |
 | `POST /v1/process/start` · `/stop` · `/list` · `/get` · `/logs` | The supervisor, which is how a gang's parts (an `rpc-server`, a Ray daemon, an `sglang.launch_server` rank) are launched and watched. `/get` is the readiness poll for the `202` from `/start`. |
@@ -264,7 +269,7 @@ Auth is HMAC-based: the leader and agent both sign requests with the per-node wo
 CREATE TABLE model_placements (
     node_id    TEXT NOT NULL,    -- "local" for the leader, or a worker node id
     model_id   TEXT NOT NULL,    -- the engine-native model id (e.g. "llama3.2:1b")
-    status     TEXT NOT NULL,    -- "ready" | "loading" | "draining" | "error"
+    status     TEXT NOT NULL,    -- "ready" | "loading" | "draining" | "sleeping" | "released" | "error"
     last_seen  INTEGER NOT NULL,
     cold       INTEGER NOT NULL DEFAULT 0,  -- 1 = the worker answers for it, it is not in memory now
     PRIMARY KEY (node_id, model_id)
@@ -296,7 +301,7 @@ engine**:
   checks footprint (weights + ~20%) against `total RAM × (1 − reserve)` minus
   live resident bytes, and refuses rather than overcommit.
 - **Evict-and-swap**: with `swap`, victims are chosen LRU (from the usage
-  table) among non-pinned residents, drained via the `draining` placement
+  queue's last-used map, which starts empty at boot) among non-pinned residents, drained via the `draining` placement
   status + the router's in-flight counts, unloaded (`keep_alive:0`), and
   audit-logged (`model_evicted`).
 - **Desired placements** (`desired_placements` table: priority, pinned) are
@@ -306,8 +311,8 @@ engine**:
   `opod up` does not unless started with `--unload-on-exit` / `OPOD_UNLOAD_ON_EXIT=1` (dev-restart friendliness — the supervisor still kills
   any Opod-spawned engine processes either way).
 
-Worker-side enforcement is deferred: workers load models via their own
-`opod model add`, the leader's only remote unload is the model move's
+Worker-side enforcement is deferred: a worker loads the model it was started for
+(`OPOD_LOAD_MODEL`) or the one the leader places on it, the leader's only remote unload is the model move's
 (the worker's `/v1/model/unload`, `internal/scheduler/workerclient.go`), and heartbeats
 rewrite worker placements every 5s (they never touch `node_id="local"`, which
 is why local draining is safe).
@@ -320,8 +325,8 @@ For models that don't fit on a single machine, `llama.cpp`'s `--rpc` mode lets t
 
 | File | Role |
 |---|---|
-| `internal/agent/supervisor.go` | Process supervisor used on both leader and workers. Start/Stop/Logs with a TCP readiness probe. |
-| `internal/agent/server.go` | Worker exposes `POST /v1/process/start`, `/stop`, `/list`, `/logs` — token-auth'd, calls into the supervisor. |
+| `internal/agent/supervisor.go` | Process supervisor used on both leader and workers. Start/Stop/Logs with a TCP or HTTP readiness probe. |
+| `internal/agent/server.go` | Worker exposes `POST /v1/process/start`, `/stop`, `/list`, `/get`, `/logs` — HMAC-signed, calls into the supervisor. |
 | `internal/scheduler/sharding.go` | Leader-side `Orchestrator.CreateSharded` / `RemoveSharded`. Picks workers, calls their process endpoints, launches the coordinator locally, persists shard rows. |
 | `internal/scheduler/llamacpp.go` | Single-node `EnsureLlamaServer` — `cmd_up` calls this when `engine.preferred=llamacpp` and nothing is listening on `llamacpp_endpoint`. Same `ProcessSpec` shape as the sharding coordinator, just without `--rpc`. |
 | `internal/engines/llamacpp/` | Driver that talks OpenAI-compat to a `llama-server` (single-node or RPC coordinator — driver doesn't care). Composes `engines/openaicompat` like vLLM/MLX. |
@@ -336,26 +341,29 @@ For models that don't fit on a single machine, `llama.cpp`'s `--rpc` mode lets t
             ▼
    Orchestrator.CreateSharded(entry, 2):
        │
-       ├─ pickWorkers(2) — rows scheduler.WorkerFor accepts, descending RAM;
+       ├─ CheckShardShape, then pickWorkers(2) — rows scheduler.WorkerFor accepts,
+       │     strongest first (a card before none, then the biggest card, then RAM);
        │     fewer than 2 → refused here (409), nothing torn down or started
        │
-       ├─ for each worker i:
-       │     spec = { id, command: "rpc-server", args: ["-p", port],
+       ├─ pickCoordinatorHost — the strongest of them, or the named head;
+       │     coordinatorGGUF puts the weights on that host only
+       │
+       ├─ for each OTHER worker:
+       │     spec = { id, command: "rpc-server", args: ["-p", port, "-H", host],
        │              healthPort: port }
        │     POST <worker>/v1/process/start
-       │     (worker supervisor launches rpc-server,
-       │      waits for TCP readiness on port, returns PID)
+       │     (worker supervisor launches rpc-server, waits for TCP readiness)
        │     persist Shard{role:"rpc", node_id:<worker>, address:<worker>:<port>}
        │
-       ├─ leader.Supervisor.Start("llama-server",
-       │     args: ["-m", <gguf>, "--rpc", "w1:port,w2:port", "--port", 9001])
-       │   wait for TCP readiness on 9001
-       │   persist Shard{role:"coordinator", node_id:"local", address:"127.0.0.1:9001"}
+       ├─ POST <coordinator>/v1/process/start "llama-server",
+       │     args: ["-m", <gguf>, "--port", 9001, "--metrics", "--rpc", "w2:port"]
+       │   wait for 200 from its /health (the model is loaded)
+       │   persist Shard{role:"coordinator", node_id:<coordinator>, address:<coordinator>:9001}
        │
        └─ Placement{node_id:"local", model_id:<id>, status:"ready"}
 
-   Now the Router sees this placement; when a client requests the model,
-   shardCoordinator() returns a llamacpp engine pointing at 127.0.0.1:9001.
+   When a client requests the model, shardCoordinator() returns a llamacpp
+   engine pointing at <coordinator>:9001.
 ```
 
 #### Several gangs of one model (feature `shard_groups`)
@@ -407,7 +415,7 @@ placement while any gang is left.
 
 - **Which rows are workers is one rule** — `scheduler.WorkerFor` — asked by the CLI's shard-count picker (`WorkerMemoryFacts`), by the leader's own pick for a count without nodes (`pickWorkers`) and by the check of a named list (`pickWorkersByID`, which `model add --node` uses too): state `ready` (so never a draining node), an address, a heartbeat within `router.heartbeat_max_age_seconds` (60 s when that check is off), and never the leader's own `local` row — it reads ready and has an address, but that address is the gateway, which has no `/v1/process/start`. A create that cannot find its workers is refused **before** the gang it would replace is torn down and before any process starts (`scheduler.ErrUnplaceable` → `409`), and the message carries the numbers: `need 3 ready workers, have 1 (w1); not counted: local — the leader's own row, not a worker; w2 — state draining; w3 — last heartbeat 4m0s ago`.
 - If any rpc-server fails to come up (readiness timeout, process exits), `Orchestrator.rollback()` stops every previously-launched process and returns the error to the caller (the CLI, or whoever called `/admin/v1/shards/create`).
-- A create also ends at once, with a reason, when the leader learns a part's worker went away while the gang formed (a new boot id, a stale part, the node removed — `scheduler.ErrPartLost`, `partlost.go`). The HTTP answer is a `502` whose `error.code` says which failure it is (feature `shard_create_error_codes`): `gang_part_lost` is definite — the gang did not form, its parts were stopped — and so is `gang_part_failed`, a part's process (the coordinator, an rpc-server or a rank) that reported `failed` or `crashloop` while the gang formed, whose message carries the engine's own last lines; while `gang_create_in_flight` is a refusal because another create of the gang (or the whole model) holds its guard, and says nothing about the gang. A `409` refusal may carry a code too: `sglang_pp_tied_llama` (§ Three gang backends) is definite — the shape cannot run on that engine, and nothing was touched. A manager keys on the code, never the message.
+- A create also ends at once, with a reason, when the leader learns a part's worker went away while the gang formed (a new boot id, a stale part, the node removed — `scheduler.ErrPartLost`, `partlost.go`). The HTTP answer is a `502` whose `error.code` says which failure it is (feature `shard_create_error_codes`): `gang_part_lost` is definite — the gang did not form, its parts were stopped — and so is `gang_part_failed`, a part's process (the coordinator, an rpc-server or a rank) that reported `failed` or `crashloop` while the gang formed, whose message carries the engine's own last lines; while `gang_create_in_flight` is a refusal because another create of the gang (or the whole model) holds its guard, and says nothing about the gang. A `409` refusal may carry a code too: `sglang_pp_tied_llama` (§ Four gang backends) is definite — the shape cannot run on that engine, and nothing was touched. A manager keys on the code, never the message.
 - The heal loop (`planheal.go`) that re-forms a gang its mounted plan declares backs off a gang after a heal that failed — 15 s, then 30 s, then 60 s at most; reset when a heal succeeds, the gang is present again, or the plan changes that gang's shape — so a manager's own create gets the gang's guard between attempts instead of being refused `gang_create_in_flight` by a heal that restarts the moment the last one ends. A failed heal records `shard.heal_failed` on the event stream (feature `shard_heal_failed_event`) with the gang, the plan revision it read, the create's `error.code` and its reason, so a manager that never got the guard still reads the leader's definite answer.
 - A teardown (a reincarnated worker, a stale part, `DELETE` of one gang) removes the gang **as it read it**: rows are deleted only while they still match what was read (`ShardStore.DeleteRows`), because a gang formed again under the same id reuses its part ids, and a stop that waits on a dead pod address must not let the late delete take the new gang with it.
 - If a shard process crashes *after* CreateSharded returns, the supervisor auto-restarts it up to 5 times with exponential backoff (1s, 2s, 4s, 8s, 16s; capped at 30s for any longer chain). After 5 the process enters `crashloop` state and stays there — the admin must intervene. Both `rpc-server` (per-shard) and the `llama-server` coordinator are restart-enabled; the policy is set on the `agent.ProcessSpec` at launch time in `internal/scheduler/sharding.go`. Explicit `Stop()` suppresses any pending restart.
@@ -491,21 +499,22 @@ renders the worker sets — the line only makes Gloo follow `NCCL_SOCKET_IFNAME`
 one-process shape has not run on a machine with several cards yet.
 
 No bundled catalog entry sets `sharding.engine: sglang` yet — the SGLang gang is reached through an override
-entry (`~/.opod/catalog`, `$OPOD_CATALOG_DIR`) or a control-plane plan. `images.yaml`'s `gang` column knows
-only `rpc` and `ray`, so an SGLang image's row says nothing there.
+entry (`~/.opod/catalog`, `$OPOD_CATALOG_DIR`) or a control-plane plan. It has served over two machines: tensor and
+pipeline parallel 2 on NVIDIA (2026-10-16), tensor parallel 2 on Intel Arc A770 (2026-11-07); not run on AMD.
 
-#### Experimental: vLLM + Ray backend (true tensor / pipeline parallelism)
+#### The vLLM + Ray backend (true tensor / pipeline parallelism)
 
 The default sharding path above is **layer-split** — llama.cpp's RPC backend cuts the
-model by layers, not tensors. A separate, **experimental** backend instead brings up a
+model by layers, not tensors. The vLLM backend instead brings up a
 Ray cluster and launches `vllm serve … --distributed-executor-backend ray
 --tensor-parallel-size <TP> --pipeline-parallel-size <PP>`, giving genuine
 tensor- **and** pipeline-parallel sharding. It is opt-in per catalog entry
-(`sharding.engine: vllm`) and currently **alpha** — exactly one catalog entry uses it
-(`mimo-7b-ray`, labeled `TEST`). Cross-machine TP is latency-bound and forced to
-`--enforce-eager`; a crash can leave stale Ray actors, so the coordinator launches
-without auto-restart. Not recommended for production until it graduates out of `TEST`.
-See `createShardedVLLMRay` / `isVLLMRayBackend` in `internal/scheduler/sharding.go`.
+(`sharding.engine: vllm`); exactly one bundled entry uses it (`mimo-7b-ray`, labelled
+`TEST`). Pipeline parallel 2 served over two NVIDIA machines on 2026-09-14 and again on
+2026-12-25. Cross-machine TP served too (2026-12-07); it is latency-bound and forced to
+`--enforce-eager`. A crash can leave stale Ray actors, so `vllm serve` launches
+without auto-restart: the gang is formed again whole.
+See `createShardedVLLMRay` in `internal/scheduler/vllmray.go`.
 (Note: single-machine, multi-GPU vLLM tensor parallelism — the worker auto-picking
 `--tensor-parallel-size` from the local GPU count — is separate and stable; it's
 intra-node, not cross-machine sharding.)
@@ -557,24 +566,24 @@ intra-node, not cross-machine sharding.)
 
 - **HTTP server** — request routing, TLS termination, middleware stack
 - **API adapter** — decodes an OpenAI request into `engines.ChatRequest` (see § Internal request shape for what it deliberately does not carry); re-emits the engine's stream as SSE or an aggregated body
-- **Admin API** — node management, model management, token issuance, and the cursor'd event + usage *streams* (query/aggregate APIs left with ADR-022 — a consumer summarises)
+- **Admin API** — node management, model management, token issuance, and the cursor'd event *stream* (query/aggregate APIs left with ADR-022; usage is pushed, see "Usage push")
 - **Auth** — API key validation (scope-gated routes), token issuance, HMAC verification for worker traffic
 - **Router** — given a request, pick a target node + engine endpoint
-- **Scheduler** — gang orchestration on all three backends, the part-count picker, single-node `llama-server` bootstrap, GGUF download + distribution, live model move, runtime LoRA adapters
+- **Scheduler** — gang orchestration on every backend, the part-count picker, single-node `llama-server` bootstrap, GGUF download + distribution, live model move, runtime LoRA adapters
 - **Node registry** — current cluster state, heartbeat tracking
 - **Model registry** — what models exist (catalog), where they live (placement), what state they're in
 - **Model puller** — download GGUFs from HuggingFace, delegate `ollama:` sources to the engine's own pull, use `file:` sources as-is
 
 ### Implemented examples (the pattern in production)
 
-The rule is that a mutating operation lives in `internal/control/` and the CLI and the admin API are two callers of it. The connect/disconnect pair is the reference:
+The rule is that a mutating operation is one function and the CLI and the admin API are two callers of it. The connect/disconnect pair in `internal/control/` is the reference:
 
 | CLI command | `internal/control/` function | Admin endpoint |
 |---|---|---|
 | `opod connect <client>` | `control.ConnectSnippet()` + `control.Clients()` | none — the snippet is rendered locally, and the console is the control plane's (ADR-022). The `/admin/v1/connect/*` routes core briefly served left with the dashboard |
 | `opod disconnect <client>` | `control.DisconnectSnippet()` | none — a static reversal text per client |
 
-`internal/control/snippets/*.tmpl` are `go:embed`-ed templates, one per client (15 today) — adding a supported client is a one-file change plus a row in `control.clients`. Other CLI/admin pairs (model add, token create, node drain) still hold their logic in `cmd/opod` and `internal/leader` respectively; moving them behind `internal/control/` is unfinished work, not a claim this document makes.
+`internal/control/snippets/*.tmpl` are `go:embed`-ed templates, one per client (15 today) — adding a supported client is a one-file change plus a row in `control.clients`. Other operations live in the package that owns them (`internal/models`, `internal/scheduler`, `internal/lifecycle`); some CLI/admin pairs (token create, node drain) still hold logic in both `cmd/opod` and `internal/leader`.
 
 ---
 
@@ -690,8 +699,6 @@ api_keys            (id, hash, name, scope, user_id, expires_at, created_at, rev
                      quota_daily_tokens, rpm_limit, tpm_limit, allowed_models left on 2026-09-28
                      and are dropped from an older database at open — `runColumnDrops`; the limits a
                      manager delivered later were memory only, and left too)
-usage               (id, ts, api_key_id, user_id, model, protocol, prompt_tokens, completion_tokens,
-                     latency_ms, outcome, cost_usd, node_id, ttft_ms)
 event_log           (id, ts, type, subject, data)
 cache               (key, namespace, value, expires_at)
 audit_log           (id, ts, actor, action, target, metadata_json)
@@ -701,10 +708,9 @@ A streamed answer that ends without the engine's own usage — broken, errored o
 caller — records `completion_tokens` as the content chunks delivered (one token each on llama.cpp and vLLM's default
 stream; an estimate where an engine batches tokens) and `prompt_tokens` 0, which only the engine can count.
 
-`usage.cost_usd` is a column that is always 0 — rating and showback are out of the product (ADR-003); it is kept
-so a reader of `adminapi.UsageData` does not break, and goes in the next breaking release. The columns added
-after the first schema (`bound_key_id`, `boot_id`, `engine_silent_since`, `cold`, `gang_id`, `ttft_ms`,
-`node_id`, the key expiry) arrive through the idempotent column migrations in
+There is no `usage` table: it left with feature `usage_push` (T32.34) and is dropped from an older database at open
+(`runTableDrops`); usage lives in a bounded in-memory queue ("Usage push" below). The columns added
+after the first schema (`bound_key_id`, `boot_id`, `engine_silent_since`, `cold`, `gang_id`, the key expiry) arrive through the idempotent column migrations in
 `runColumnMigrations`, and removed columns leave through `runColumnDrops`, so an older database is upgraded in place at open time.
 
 ### Model files
@@ -728,7 +734,7 @@ A GGUF is one file (`opod fetch <repo> <file>`), or several when it is split (`<
 
 ### Other protocol shapes
 
-Rerank and Anthropic Messages. Anthropic Messages, audio and rerank adapters left core on 2026-09-07 (ADR-022 step 4); `/v1/rerank` came back on 2026-10-06 (ADR-084, amending ADR-022) — one non-streaming POST the engines already serve, where the engine is a scorer and the gateway orders, truncates to `top_n` and attaches the text.
+Rerank, Anthropic Messages and Vertex AI. Anthropic Messages, audio and rerank adapters left core on 2026-09-07 (ADR-022 step 4); `/v1/rerank` came back on 2026-10-06 (ADR-084, amending ADR-022) — one non-streaming POST the engines already serve, where the engine is a scorer and the gateway orders, truncates to `top_n` and attaches the text.
 
 Anthropic Messages came back on 2026-10-19 (ADR-092 §1, `pkg/protocol`, `internal/api/anthropic.go`, `internal/leader/anthropic.go`) as a translator, not an engine path: `POST /v1/messages` becomes a chat request — `system`, text and base64 image blocks, `tool_use` / `tool_result`, `tools`, `tool_choice`, `stop_sequences`, `max_tokens`, `temperature`, `top_p`, `top_k`, `role: "system"` turns, base64 images inside a `tool_result` (moved to the user message after the tool messages), `output_config` (`effort` → `reasoning_effort`, `format` → `response_format`) — and rides the chat route's admission, router and usage row (protocol `anthropic`). The answer is rewritten on the way out: an aggregated answer into a Message, a stream into Anthropic's events as each chunk arrives, an error into Anthropic's envelope. When the request asks for `thinking` (`enabled` or `adaptive`), the engine's `reasoning_content` comes back as `thinking` blocks with an empty `signature`: no engine can sign. The translation is the public, standard-library-only `pkg/protocol` (`MessagesToChat`, `ChatToMessage`, `MessagesStream`), so a gateway in front of a chat-only server can do the same. `/v1/messages/count_tokens` serves the prompt as a one-token generation and answers the engine's own `prompt_tokens`, so it is exact on every engine and counts as a request. `cache_control`, `context_management`, signed `thinking` / `redacted_thinking` blocks of earlier turns (dropped from the history) and unknown top-level fields are accepted and ignored, so Claude Code's requests are served. Server tools (a tool `type` other than `custom`), documents, image URLs, `mcp_servers` and `container` change the answer and cannot be served, so they are refused 400 by name before admission. Audio stays out.
 
@@ -745,20 +751,28 @@ There is no `InferenceRequest` type. The adapter decodes the body into an unexpo
 ```go
 type ChatRequest struct {
     Model       string
-    Messages    []Message   // Role, Content, Images []string
+    Messages    []Message   // Role, Content, Images []string, ToolCalls, ToolCallID
     System      string
     Temperature *float32
     TopP        *float32
     MaxTokens   *int
     Stop        []string
     Stream      bool
+
+    ResponseFormat json.RawMessage             // the caller's, verbatim
+    Tools          json.RawMessage             // the caller's, verbatim
+    ToolChoice     json.RawMessage             // the caller's, verbatim
+    Extra          map[string]json.RawMessage  // every other key of the caller's body
+    CacheSalt      string                      // the leader's (Cache isolation)
+    KVTransfer     json.RawMessage             // the leader's (prefill/decode handoff)
 }
 ```
 
-**What the narrow struct means, stated plainly:** a field that is not on `chatRequest` is
-dropped by `json.Unmarshal` before anything downstream can see it — silently, because Go's
-decoder ignores what it does not know. That is what used to happen to `tools` and
-`response_format`: a client was told a tool had been called (`finish_reason: "tool_calls"`
+**A field the struct does not name is carried in `Extra`** (feature `openai_passthrough`): `seed`, `logprobs`,
+`top_k`, `user` and whatever OpenAI adds next reach an OpenAI-wire engine as the caller wrote them; Ollama builds
+its own body and ignores them. The reserved keys (`cache_salt`, the KV transfer) are never taken from a caller.
+Before that, such a field was dropped silently, and `tools` and
+`response_format` went the same way: a client was told a tool had been called (`finish_reason: "tool_calls"`
 survived, being `StreamEvent.Reason`) and handed no call, which is the worst shape an API
 can take.
 
@@ -793,9 +807,8 @@ rather than turning into a `502` that reads like our fault.
 
 **The hop that hides a field:** the leader re-serialises every chat through
 `openaicompat.BuildChatBody` before it reaches a worker, and the worker decodes into its own
-struct. A field the builder sends and that struct does not name dies there — one hop short
-of the engine, with nothing in any log. Anything added to the builder must be added to
-`agent.Server.chatCompletions` in the same change. A catalog entry's
+struct. A key that struct does not name rides on in the worker's own `Extra`; a field the
+worker must act on is added to its struct (`workerChatRequest`) in the same change as the builder. A catalog entry's
 `capabilities: [chat, tools]` describes the model, not this gateway.
 
 Routing overrides travel in their own namespaced bag rather than as top-level fields:
@@ -803,8 +816,8 @@ Routing overrides travel in their own namespaced bag rather than as top-level fi
 mirrored by an `X-Opod-*` header for clients that can only set headers (body wins on
 conflict). `user` is read for accounting and the sticky pin.
 
-Sticky routing is keyed by `(user_id, model)` from the request context — the key itself when it
-carries no user id — and there is no `SessionID` field and no session header (see § Sticky sessions).
+Sticky routing is keyed by the conversation (`X-Opod-Session`, else `user`) and the model, or by
+the caller and the model when a request names no conversation (see § Sticky sessions).
 
 LiteLLM is used as a reference for edge cases in protocol translation but we don't ship it; we hand-write the adapters in Go for control and zero-dep deployment.
 
@@ -829,9 +842,9 @@ Recent latency also feeds the p95 check that reorders the *fallback chain* (`rou
 
 ### Sticky sessions
 
-- The pin is keyed by **`(user_id, model)`** — the authenticated key's user id from the request context (`internal/router/sticky.go`), or the key's own id when it has no user id (every key a mounted auth snapshot creates; until v0.4.0 those were never pinned). There is no `X-Session-Id` header and no `SessionID` derivation; an unauthenticated request (dev mode, `require_keys: false`) is never pinned.
-- Bound to the worker that last served that tuple for `router.sticky_session_ttl_seconds` (`OPOD_STICKY_SESSION_TTL_SECONDS`). **0 — the default — disables it**; the legacy `router.sticky_sessions` boolean is parsed and superseded. A policy snapshot's `routing.stickyTtlSeconds` overrides it live, with no restart (feature `sticky_ttl_policy`): pins placed afterwards expire by it, pins already placed keep their stamped expiry, and 0 gives back the start value. Prefix-affinity pins expire by the same TTL (10 minutes when none is set).
-- Soft binding: the pin only reorders the candidates the load scorer already accepted, so a saturated or drained worker loses it and the cache miss is absorbed. `model=auto` is never pinned.
+- The pin is keyed by the **conversation and the model** when the request names one (`X-Opod-Session`, else the OpenAI `user` field; `pinKey` in `internal/router/session.go`), else by **`(user_id, model)`** — the authenticated key's user id, or the key's own id when it has no user id (every key a mounted auth snapshot creates; until v0.4.0 those were never pinned). An unauthenticated request (dev mode, `require_keys: false`) that names no conversation is never pinned.
+- Bound to the worker that last served that pair for `router.sticky_session_ttl_seconds` (`OPOD_STICKY_SESSION_TTL_SECONDS`). **0 — the default — disables it**; the legacy `router.sticky_sessions` boolean is parsed and superseded. A policy snapshot's `routing.stickyTtlSeconds` overrides it live, with no restart (feature `sticky_ttl_policy`): pins placed afterwards expire by it, pins already placed keep their stamped expiry, and 0 gives back the start value. Prefix-affinity pins expire by the same TTL (10 minutes when none is set).
+- Soft binding: the pin only reorders the candidates the load scorer already accepted, so a saturated or drained worker loses it and the cache miss is absorbed. `model=auto` is resolved to the default model before the router sees it, so it pins as that model.
 
 ### Prefix depth
 
@@ -906,12 +919,13 @@ The router uses this list **only on failure** — not for load-balancing or capa
 
 - Engine connection refused / timeout
 - HTTP 5xx from the engine
+- An HTTP 4xx from the engine: a prompt over the context goes to `fallback_on_context_length`, a policy refusal to `fallback_on_content_policy` (each falls back to `fallback` when empty), any other to `fallback`. When the chain is exhausted the caller gets the primary's own error and status
 - Streaming connection drops before any tokens are delivered
 - Model-not-loaded errors when no node has it
 
 **What does not count**:
 
-- HTTP 4xx from the engine (bad request → client's problem)
+- A caller that has left or run out of time
 - A token-by-token stream that disconnects mid-response (the client already has partial output)
 - Validation failures upstream of engine dispatch
 
@@ -933,10 +947,11 @@ Runs on the leader. What ships today in `internal/scheduler`:
 | File(s) | What it does |
 |---|---|
 | `sharding.go` · `placement.go` · `gangs.go` | gang orchestration and teardown, part + coordinator placement, several gangs per model, the `TP × PP` resolver (`Parallelism.resolve`, in `sharding.go`) |
-| `vllmray.go` · `sglang.go` | the other two gang backends (§ Three gang backends) |
+| `vllmray.go` · `vllmexpert.go` · `sglang.go` · `sglang_tied.go` | the other gang backends (§ Four gang backends) and the one SGLang shape refused by name |
+| `partlost.go` | ending a create whose worker went away while the gang formed |
 | `autoshard.go` | the part-count picker — the only place that reads live per-worker free memory |
 | `llamacpp.go` | the single-node `llama-server` bootstrap |
-| `hf_download.go` · `gguf_distribute.go` | leader-side weight pull (through `internal/fetch`) and sha256-verified fan-out to the part hosts |
+| `hf_download.go` · `gguf_distribute.go` | getting a gang's GGUF to its coordinator's host: fetched there, or uploaded from the leader sha256-verified |
 | `move.go` | live model move by overlap (§ Live model move) |
 | `adapters.go` | load / drop a LoRA on every worker holding the base |
 | `workerclient.go` · `workerengine.go` | the signed client for a worker's API, and what engine a worker registered |
@@ -995,7 +1010,7 @@ remove node from registry
 
 `opod model move <id> --from <node> --to <node>` (`POST /admin/v1/models/{id}/move`, feature `model_move`): take a whole model that one worker serves and have another worker serve it instead, with no request failing and none waiting for a cold load. Built: the overlap sequence below for non-sharded models (`scheduler.MoveModel`, journalled and served by `internal/leader/modelmove.go`), its admission rules, the timeout that leaves the source serving, and the four mechanisms it stands on. **Not built**, and stated again at the end of this section: KV-cache transfer (so the prefix cache is lost), moving a sharded model, carrying LoRA adapters along, deleting an Ollama source's weights, and resuming a move across a leader restart.
 
-**What "without a cold start" can honestly mean.** Weights are never transferred between engines; the target loads them itself (from its cache, the Hub, or the leader's GGUF fan-out). What a move can promise is *overlap*: the source keeps serving until the target is proven ready, so no request ever meets a model that is loading.
+**What "without a cold start" can honestly mean.** Weights are never transferred between engines; the target loads them itself (from its cache or the Hub). What a move can promise is *overlap*: the source keeps serving until the target is proven ready, so no request ever meets a model that is loading.
 
 ```
 1. admit     the target is a live worker that can hold the model (below); the source holds it
@@ -1046,7 +1061,7 @@ start hint. `internal/engines/all` blank-imports every driver and is what `cmd/o
 build imports only the drivers it ships (the `database/sql` driver model). Nothing outside those
 packages names a concrete driver type: construct with `engines.New(name, endpoint)` /
 `engines.NewWithAuth(...)`, resolve names with `engines.NativeName` / `engines.CatalogID`.
-OpenAI-wire engines (vLLM, SGLang, MLX-LM, llama-server, and Tenstorrent's vLLM build through the vLLM
+OpenAI-wire engines (vLLM, SGLang, TensorRT-LLM, MLX-LM, llama-server, and Tenstorrent's vLLM build through the vLLM
 driver's `tt` aliases) embed `engines/openaicompat.Client` and add only what differs. The interface (from `internal/engines/types.go`):
 
 ```go
@@ -1069,7 +1084,7 @@ type Engine interface {
 
 ### Implemented drivers
 
-Five, all linked by `internal/engines/all`. `GET /admin/v1/capabilities` reports them as data (feature
+Six, all linked by `internal/engines/all`. `GET /admin/v1/capabilities` reports them as data (feature
 `engines`): canonical id, accepted aliases, and the catalog source field each pulls by.
 
 | Driver | id (aliases) | Notes |
@@ -1077,6 +1092,7 @@ Five, all linked by `internal/engines/all`. `GET /admin/v1/capabilities` reports
 | **Ollama** | `ollama` | Easiest dev backend, and the only one that keeps several models installed and loads one on request. Driver pulls and serves through its HTTP API (`/api/pull`, `/api/ps`). Default `engine.preferred`. |
 | **vLLM** | `vllm` (`tt-openai`, `tenstorrent`, `tt`) | NVIDIA, ROCm and XPU builds, and Tenstorrent's tt-metal server — the wire is identical, so the aliases exist instead of a second driver. The worker launches `vllm serve` with `--tensor-parallel-size`, `--max-model-len`, `--gpu-memory-utilization` from the plan, and `--enable-auto-tool-choice --tool-call-parser` when the model's catalog entry names a parser (`tool_parsers`, T19.25). |
 | **SGLang** | `sglang` (`sgl`) | The worker launches `python -m sglang.launch_server`; `engine.sglang_endpoint` / `OPOD_SGLANG_ENDPOINT` default `http://127.0.0.1:30000`. Its own multi-node launcher is a gang backend (below). No sleep mode. |
+| **TensorRT-LLM** | `trtllm` (`tensorrt-llm`, `trtllm-serve`) | NVIDIA only, one node. The worker launches `trtllm-serve` on the PyTorch backend; `engine.trtllm_endpoint` / `OPOD_TRTLLM_ENDPOINT` default `http://127.0.0.1:8000`. No sleep mode, no runtime LoRA, images refused by name. |
 | **MLX-LM** | `mlx` (`mlx-lm`) | Apple Silicon. Driver proxies to an `mlx_lm.server` started by the operator (`Pull` is a no-op; no unload). |
 | **llama.cpp** | `llamacpp` (`llama-cpp`, `llamacpp-rpc`) | Universal fallback. The worker launches `llama-server` with `-m` (or `-hf` for a Hub source), `-c`, `--n-gpu-layers`, `--metrics` and — for a gang — `--rpc`; the driver talks OpenAI to it. |
 
@@ -1102,23 +1118,23 @@ Five, all linked by `internal/engines/all`. `GET /admin/v1/capabilities` reports
 YAML files in `pkg/catalog/<id>.yaml` (embedded in the binary since R9.8 — `opod catalog ls|export`):
 
 ```yaml
-id: qwen3-coder
-display_name: Qwen3 Coder 30B-A3B
+id: qwen3-coder-30b
+display_name: Qwen3 Coder 30B
 source:
-  type: huggingface
-  repo: Qwen/Qwen3-Coder-30B-A3B-Instruct-AWQ
-size_bytes: 21474836480
-quant: awq
+  type: ollama
+  ollama_name: qwen3-coder:30b
+size_bytes: 19000000000
+quant: q4_k_m
 context_window: 262144
-capabilities: [chat, tools, code]
-recommended_engines: [vllm, mlx]
+capabilities: [chat, code, fim, tools]
+recommended_engines: [ollama, vllm, mlx, llamacpp]
 hardware:
-  min_vram_gb: 22
-  min_ram_gb: 32
-tags: [coding, agent]
+  min_ram_gb: 24
+tags: [coding, agent, moe, fast]
+license: apache-2.0
 ```
 
-Loaded into the model registry at startup. Users add via `opod model add qwen3-coder`.
+Loaded into the model registry at startup. Users add via `opod model add qwen3-coder-30b`.
 
 **Where entries come from** (`models.LoadCatalog` → `resolveCatalogDirs`). The catalog embedded in the binary is the base; every override directory that exists is merged over it by id, a later source replacing an earlier one's entry whole: embedded → `/usr/local/share/opod/catalog` → `/usr/share/opod/catalog` → `$OPOD_CATALOG_DIR` → `~/.opod/catalog`. Nothing else is searched — `./catalog` and a `catalog/` beside the executable were candidates only while the bundled set was a directory on disk. `catalog_dir` in `config.yaml` is not part of the merge: a non-empty value reads that one directory alone, without the embedded catalog.
 
@@ -1141,7 +1157,7 @@ A catalog entry decides which weights are pulled and how an engine is launched, 
 
 Three source types (`internal/models/catalog.go`): `ollama`, `huggingface`, `file`. CLI shorthand: `hf:owner/repo[:file.gguf]`, `ollama:name[:tag]`, `file:/abs/path/x.gguf`. There is no `https://`, `s3://`, or `minio://` support.
 
-- `huggingface` sources (GGUFs for sharding) are pulled through `internal/fetch` (`internal/scheduler/hf_download.go` is the leader-side caller): one exclusive lock per file, a temp sibling renamed into place once the byte count matches, the sha256 checked when one is known, and a `<file>.opod` marker so `opod cache prune` may reclaim it. A pinned revision lands in `<models_dir>/<repo-slug>@<rev>/`. Already-present files are skipped. **Resume of an interrupted transfer is not implemented** — no `Range` request is made, so an interrupted download starts over.
+- `huggingface` sources (GGUFs for sharding) are pulled through `internal/fetch` (`internal/scheduler/hf_download.go` is the leader-side caller, `/v1/process/fetch` the worker's): one exclusive lock per file, a temp sibling renamed into place once the byte count matches, the sha256 checked when one is known, and a `<file>.opod` marker so `opod cache prune` may reclaim it. A pinned revision lands in `<models_dir>/<repo-slug>@<rev>/`. Already-present files are skipped. **An interrupted transfer resumes only when the digest is pinned** (`OPOD_MODEL_SHA256`, `opod fetch --sha256`, or the digest the Hub declares for a snapshot's file): only then can the resumed file be checked. Without one it starts over. A large file is pulled over several connections (`ranges.go`).
 - `file` sources are used in place — Opod just verifies the path exists
 - A gang's GGUF reaches its coordinator alone: fetched there (`/v1/process/fetch`) or, for a leader-local file, uploaded via `/v1/process/file` + `/v1/process/upload`, sha256-verified and skipped when the worker already has it
 
@@ -1180,7 +1196,7 @@ Three source types (`internal/models/catalog.go`): `ollama`, `huggingface`, `fil
 ### Authorization model
 
 - Scope checks via middleware (`auth.RequireScope` / `RequireScopeAny` in `internal/auth/keys.go`) — no role system
-- A key's model allowlist comes only from a manager's auth snapshot (above); a mounted plan limits the gateway to the endpoint's one model either way
+- A key has no model allowlist (see "No per-key limits"); a mounted plan limits the gateway to the endpoint's one model
 
 ---
 
@@ -1201,12 +1217,12 @@ Key series:
 
 Router subsystem:
 
-- `opod_router_picks_total{path,outcome}` — counter. `path` is one of `local|worker|shard|fallback-to-local`; `outcome` is `ok|error|store-error|no-workers|stale-heartbeat|all-workers-stale`.
+- `opod_router_picks_total{path,outcome}` — counter. `path` is one of `local|worker|shard|fallback-to-local`; `outcome` is `ok|none-reachable|store-error|no-workers|all-workers-stale`, or why a worker was passed over: `error|draining|stale-heartbeat|engine-stopped|cooldown`.
 - `opod_router_inflight{node}` — gauge. Mirrors the router's per-node in-flight request count.
 - `opod_router_fallback_total{op,reason}` — counter. `op` is `chat|embed|rerank`; `reason` is `primary-error|per-request|retry|next-worker|context-length|content-policy`.
 - `opod_router_attempt_duration_seconds{model,outcome}` — histogram.
 - `opod_router_cooldowns_active` — gauge. Workers in the circuit breaker's penalty box.
-- `opod_router_sticky_hits_total{outcome}` — counter. `hit|miss|expired` for the `(user_id, model)` pin.
+- `opod_router_sticky_hits_total{outcome}` — counter. `hit|miss|expired` for the conversation's or caller's pin.
 
 Prefill/decode handoff (`internal/router/pdhandoff.go`, feature `pd_handoff`; timing T28.13, ADR-122):
 
@@ -1229,12 +1245,12 @@ Prefill/decode handoff (`internal/router/pdhandoff.go`, feature `pd_handoff`; ti
   histogram. **Unknown is absent:** a worker whose engine states none of them (no KV connector, another engine) has
   no series, never a 0. The same fields are on each worker's `load` in `GET /admin/v1/nodes`.
 
-Cache and hooks:
+Cache and usage:
 
 - `opod_cache_hits_total{path}` / `opod_cache_misses_total{path}` — the response cache, per endpoint path.
-- `opod_callback_sent_total` / `opod_callback_queue_depth` are **declared but never incremented** — the
-  callback sinks left with ADR-022 and the declarations are the last thing to remove. Do not build a panel
-  on them.
+- `opod_usage_queue_bytes`, `opod_usage_queue_records`, `opod_usage_sent_total`, `opod_usage_dropped_total{reason}`,
+  `opod_usage_export_errors_total` — the usage push. The admission gate's series are listed under "Admission" at the
+  end of this document.
 
 ### Traces
 
@@ -1306,19 +1322,19 @@ All three bind to whichever Prometheus data source you pick at import time via t
 
 - Request bodies not persisted by default — only metadata (user, model, tokens, latency).
 - No full-payload logging: request content is not the runtime's to keep (ADR-072).
-- The one egress is the policy file's `routing.fallback` — an OpenAI-compatible base URL, with the manager's optional bearer, used only when the leader has no serving capacity.
+- The one path that sends request content out is the policy file's `routing.fallback` — an OpenAI-compatible base URL, with the manager's optional bearer, used only when the leader has no serving capacity.
 
 ### Threat model
 
 | Threat | Mitigation |
 |---|---|
 | Compromised worker reads other workers' state | Workers have no admin scope; leader↔worker requests are HMAC-signed per node |
-| Leaked user key | One-click revoke; an expiry (`--ttl` / `--expires-at`) bounds its life |
+| Leaked user key | `opod token revoke`; an expiry (`--ttl` / `--expires-at`) bounds its life |
 | Mesh traffic sniffed on host network | North side: give the leader a certificate (`OPOD_TLS_CERT`/`_KEY`, feature `tls_listener`) and its workers the CA (`OPOD_LEADER_CA`). Leader → worker is HMAC-signed but **not encrypted** — that leg is still the trusted-LAN assumption; run WireGuard/Tailscale at the host level, embedded tsnet is planned |
 | A leaked join token registers as any node | `mtls` (R9.6): a worker certificate NAMES its node in a SPIFFE SAN, a revoked serial is refused, and `nodeMtls: require` in the auth snapshot makes a tokenless certificate the only way to join. Off by default |
 | Compromised leader | Treat leader as trust root; rotate admin keys periodically |
-| Jailbroken local model | Optional gateway-level moderation hook |
-| Supply chain (downloaded weights) | SHA256 verification against catalog or HF |
+| Jailbroken local model | Not core's: prompt and answer checks belong to the gateway in front of the leader |
+| Supply chain (downloaded weights) | SHA-256 checked against a pinned digest (`OPOD_MODEL_SHA256`, `--sha256`) or the one the Hub declares for a snapshot; otherwise only the byte count |
 | Supply chain (a catalog file that names the weights) | minisign signatures on directory catalog files, required with `OPOD_CATALOG_REQUIRE_SIGNED=1` ("Signed catalog files"); the embedded catalog ships in the binary |
 
 ### Reporting vulnerabilities
@@ -1344,7 +1360,7 @@ All three bind to whichever Prometheus data source you pick at import time via t
 
 ## Concurrency model
 
-- The leader has a small fixed set of goroutines: HTTP server, cache reaper, desired-placement restore (startup), and per-process supervisor watchers (sharding). Workers add the heartbeat loop.
+- The leader has a small fixed set of goroutines: its listeners, the plan, auth and policy file watchers, the load pull, the gang readiness and heal loops, the usage exporter, the cache reaper, desired-placement restore (startup), and per-process supervisor watchers. A worker has the heartbeat loop, its HTTP server and its supervisor.
 - Each in-flight request spawns one goroutine in the gateway and one streaming connection to the worker.
 - Locks are scoped to single subsystems. There is no global lock.
 - All shared state is in SQLite (durable), in the memory tables of a managed leader, or in in-memory maps protected by per-key locks (caches).
@@ -1371,7 +1387,7 @@ opod/
 ├── LICENSE                    # Apache 2.0
 ├── SECURITY.md
 ├── CODE_OF_CONDUCT.md
-├── CONTRIBUTING.md            # short pointer to this doc
+├── CONTRIBUTING.md            # dev setup, make targets, CLI output rules, PR checklist
 ├── Makefile                   # dev shortcuts
 ├── go.mod, go.sum
 │
@@ -1384,7 +1400,7 @@ opod/
 │   ├── help.go                # helpSpec / showHelp / dieHelp / wantsHelp
 │   ├── common.go              # adminCall + readLocalAdminKey + shared helpers
 │   ├── cmd_{up,down,status,join,doctor,version,update,completion}.go
-│   ├── cmd_{node,model,shard,token,config,catalog,fetch,cache,image}.go
+│   ├── cmd_{node,model,shard,token,config,catalog,fetch,cache,image,batch}.go
 │   ├── cmd_{connect,disconnect}.go
 │   └── …   (no cmd_usage.go / cmd_audit.go — the query APIs left with ADR-022)
 │
@@ -1396,17 +1412,20 @@ opod/
 │   ├── router/                # model → node dispatch, load-aware pick, gangs, revisions, sticky
 │   ├── scheduler/             # gang orchestration (rpc / ray / sglang) + llama-server bootstrap + GGUF distribute + model move
 │   ├── mesh/                  # mesh.go — LAN backend (tsnet planned)
-│   ├── engines/               # contract (types, errors, registry) + ollama/ vllm/ sglang/ mlx/ llamacpp/ driver pkgs + openaicompat/ + all/ + enginetest/
+│   ├── engines/               # contract (types, errors, registry) + ollama/ vllm/ sglang/ trtllm/ mlx/ llamacpp/ driver pkgs + openaicompat/ + all/ + enginetest/
 │   ├── models/                # catalog parser (incl. ShardingSpec), trust (minisign), auto-pick
 │   ├── fetch/                 # every Hub pull: lock, temp sibling, digest, marker, snapshots, cache ls/prune
-│   ├── store/                 # SQLite backend (api_keys / models / nodes / placements / shards / usage / events / audit)
+│   ├── store/                 # SQLite backend (api_keys / models / nodes / placements / shards / events / cache / audit)
+│   ├── usage/                 # the bounded usage queue and its OTLP exporter (usage_push)
+│   ├── batch/                 # `opod batch run`: the offline OpenAI batch client
+│   ├── perfgate/              # the leader-cost gate (`make perfgate`)
 │   ├── events/                # in-process pub/sub behind the SSE + typed streams
 │   ├── auth/                  # API keys (sha256) + scope middleware + HMAC worker auth + node certificates
 │   ├── control/               # mutating ops shared by CLI + admin API (connect/disconnect, bootstrap)
 │   ├── cache/                 # response cache (memory + SQLite drivers)
 │   ├── kvevents/              # engine prefix-cache events → block hashes on the heartbeat (kv_block_events)
 │   ├── lifecycle/             # local-engine memory lifecycle (load/evict/pin)
-│   ├── httpsafe/              # SSRF guard for outbound hook clients (block_private_targets)
+│   ├── httpsafe/              # HTTP client for routing.fallback; its private-address guard is not switched on by any setting today
 │   ├── update/                # `opod update`: release lookup, checksum, atomic binary swap
 │   ├── config/                # YAML + env loader (config.go) + the process-environment contract (env.go)
 │   └── metrics/               # Prometheus declarations
@@ -1421,6 +1440,7 @@ opod/
 │   ├── llama-3.3-70b-sharded.yaml
 │   ├── qwen-coder-{7b,14b,32b}.yaml
 │   └── … (see pkg/catalog/README.md)
+├── pkg/{adminapi,nodeapi}/     # the /admin/v1 and worker wire types
 ├── pkg/protocol/              # Anthropic Messages ↔ OpenAI chat translation (standard library only; /v1/messages uses it)
 │
 └── installer/
@@ -1431,7 +1451,7 @@ opod/
 ### Naming conventions
 
 - Packages: short, lowercase, no underscores (`httpsafe`, not `http_safe`)
-- Files: snake_case (`llamacpp_rpc.go`)
+- Files: lowercase; `cmd_<name>.go` for a subcommand, `_test.go` for tests
 - Tests: same file with `_test.go` suffix
 - Exported types: PascalCase, exported funcs: PascalCase
 - Errors: `errFoo` for sentinel, `ErrFoo` if exported
@@ -1449,7 +1469,7 @@ opod/
 - **No `init()` functions** except for package-level registry registration.
 - **No global mutable state** beyond metrics and the driver registries.
 - **Generics**: only where a type-safe alternative is impossible.
-- **File length**: aim under 600 lines; split at 800.
+- **File length**: aim under 600 lines; `.golangci.yml` gates function size and complexity.
 
 ---
 
@@ -1457,7 +1477,7 @@ opod/
 
 ### Prerequisites
 
-- Go 1.25+
+- Go 1.27+
 - Optional: NVIDIA Container Toolkit (for vLLM workers)
 
 ### Build
@@ -1493,6 +1513,8 @@ git tag v0.x.y
 git push --tags        # CI builds binaries, publishes checksums + tarballs to GH Releases
 ```
 
+A push to `main` with a `feat:` or `fix:` commit since the last tag cuts the next tag by itself (`auto-release.yml`).
+
 ---
 
 ## Getting started as a contributor
@@ -1506,14 +1528,14 @@ make check             # lint + test + build (this is what CI runs)
 ./opod up             # boots a single-node leader against local Ollama
 ```
 
-You only need Go 1.25+ and a working Ollama install (`brew install --cask ollama` on macOS, or `curl -fsSL https://ollama.com/install.sh | sh` on Linux). No Docker, no Python, no Node.
+You only need Go 1.27+; a working Ollama install lets the leader serve a model itself (`brew install --cask ollama` on macOS, or `curl -fsSL https://ollama.com/install.sh | sh` on Linux). No Docker, no Python, no Node.
 
 The first `opod up` will:
 
 1. Bootstrap `~/.opod/state.db` (SQLite)
 2. Print an admin API key to stdout — copy it; it's shown only once
-3. Auto-pick a model based on hardware (`opod model search` for the list)
-4. Start serving on `http://localhost:8080` (OpenAI API + `/admin/v1`)
+3. Auto-pick a default model based on hardware (`opod model search` for the list); it is pulled only with `OPOD_PULL_DEFAULT_MODEL=1`
+4. Start serving on `http://localhost:8080` (OpenAI API, `/v1/messages`, `/admin/v1`)
 
 From there: edit code → `make build` → restart `./opod up` → done.
 
@@ -1529,11 +1551,12 @@ The Makefile is intentionally tiny — every target maps to a single `go` invoca
 | `make fmt-check` | fails when any file is not `gofmt -s` clean, and prints the list |
 | `make check` | lint + test + build, in that order. **This is what every PR must pass.** |
 | `make integration` | `fmt-check` + lint + test + build, then a binary smoke (`version`, `help`, `connect --list`, `model search`) and the drift tests. The pre-push check, ~10 s warm |
+| `make perfgate` | the leader-cost gate CI runs on every PR (`internal/perfgate`), ~2 min |
 | `make run` | `make build && ./opod up` |
 | `make tidy` | `go mod tidy` |
 | `make clean` | remove the `opod` binary and `data/`, `.opod/` working dirs |
 
-There is no `make dev` or `make test-e2e` — a hot-reload-free Go binary with no front end needs neither. End-to-end tests run inline as `go test ./...` (look for `_test.go` files that spin up an `httptest.Server`).
+There is no `make dev` or `make test-e2e` — a hot-reload-free Go binary with no front end needs neither. End-to-end tests run inline as `go test ./...` (look for `_test.go` files that spin up an `httptest.Server`); `scripts/single-node-e2e.sh` and `scripts/two-node-smoke.sh` drive a real binary.
 
 ### Finding your way around
 
@@ -1542,13 +1565,13 @@ Start with these files in order. Each top-of-file comment explains what the pack
 1. `cmd/opod/main.go` — switch statement over subcommand verbs
 2. `cmd/opod/cmd_*.go` — one file per CLI subcommand; each parses flags, calls a package and prints: model install/search → `internal/models` (`Install`, `Search`, `PersistUserCatalogEntry`), boot steps → `internal/control/bootstrap.go`, self-update → `internal/update`
 3. `internal/leader/server.go` — leader HTTP server (chi router); wires data-plane + admin routes
-4. `internal/api/openai.go` — OpenAI protocol adapter (`/v1/chat/completions`, `/v1/models`, `/v1/embeddings`; `/v1/rerank` in `rerank.go`)
+4. `internal/api/openai.go` — OpenAI protocol adapter (`/v1/chat/completions`, `/v1/models`; `/v1/embeddings` in `embeddings.go`, `/v1/rerank` in `rerank.go`, `/v1/messages` in `anthropic.go`)
 5. `internal/leader/contract.go` — the frozen `/admin/v1` surface, the feature keys and the environment contract: what an external manager may rely on
 6. `internal/config/env.go` — every environment variable a manager may set, as a table with the side that reads it
 7. `internal/control/` — the mutating operations the CLI and admin HTTP share (today connect/disconnect and the boot steps; see § Implemented examples for what has not moved there yet)
 8. `internal/router/pick.go` — picks the backing engine per request (gang → local → live workers → fallback); `chat.go` / `embed.go` are the entry points and the fallback walk
-9. `internal/scheduler/sharding.go` — orchestrates gangs (`vllmray.go` and `sglang.go` are the other two backends)
-10. `internal/engines/types.go` — `Engine` interface; `registry.go` — `Register`/`New`/`NativeName`/`CatalogID`; `internal/engines/{ollama,vllm,sglang,mlx,llamacpp}/` are the drivers; `all/` links them
+9. `internal/scheduler/sharding.go` — orchestrates gangs (`vllmray.go`, `vllmexpert.go` and `sglang.go` are the other backends)
+10. `internal/engines/types.go` — `Engine` interface; `registry.go` — `Register`/`New`/`NativeName`/`CatalogID`; `internal/engines/{ollama,vllm,sglang,trtllm,mlx,llamacpp}/` are the drivers; `all/` links them
 11. `internal/agent/loop.go` — worker register + heartbeat loop; `internal/agent/server.go` is the worker HTTP server
 12. `internal/store/sqlite.go` — schema, migrations, query helpers
 
@@ -1558,8 +1581,8 @@ Start with these files in order. Each top-of-file comment explains what the pack
 |---|---|
 | Add a new inference engine | `internal/engines/<name>/` (implement `Engine`, `engines.Register` in `init`), one line in `internal/engines/all`, `enginetest.Run` conformance test |
 | Add a new model to the catalog | `pkg/catalog/<id>.yaml` — see `pkg/catalog/README.md` for the schema |
-| Add a new CLI subcommand | `cmd/opod/cmd_<name>.go` + add a case in `cmd/opod/main.go` + add the mutating function in `internal/control/` first (CLI is the source of truth) |
-| Add a new admin HTTP endpoint | `internal/leader/admin_<name>.go` — must delegate to `internal/control/` |
+| Add a new CLI subcommand | `cmd/opod/cmd_<name>.go` + add a case in `cmd/opod/main.go`; the operation itself is one function in the package that owns it |
+| Add a new admin HTTP endpoint | a handler in `internal/leader/`, wired in `server.go` inside the `/admin/v1` group; it calls the function the CLI calls |
 | Add a metric | declare in `internal/metrics/metrics.go`, increment at the relevant call site |
 | Add a config field | extend the `Config` struct in `internal/config/config.go`, add a default in `Default()`, optionally read an env var in `applyEnv()`, document in [README.md → Full reference](README.md#full-reference) |
 
@@ -1589,17 +1612,18 @@ Start with these files in order. Each top-of-file comment explains what the pack
 2. Implement the `Engine` interface (`internal/engines/types.go`) in `internal/engines/<name>/`. The interface today: `Name()`, `Endpoint()`, `Health(ctx)`, `List(ctx)`, `Pull(ctx, …)`, `Delete(ctx, …)`, `Unload(ctx, …)`, `Chat(ctx, req)`. Optional capabilities (`Embed(ctx, req)`, and the `ResidentLister`/`Loader` interfaces) are implemented separately by drivers that support them. Wrap failures with `engines.Unreachable` / `engines.Upstream` so callers classify with `errors.Is`.
 3. Register from `init` with `engines.Register(engines.Descriptor{...})` and add the package to `internal/engines/all`. `NativeName` in the descriptor is the one place that knows which catalog field your engine pulls by.
 4. Add `conformance_test.go` calling `enginetest.Run` against a fake HTTP server — don't require a real GPU in CI. Every driver passes the same table.
-5. Document any required system binaries in [README.md → Installation](README.md#installation) and add a "What ships" bullet in [README.md → What's shipped](README.md#whats-shipped).
+5. Document any required system binaries in [README.md → Installation](README.md#installation) and in [docs/ENGINES.md](docs/ENGINES.md).
 
 ### Add a new client protocol
 
-> Read this first: **core serves one protocol** (ADR-022). A second wire shape belongs in a shim in front of
-> the gateway, not in this binary. The steps below are for a shape that is genuinely part of the OpenAI
-> surface (say `/v1/completions`, which is listed as planned).
+> Read this first: **core has one request path, OpenAI chat** (ADR-022). A second wire shape belongs in a shim in
+> front of the gateway; Anthropic Messages and Vertex came back by an amendment (ADR-092) and only as translators
+> onto that path. The steps below are for a shape that is genuinely part of the OpenAI surface (say
+> `/v1/completions`, which is not served today).
 
 1. Read `internal/api/openai.go` as the simplest example.
 2. Translate to and from the engine-agnostic `engines.ChatRequest` / `StreamEvent` — never engine-specific shapes, or every driver has to learn the new protocol.
-3. Wire the routes in `internal/leader/server.go` (look for `r.Post("/v1/chat/completions", …)` and follow the pattern; the middleware chain above it is what enforces keys, body caps and load accounting).
+3. Wire the routes in `internal/leader/server.go` (look for `r.Post("/chat/completions", …)` in the `/v1` group and follow the pattern; the middleware chain above it is what enforces keys, body caps and load accounting).
 4. Document in [README.md → Supported clients](README.md#supported-clients) and in [README.md → API reference](README.md#api-reference).
 
 ### Add a new mesh backend
@@ -1620,24 +1644,25 @@ E.g. swapping LAN for Tailscale tsnet:
 
 ### Add a new model to the catalog
 
-Add `pkg/catalog/<id>.yaml` (embedded into the binary; an operator can also drop a file in `~/.opod/catalog` or `OPOD_CATALOG_DIR` to add or override one at runtime). A dropped-in file can carry a minisign signature — see "Signed catalog files". See the SDK's catalog/README.md for the schema and required fields.
+Add `pkg/catalog/<id>.yaml` (embedded into the binary; an operator can also drop a file in `~/.opod/catalog` or `OPOD_CATALOG_DIR` to add or override one at runtime). A dropped-in file can carry a minisign signature — see "Signed catalog files". See [`pkg/catalog/README.md`](pkg/catalog/README.md) for the schema and required fields.
 
 ## Stable admin surface (v1)
 
-`internal/leader/contract.go` freezes the routes an external manager may rely on. As of 2026-09-26 the
+`internal/leader/contract.go` freezes the routes an external manager may rely on. As of 2026-12-16 the
 list is:
 
 - **probes** — `GET /healthz`, `/readyz`, `/loadz`, `/metrics`
-- **gateway** — `GET /v1/models`, `POST /v1/chat/completions`
-- **worker protocol** — `POST /admin/v1/nodes/register`, `POST /admin/v1/nodes/heartbeat`
+- **gateway** — `GET /v1/models`, `POST /v1/chat/completions`, `/v1/rerank`, `/v1/messages`,
+  `/v1/messages/count_tokens`
+- **worker protocol** — `POST /admin/v1/nodes/register`, `/admin/v1/nodes/heartbeat`, `/admin/v1/nodes/kv-blocks`
 - **manager** — `GET /admin/v1/version`, `/capabilities`, `/nodes`, `/models`, `/shards`,
-  `/events/stream`; `POST /admin/v1/nodes/{id}/sleep|resume|drain|undrain`,
+  `/events/stream`, `/prefix-blocks`; `POST /admin/v1/nodes/{id}/sleep|resume|drain|undrain`,
   `/models/{id}/load`, `/models/{id}/move`, `/adapters`, `/healthcheck`, `/shards/create`;
   `DELETE /admin/v1/adapters/{name}`, `/shards/{model_id}`, `/shards/{model_id}/{gang_id}`
 
 The list is additive-only — a route on it is never removed, renamed or given another method (one exception, by decision: `GET /admin/v1/usage/stream` left with feature `usage_stream` when the usage table did, T32.34; `TestLeaderContract` holds the retired key absent), and its
-response shape only gains fields. `GET /admin/v1/capabilities` serves it together with the **74 feature
-keys** a manager may probe for instead of sniffing behaviour, and `TestLeaderContract` walks the real router
+response shape only gains fields. `GET /admin/v1/capabilities` serves it together with the **feature
+keys** (`opod version --features` prints them) a manager may probe for instead of sniffing behaviour, and `TestLeaderContract` walks the real router
 so a change that drops one of these routes fails `go test`. Everything else under `/admin/v1` — and
 `GET /gatewayz`, which is deliberately not frozen — may change between releases.
 
@@ -1655,7 +1680,7 @@ snapshot documents, `Route`/`Version`/`Capabilities` — live in
 so a manager imports the package instead of mirroring it; a field changed there is a field changed on the wire.
 
 `capabilities` also lists the **engine drivers linked into the binary** (feature `engines`):
-`engines: [{id, aliases, native}]` — the canonical name (`llamacpp`, `mlx`, `ollama`, `sglang`, `vllm`), the
+`engines: [{id, aliases, native}]` — the canonical name (`llamacpp`, `mlx`, `ollama`, `sglang`, `trtllm`, `vllm`), the
 other spellings the registry accepts for it, and the catalog source field the driver pulls and serves a
 model by (`ollama_name`, `repo`, `path`, or `id`), reported by probing the driver's own `NativeName` rule
 rather than restating it. A manager that offers engines by name checks its list against this one, so a
@@ -1668,7 +1693,7 @@ Mechanisms a manager drives through this surface:
 - **Load signals** (`load_signals`): a worker engine that implements `engines.LoadReporter` (vLLM, SGLang and
   llama.cpp scrape their own `/metrics`) sends `{kv_used_pct, queue_depth, tokens_per_s, prefix_hit_pct}`
   with every heartbeat; `/loadz` aggregates the ALIVE workers of the plan model (max KV, Σ queue, Σ tok/s,
-  mean prefix hits, `workers`, `reporting`); a sample older than 30 s stops reporting. `workers` counts only
+  prefix hits ÷ queries, `workers`, `reporting`); a sample older than 30 s stops reporting. `workers` counts only
   workers that can take a NEW request for the plan's model — the node takes new work (the one rule) and holds
   a routable placement of it — so a drained, lost, sleeping or still-loading worker is neither capacity nor pressure.
   A **gang** is counted the same way through its parts, and its PRESSURE comes from one place (`gang_load`): a gang's parts
@@ -1904,7 +1929,7 @@ Mechanisms a manager drives through this surface:
 
 A leader run by an external manager sets one switch: `surfaces.managed` (`OPOD_MANAGED=1`). The store
 becomes an in-memory, rebuildable cache unless `OPOD_STORAGE_DSN` names one (keys come from the auth
-snapshot, nodes from heartbeats, usage and events are pulled by cursor), and the startup banner reads
+snapshot, nodes from heartbeats, events are pulled by cursor, usage is pushed), and the startup banner reads
 `Mode: managed`. It never touches the request path or the stable admin contract; `TestSurfacesOff` walks
 the whole contract on a managed leader.
 
@@ -1922,5 +1947,5 @@ egress. They were removed, compatibly: the YAML decode is not strict, so a `conf
 carries the three keys loads as before (every file an older binary saved has them), and no code reads or
 warns about the variables, so a process started with `OPOD_UI=off` behaves exactly like one started
 without it (`internal/config/surfaces_test.go`). A manager may stop rendering them whenever it likes.
-The request surface itself is fixed — OpenAI chat, embeddings, models, and rerank (back since ADR-084) — since
-the Anthropic/audio/rerank adapters and their `protocols` switch left on 2026-09-07 (ADR-022 step 4).
+The request surface has no switch either, except `OPOD_VERTEX`: OpenAI chat, embeddings and models, rerank (back
+since ADR-084) and Anthropic Messages (back since ADR-092). The `protocols` switch left on 2026-09-07 (ADR-022 step 4).

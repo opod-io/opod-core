@@ -48,7 +48,7 @@ In a second terminal on the leader:
 
 ```bash
 ./opod model add llama-3.2-3b      # small smoke-test model
-./opod status                       # should show 1 node, 1 model loaded
+./opod status                       # should show "nodes: 1 (1 ready)" and the model under "Installed models"
 ```
 
 ### Step 2 — mint a worker token
@@ -83,8 +83,8 @@ unquoted `?` is a glob in zsh:
 
 You should see:
 
-- "✔ joining cluster at http://192.0.2.42:8080 as n_…", then "▶ address: <this machine's LAN IP>:8081"
-- a `registered with leader` log line
+- "▶ joining http://192.0.2.42:8080 as n_…", then "▶ address: <this machine's LAN IP>:8081 …"
+- "✔ registered with leader http://192.0.2.42:8080 as n_… — it is placeable after its first heartbeat (≤5 s)"
 - nothing per heartbeat — only a failed one logs (`heartbeat failed`)
 
 ### Step 4 — verify from the leader
@@ -104,11 +104,11 @@ Back on the leader:
 # The worker pulls + loads it through its Ollama. Wait until it appears in `opod node show n_def456`.
 ```
 
-Wait ~30s for the worker's heartbeat to carry the new loaded model. Then:
+The worker's next heartbeat (every 5 s) carries the new model. Then:
 
 ```bash
 ./opod node show n_def456
-# Should list llama-3.2-3b under "loadedModels"
+# The "loaded" line should list the model
 ```
 
 ### Step 5 — exercise cross-node routing
@@ -130,17 +130,17 @@ Easiest path:
      -d '{"model":"qwen2.5:0.5b","messages":[{"role":"user","content":"say hi in 5 words"}]}'
    ```
 
-You should get a normal OpenAI-shape response. If you `tail -f` the worker's stderr while the request is in flight, you should see the leader's **signed** `POST /v1/chat/completions` arriving at the worker's own HTTP server (`X-Opod-Auth`, not a bearer token). `/v1/process/*` is a different thing — that is how shard parts are launched, and no ordinary request uses it.
+You should get a normal OpenAI-shape response. To see that a worker served it, read the router's counter on the leader before and after: `curl -s http://<leader-ip>:8080/metrics | grep 'opod_router_picks_total{outcome="ok",path="worker"}'` goes up by one. The leader's request to the worker is **signed** (`X-Opod-Auth`, not a bearer token).
 
 ### Step 6 — kill the worker, watch graceful degradation
 
 On the worker, `Ctrl-C` the `opod join` process. Then on the leader:
 
 - The worker sends a **goodbye** on its way out (a final heartbeat declaring its engine `stopped`), so it should leave rotation within a second or two rather than at the heartbeat bound. If the goodbye is lost — the leader was restarting, the process was `kill -9`'d — wait for `router.heartbeat_max_age_seconds` instead (**30 s** by default; 60 s if you set it to 0).
-- `./opod node ls` should show the worker's state as **`lost`** — not `down`, which is not a state this binary has. A worker that keeps heartbeating while its engine stays silent reads `engine-silent` instead.
-- A request for `qwen2.5:0.5b` should now answer `503` with `Retry-After` and a message that says which it is (stopped heartbeating), rather than hanging or blaming the leader's own engine. Other models on the same leader keep serving.
+- `./opod node ls` should show the worker's state as **`lost`** once its last heartbeat is older than that bound — not `down`, which is not a state this binary has. A worker that keeps heartbeating while its engine stays silent reads `engine-silent` instead.
+- A request for `qwen2.5:0.5b` should now answer `503` with `Retry-After` and a message that says which it is (the worker's engine has stopped, or it stopped heartbeating), rather than hanging or blaming the leader's own engine. Other models on the same leader keep serving.
 
-If the catalog entry has a `fallback:` chain declared, the router will retry the chain transparently. Verify by tailing the leader's stderr — you should see a `fallback` log line.
+If the catalog entry has a `fallback:` chain declared, the router will retry the chain transparently. Verify by tailing the leader's stderr — you should see a `router fallback` log line.
 
 ### Step 7 — bring the worker back
 
@@ -154,12 +154,12 @@ On the worker, re-run the `opod join` command. After one heartbeat:
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Join command says "connection refused" | Leader not reachable on that address (bound elsewhere, or a firewall) | Check `OPOD_LISTEN` (`:8080` binds every interface) and that the worker can reach `http://<lan-ip>:8080/healthz`. `OPOD_EXTERNAL_URL` only changes the URL the leader *prints* and embeds in snippets |
-| Join succeeds but no heartbeats | Worker can reach leader, leader can't reach worker (asymmetric firewall) | Worker's `Address:port` must be reachable from the leader. Check macOS Firewall / Linux iptables |
-| Worker registers but `loadedModels` is empty | Ollama isn't running on the worker | `pgrep -f "ollama serve"` then `curl http://127.0.0.1:11434/api/tags` |
+| Join command says "cannot reach the leader at …" | Leader not reachable on that address (bound elsewhere, or a firewall) | Check `OPOD_LISTEN` (`:8080` binds every interface) and that the worker can reach `http://<lan-ip>:8080/healthz`. `OPOD_EXTERNAL_URL` only changes the URL the leader *prints* and embeds in snippets |
+| The node reads `ready`, but requests for its model fail | The worker can reach the leader, the leader can't reach the worker (asymmetric firewall): heartbeats go one way, requests the other | The worker's address in `opod node ls` must be reachable from the leader. Check macOS Firewall / Linux iptables; set `OPOD_ADVERTISE_ADDR` on the worker if the address is wrong |
+| Worker registers but `opod node show` says `loaded (nothing)` | Ollama isn't running on the worker | `pgrep -f "ollama serve"` then `curl http://127.0.0.1:11434/api/tags` |
 | Cross-node request hangs, or answers 503 `worker_unreachable` | The worker's HTTP server isn't reachable from the leader | `curl http://<worker-ip>:8081/healthz` from the leader. A connection is given 3 s, then the leader re-picks another worker for the same model; with none left the answer is `503` + `Retry-After` |
 | Heartbeat returns 401 | Token revoked or wrong | Re-run `opod token create --node` on the leader, restart `opod join` on the worker |
-| Clock skew warning | NTP not synced | `sudo sntp -sS time.apple.com` (macOS) / `sudo systemctl restart systemd-timesyncd` (Linux) |
+| A worker answers 401 with `outside the ±5m0s window of now` | The two clocks differ by more than 5 minutes | `sudo sntp -sS time.apple.com` (macOS) / `sudo systemctl restart systemd-timesyncd` (Linux) |
 
 ## Reporting back
 

@@ -36,8 +36,9 @@ part with `--dist-init-addr <rank0>`, `--nnodes`, `--node-rank`, `--tp-size` ove
 gang and `--pp-size` for stages, and **rank 0 serves the group's API** — it is the
 coordinator row. That is a tensor group crossing a node by construction, which ADR-068
 allows and logs loudly (on plain ethernet, every all-reduce of every token is on the wire)
-rather than refusing. `images.yaml` cannot say so in its `gang` column yet: the field takes
-only `rpc` and `ray`, so these rows read `-` in `opod image ls`.
+rather than refusing. These rows read `sglang` in the `GANG` column of
+`opod image ls`. Served over two machines: tensor and pipeline parallel 2 on NVIDIA (2026-10-16),
+tensor parallel 2 on Intel (above). Not run on AMD.
 
 Not supported: the sleep tier. SGLang has no sleep mode, so an endpoint that
 asks for one is refused at plan time rather than parked and never woken.

@@ -9,7 +9,9 @@ Every model in Opod's catalog, with step-by-step install + use instructions for 
 > opod connect --list             # all 15 supported tools
 > ```
 >
-> Core speaks the OpenAI shape only (ADR-022) and has no dashboard. A tool that only speaks the Anthropic Messages shape — Claude Code, the Anthropic SDK — needs a protocol shim in front of the gateway; core does not ship one.
+> Core has no dashboard (ADR-022). A tool that speaks the Anthropic Messages shape — Claude Code, the Anthropic SDK — uses the same base URL without a snippet: the leader serves `POST /v1/messages` on every chat model (ADR-092 §1).
+>
+> **Which engine the snippets need.** Most entries below come from the Ollama library, so `opod model add <id>` needs Ollama as the engine (Opod's default when `OPOD_ENGINE` is not set); on another engine it is refused. An entry whose source is a Hugging Face repo runs on the engines it names: `opod model info <id>` prints both. On vLLM, SGLang and llama.cpp a worker loads its model when it starts: see [docs/ENGINES.md](docs/ENGINES.md).
 
 > For the catalog summary table see [QUICKSTART](QUICKSTART.md#-use-a-different-model-qwen-llama-deepseek). For "why those specific models?" see [README → Supported models](README.md#supported-models).
 
@@ -69,15 +71,15 @@ Scan the column that matches your hardware, then pick by use case. ⭐ = recomme
 | `glm-5.2-sharded`              | 460 GB | 480 GB  |  ●●  |  ●●● |    ●●     |        |       |   ●●●    | MIT         | Successor to 5.1, 1M context           |
 | `kimi-k2.6-sharded`            | 500 GB | 512 GB  |  ●●  |  ●●● |    ●●     |        |       |    ●●    | Mod. MIT    | #1 open coding benchmarks              |
 
-**Legend** — • basic / ● good / ●● strong / ●●● best-in-tier · ⭐ recommended starting point · \* restricted license — the 12 starred rows above carry the `restricted-license` catalog tag (extra terms beyond Apache/MIT-style permissive). The full catalog has **15**: the three not listed in this table are the `llama-3.1-8b`, `llama-3.2-3b-gguf` and `llama-3.2-3b-sharded` variants. `opod model search restricted-license` lists them — note it searches the *merged* catalog, so an older export left in `~/.opod/catalog/` can shadow an embedded entry's tags and undercount; `opod catalog ls` reads the embedded set alone. `opod model info <id>` links the license text.
+**Legend** — • basic / ● good / ●● strong / ●●● best-in-tier · Vision and Audio say what the *model* can do: Opod carries text and images (images on an Ollama or vLLM engine) and has no audio or video input · ⭐ recommended starting point · \* restricted license — the 12 starred rows above carry the `restricted-license` catalog tag (extra terms beyond Apache/MIT-style permissive). The full catalog has **15**: the three not listed in this table are the `llama-3.1-8b`, `llama-3.2-3b-gguf` and `llama-3.2-3b-sharded` variants. `opod model search restricted-license` lists them — note it searches the *merged* catalog, so an older export left in `~/.opod/catalog/` can shadow an embedded entry's tags and undercount; `opod catalog ls` reads the embedded set alone. `opod model info <id>` links the license text.
 
-> Sizes assume Q4_K_M (Ollama's default). Sharded entries assume Q4 baseline; unsloth's 2-bit dynamic GGUFs cut them roughly in half.
+> Sizes assume Q4_K_M (Ollama's default) unless the notes say otherwise. Sharded entries assume Q4 baseline; unsloth's 2-bit dynamic GGUFs cut them roughly in half.
 
 **Quick rules of thumb:**
 - **I just want to try Opod** → `llama-3.2-3b` (2 GB, runs anywhere).
 - **Best on-device edge MoE** → `lfm2.5-8b-a1b` — only 1 B active, MATH500 88.8, MLX-ready.
 - **My laptop coding agent** → `mellum2-12b` (Apache-2.0, MoE, 2.5 B active) on 12 GB or `qwen3-coder-30b` on 24 GB.
-- **Multimodal on a laptop (text/image/audio/video)** → `gemma4-12b` — encoder-free unified architecture.
+- **Text and images on a laptop** → `gemma4-12b` — encoder-free unified architecture (the model also takes audio and video; Opod does not carry them).
 - **Best consumer general model** → `qwen3.6-27b` (24 GB) or `gpt-oss-20b` (16 GB).
 - **Reasoning-heavy work** → `gpt-oss-20b` (small) or `gpt-oss-120b` (big).
 - **My team has 4 Mac Studios** → install the same model (e.g. `qwen3.6-27b`) on each — Opod load-balances automatically. No sharding needed for throughput.
@@ -91,7 +93,7 @@ For per-model walkthroughs (with detailed install + client snippets), the curate
 
 ## How to choose
 
-Use the [picker table above](#-picker-table--what-to-install). It covers 41 of the 49 catalog entries with size, RAM, capability ratings, and license — the seven left out are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and variants and test fixtures (`llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf`, `mimo-7b-ray`; `opod model info <id>` describes each) — pick the row that matches your hardware, then go by use case.
+Use the [picker table above](#-picker-table--what-to-install). It covers 42 of the 49 catalog entries with size, RAM, capability ratings, and license — the seven left out are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and variants and test fixtures (`llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf`, `mimo-7b-ray`; `opod model info <id>` describes each) — pick the row that matches your hardware, then go by use case.
 
 The per-model walkthroughs below cover a curated subset with full install + client snippets. For every other catalog entry, run `opod model info <id>` for the same metadata (size, RAM, capabilities, license, release date, engine compatibility), or open a [catalog issue](https://github.com/opod-io/opod-core/issues/new?template=catalog_request.yml) if you'd like a full walkthrough added.
 
@@ -139,6 +141,8 @@ Paths 2 and 3 give you the same UX as a catalog entry — `opod model search my-
 ---
 
 ## Table of contents (curated walkthroughs)
+
+The tok/s figures in these walkthroughs are rough expectations for a single request, not Opod measurements.
 
 - [`llama-3.2-1b`](#llama-32-1b--smallest-smoke-test) — smallest, smoke test
 - [`llama-3.2-3b`](#llama-32-3b--small-fast-chat) — small fast chat
@@ -275,7 +279,7 @@ opod model add qwen-coder-7b
 
 ```bash
 # curl
-curl :8080/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-orc-..." \
   -d '{"model":"qwen-coder-7b","messages":[{"role":"user","content":"write fizzbuzz in rust"}]}'
 ```
@@ -332,7 +336,7 @@ opod model add qwen-coder-14b
 
 ```bash
 # curl
-curl :8080/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-orc-..." \
   -d '{"model":"qwen-coder-14b","messages":[{"role":"user","content":"refactor this …"}]}'
 ```
@@ -345,7 +349,7 @@ aider --openai-api-base http://localhost:8080/v1 \
 ```
 
 ```python
-# OpenAI SDK — the one protocol core serves
+# OpenAI SDK
 from openai import OpenAI
 client = OpenAI(base_url="http://localhost:8080/v1", api_key="sk-orc-...")
 resp = client.chat.completions.create(
@@ -413,7 +417,7 @@ opod model add qwen3-8b
 
 ```bash
 # curl
-curl :8080/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-orc-..." \
   -d '{"model":"qwen3-8b","messages":[{"role":"user","content":"…"}]}'
 ```
@@ -446,7 +450,7 @@ opod model add qwen3-14b
 
 ## `deepseek-r1-8b` — reasoning ("thinking")
 
-**What it is:** DeepSeek-R1-Distill-Qwen-8B. A reasoning model — produces a hidden `<thinking>` block before its answer (where it works through the problem step by step).
+**What it is:** DeepSeek R1 Distill 8B. A reasoning model — it writes out its thinking, step by step, before its answer.
 
 **System requirements:** 12 GB RAM.
 
@@ -464,8 +468,8 @@ opod model add deepseek-r1-8b
 **Use it:**
 
 ```bash
-# curl — note that the response will include `<think>...</think>` blocks
-curl :8080/v1/chat/completions \
+# curl — the thinking may come back as `<think>…</think>` in the text; on vLLM and SGLang it is a separate `reasoning_content` field
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-orc-..." \
   -d '{"model":"deepseek-r1-8b","messages":[{"role":"user","content":"if a train leaves Chicago at 3pm…"}]}'
 ```
@@ -491,9 +495,9 @@ aider --model openai/deepseek-r1-8b
 
 **Prereqs (one-time):**
 - `llama-server` on PATH on whichever machine runs the **coordinator** — by default the part host with the most **GPU** memory, not the leader, so install llama.cpp there (`brew install llama.cpp`, or your distro's build)
-- `rpc-server` on PATH on every worker that hosts a part — needs a source build of llama.cpp with `-DGGML_RPC=ON` (the Homebrew bottle doesn't include it). The `opod-worker-llamacpp-*` container images carry the pair already
+- `rpc-server` on PATH on every other worker that hosts a part — needs a source build of llama.cpp with `-DGGML_RPC=ON` (the Homebrew bottle doesn't include it). The `opod-worker-llamacpp-*` container images carry the pair already
 - The catalog entry, which lives in [`pkg/catalog/llama-3.3-70b-sharded.yaml`](pkg/catalog/llama-3.3-70b-sharded.yaml) and is embedded in the binary — already `sharding.required: true`, `source.type: file`
-- That entry is a `file:` source, so place the GGUF at `/var/lib/opod/models/llama-3.3-70b-q4_k_m.gguf` yourself (or override `source.path` in `~/.opod/catalog/`). An entry with a `huggingface` source + `file:` is downloaded by the leader and fanned out for you
+- That entry is a `file:` source, so place the GGUF on the **leader** at `/var/lib/opod/models/llama-3.3-70b-q4_k_m.gguf` yourself (or override `source.path` in `~/.opod/catalog/`); the leader uploads it to the coordinator's host. An entry with a `huggingface` source + `file:` is downloaded by the coordinator's host itself. The other parts need no copy
 - At least 2 workers joined and `ready` (`opod node ls`)
 
 **Install (orchestrates the whole thing):**
@@ -503,14 +507,15 @@ aider --model openai/deepseek-r1-8b
 opod shard create llama-3.3-70b-sharded 2
 
 # what Opod does:
-# 1. picks 2 part hosts (descending registered RAM, among workers that can take a part)
-# 2. POSTs /v1/process/start to each → launches `rpc-server -p 50052`
-# 3. waits for both rpc-servers to be TCP-reachable
-# 4. picks the COORDINATOR host — the part host with the most GPU memory (host RAM only
-#    for a worker with no card), or the one named by the admin API's `head` field /
-#    OPOD_COORDINATOR_NODE (the CLI has no --head flag); the
-#    leader only when the set has no workers — and launches there:
-#    `llama-server -m <gguf> --rpc w1:50052,w2:50052 --port 9001 --metrics`
+# 1. picks 2 part hosts among the workers that can take a part: one with a card first,
+#    then the biggest card, then the biggest host RAM
+# 2. picks the COORDINATOR host by the same rule, or the one named by the admin API's
+#    `head` field / OPOD_COORDINATOR_NODE (the CLI has no --head flag); the
+#    leader only when the set has no workers — and puts the GGUF there
+# 3. POSTs /v1/process/start to every OTHER part host → launches `rpc-server -p 50052`,
+#    and waits for each to be TCP-reachable
+# 4. launches on the coordinator, which serves its own part's layers itself:
+#    `llama-server -m <gguf> --port 9001 --metrics --rpc w2:50052`
 # 5. persists shard rows + a placements row pointing the model at that coordinator
 # 6. Router routes any request for `llama-3.3-70b-sharded` to that gang's coordinator
 
@@ -523,7 +528,7 @@ opod shard create llama-3.3-70b-sharded 2
 
 ```bash
 # curl
-curl :8080/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-orc-..." \
   -d '{"model":"llama-3.3-70b-sharded","messages":[{"role":"user","content":"…"}]}'
 ```
@@ -537,7 +542,7 @@ aider --model openai/llama-3.3-70b-sharded
 
 ```bash
 opod shard remove llama-3.3-70b-sharded            # prompts first; --yes for scripts
-# stops the coordinator wherever it runs + every rpc-server on every part host
+# stops the coordinator wherever it runs + every rpc-server on the other part hosts
 # removes shard rows + placements
 opod shard remove llama-3.3-70b-sharded --gang g1  # one gang; the others keep serving
 ```
@@ -603,14 +608,14 @@ Drop-in for any code that calls OpenAI `text-embedding-3-small` / `text-embeddin
 
 ## Use any other Ollama model (catalog pass-through)
 
-Opod's catalog is curated for UX, but the router will pass through any model name the engine doesn't recognize. Steps:
+Opod's catalog is curated for UX, but the router passes a model name it does not find in the catalog to the engine as it is. With Ollama as the engine:
 
 ```bash
 # 1. pull via Ollama directly (Opod's catalog is bypassed)
 ollama pull mistral-nemo:12b      # or any model from https://ollama.com/library
 
 # 2. use the engine-native name in your API request
-curl :8080/v1/chat/completions \
+curl http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-orc-..." \
   -d '{"model":"mistral-nemo:12b","messages":[…]}'
 ```
@@ -666,7 +671,7 @@ For Cursor / Continue: change the model id in the editor's settings / config fil
 | `out of memory` mid-stream | Too big for RAM | Pick a smaller model OR close other apps OR add a worker and offload |
 | Constant `<think>` tags in output | `deepseek-r1-*` | That's normal — it's a reasoning model. Use a non-reasoning model if you don't want them |
 | `model not found` | Typo in catalog id | `opod model ls` to see what's actually installed; `opod model search` to find the right id |
-| Sharded model 404 | Coordinator failed | `opod shard ls` to check status; `opod shard remove …` then `opod shard create …` to redo |
+| Sharded model answers `503` ("not ready to serve yet", "cannot take new requests") | The coordinator is still loading, or a part's worker is gone | `opod shard ls` to check status; `opod shard remove …` then `opod shard create …` to redo |
 
 ---
 

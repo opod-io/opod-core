@@ -36,12 +36,12 @@ We coordinate disclosure timing with reporters when possible.
 In scope:
 
 - The `opod` binary and all code in this repository
-- Release artifacts we publish on GitHub Releases (binaries, `.deb` / `.rpm` packages, `checksums.txt`)
+- Release artifacts we publish on GitHub Releases (binaries, `.deb` / `.rpm` packages, `checksums.txt`) and the container images we publish on `ghcr.io/opod-io`
 - Pre-built install scripts hosted at `raw.githubusercontent.com/opod-io/opod-core/main/installer/install.sh`
 
 Out of scope:
 
-- Upstream inference engines (Ollama, vLLM, SGLang, MLX-LM, llama.cpp) — report to those projects
+- Upstream inference engines (Ollama, vLLM, SGLang, TensorRT-LLM, MLX-LM, llama.cpp) — report to those projects
 - Self-hosted deployments of Opod that have been modified
 - Hypothetical issues without a reproduction
 

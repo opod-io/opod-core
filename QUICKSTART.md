@@ -11,8 +11,8 @@ The fastest path from zero to your first local chat completion. **3 minutes** on
 | Your situation | Use | Engine |
 |---|---|---|
 | **Try it** on one laptop or one box | **1 machine** — everything below | llama.cpp (Mac, AMD, Intel, CPU) or vLLM (NVIDIA) |
-| **One box with two or more NVIDIA cards** | 1 machine; the engine splits the model across the cards | vLLM or SGLang, tensor parallel |
-| **A model bigger than any one card** — two 24 GB PCs as one 48 GB model, or NVIDIA + AMD + Intel together | 2+ machines as one **gang** (`opod shard create`) — see [Pool your GPUs](#-pool-your-gpus-one-model-across-machines) | llama.cpp RPC (any vendor) · vLLM + Ray (NVIDIA) |
+| **One box with two or more NVIDIA cards** | 1 machine; the engine splits the model across the cards | vLLM or SGLang, tensor parallel (built; not run yet on a box with two NVIDIA cards) |
+| **A model bigger than any one card** — two 24 GB PCs serving one model of about 32 GB, or NVIDIA + AMD + Intel together | 2+ machines as one **gang** (`opod shard create`) — see [Pool your GPUs](#-pool-your-gpus-one-model-across-machines) | llama.cpp RPC (any vendor) · vLLM + Ray (NVIDIA) · SGLang (NVIDIA, Intel Arc) |
 | **More throughput** or **different models on different machines** | 2+ machines — leader + workers, each serving whole models | any |
 
 Every setup installs the same way — only the *commands you run after installing* differ. This page starts on one machine with llama.cpp (Mac) or vLLM (Linux + NVIDIA): both serve tool calls, and the same llama.cpp build joins a gang later. Ollama also works as an engine, but it serves one model whole on one machine and Opod refuses tool calls on it — see [docs/ENGINES.md](docs/ENGINES.md#ollama).
@@ -140,7 +140,7 @@ After step 3 of the Mac block, Opod prints (measured on an M3, 2026-10-31):
   Press Ctrl-C to stop.
 ```
 
-**Copy that admin key now.** It is also saved to `~/.opod/admin.key` — that is where `opod connect` reads it from, and a later `opod up` re-prints it from there. The database keeps only a hash, so if that file is gone the key cannot be recovered: mint another with `opod token create ops --admin`.
+**Copy that admin key now.** It is also saved to `~/.opod/admin.key` — that is where `opod connect` reads it from. A later `opod up` says where the file is and never prints the key again. The database keeps only a hash, so if that file is gone the key cannot be recovered: mint another with `opod token create ops --admin`.
 
 ---
 
@@ -216,12 +216,12 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-Images reach an Ollama or vLLM engine; the engine driver pulls the image bytes from data URLs or http(s) URLs. An engine not proven to take images (SGLang, llama.cpp, MLX-LM, TensorRT-LLM) is refused `400` naming `image_url`. Anthropic Messages clients send base64 image blocks to `/v1/messages`.
+`gemma4-12b` is an Ollama entry, so this example needs Ollama as the engine. Images reach an Ollama or vLLM engine. Send a data URL: it works on both. An `http(s)` URL works on vLLM only, which fetches it itself. An engine not proven to take images (SGLang, llama.cpp, MLX-LM, TensorRT-LLM) is refused `400` naming `image_url`. Anthropic Messages clients send base64 image blocks to `/v1/messages`.
 
 ### F) Embeddings
 
 ```bash
-opod model add nomic-embed-text       # one-time install of the default embedding model
+opod model add nomic-embed-text       # one-time install of the default embedding model (needs Ollama as the engine)
 
 curl http://localhost:8080/v1/embeddings \
   -H "Authorization: Bearer $KEY" \
@@ -255,7 +255,7 @@ opod token create hadi
 This creates a user-scope key for `hadi` and prints it **once**. Give it an expiry at creation if you like:
 
 ```bash
-opod token create hadi --ttl 30d                           # an expiry (or --expires-at 2026-12-31)
+opod token create hadi --ttl 30d                           # an expiry (or --expires-at 2027-12-31)
 opod token ls                                              # ids, names, scopes, expiry
 opod token revoke <id>                                     # when they leave
 ```
@@ -283,8 +283,9 @@ Most common failures:
 | `command not found: opod` | The install dir isn't on your PATH. Run: `export PATH="$HOME/.local/bin:$PATH"` (and add it to `~/.zshrc` or `~/.bashrc` to make it permanent) |
 | `engine (ollama) at http://127.0.0.1:11434 is not reachable` | Start Ollama: `ollama serve &` (Linux: `sudo systemctl start ollama`) |
 | `502 Bad Gateway` with `llama-server binary not found` | The Homebrew `ollama` formula on Apple Silicon is broken. Fix: `brew uninstall ollama && brew install --cask ollama` |
-| `address already in use` on `:8080` (`opod doctor`: `listen port :8080 already in use`) | Another process is on it. Use a different port: `OPOD_LISTEN=:8090 opod up` (avoid `:8081` — that's the default worker port) |
-| `no admin key: none at ~/.opod/admin.key and OPOD_TOKEN is not set` (running CLI) | `opod up` has not run on this host. Run the command on the leader's host, or set `OPOD_BASE_URL` to the leader and `OPOD_TOKEN` to an admin key |
+| `port :8080 is in use` (`opod doctor`: `listen port: :8080 is in use by another program`) | Another program listens there. Use a different port: `OPOD_LISTEN=:8090 opod up` (avoid `:8081` — that's the default worker port) |
+| `already running (pid …)` | This host's leader is up already: `opod status`, or `opod down` first |
+| `no admin key: none at …/admin.key, and neither OPOD_TOKEN nor OPOD_ADMIN_TOKEN is set` (running CLI) | `opod up` has not run on this host. Run the command on the leader's host, or set `OPOD_BASE_URL` to the leader and `OPOD_TOKEN` to an admin key |
 
 More fixes in the [main README's troubleshooting table](README.md#troubleshooting-installation).
 
@@ -395,7 +396,7 @@ opod node ls
 # example output:
 # ID         HOSTNAME      OS/ARCH       ADDRESS              STATE   LAST HB
 # local      machine-a     darwin/arm64  127.0.0.1:8080       ready   2026-06-05T…
-# n_abc123   machine-b     darwin/arm64  192.0.2.50:8081    ready   2026-06-05T…
+# n_abc123   machine-b     linux/amd64   192.0.2.50:8081      ready   2026-06-05T…
 ```
 
 Any request the gateway gets for `llama-3.1-8b` is now routed automatically to the worker. If you install the **same** model on two workers, the leader load-balances between them.
@@ -416,8 +417,8 @@ A model that fits on no single card runs as a **gang**: one model split into par
      ▼                  ▼
    PC 1                PC 2
    NVIDIA 24 GB        AMD 24 GB
-   rpc-server          rpc-server        ◄── the leader starts these for you
-     └──── one 70B model at 4-bit (~43 GB), split by layers ────┘
+   llama-server ─────► rpc-server        ◄── the leader starts these for you
+     └──── one model of about 32 GB, split by its layers ──────┘
 ```
 
 ### Step 1 — on every GPU machine: llama.cpp with RPC
@@ -445,7 +446,7 @@ opod shard create llama-3.2-3b-sharded 2     # small smoke test: the coordinator
 opod shard ls                                # parts + the coordinator that serves the gang
 ```
 
-What happens: the leader starts an `rpc-server` on each worker, starts `llama-server` (the coordinator) on the worker with the most GPU memory, and routes the model's requests to it. A big model works the same way: `opod model info llama-3.3-70b-sharded` names the GGUF file the leader must hold, and `opod shard create llama-3.3-70b-sharded` with no count picks the fewest parts that fit.
+What happens: the leader picks the worker with the most GPU memory as the coordinator. It starts `rpc-server` on every other worker, then `llama-server` on the coordinator, which serves its own part, and routes the model's requests there. A big model works the same way: `opod model info llama-3.3-70b-sharded` names the GGUF file the leader must hold, and `opod shard create llama-3.3-70b-sharded` with no count picks the fewest parts that fit.
 
 ### Step 3 — use it
 
@@ -455,7 +456,7 @@ curl http://<leader-host>:8080/v1/chat/completions \
   -d '{"model":"llama-3.2-3b-sharded","messages":[{"role":"user","content":"hi"}]}'
 ```
 
-**Two NVIDIA cards in one box** need no gang: vLLM splits the model across both cards itself. Start `vllm serve <repo> --tensor-parallel-size 2 --port 8000`, then join with `OPOD_ENGINE=vllm OPOD_VLLM_ENDPOINT=http://127.0.0.1:8000 opod join "…"`.
+**Two NVIDIA cards in one box** need no gang: vLLM splits the model across both cards itself. Join that box with `OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "…"`; the worker starts `vllm serve` with `--tensor-parallel-size` set to the largest power of 2 that fits its GPU count. Tensor parallel 2 has served across two machines; one box with two NVIDIA cards has not been in our test fleet.
 
 **What a split costs:** every token crosses the network between the parts. A gang on plain ethernet is slower than one big card; it runs a model you could not run at all. Keep the machines on one fast LAN.
 
@@ -474,7 +475,7 @@ opod model search           # list everything
 opod model search coder     # filter
 ```
 
-A summary of 41 of the 49 catalog entries — `opod model search` (or `opod catalog ls`) is the live list. ⭐ marks the current top picks. The seven not listed are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and six variants and test fixtures rather than different models: `llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf` and `mimo-7b-ray` (the one entry that uses the vLLM + Ray gang backend, labelled TEST).
+A summary of 41 of the 49 catalog entries — `opod model search` (or `opod catalog ls`) is the live list. ⭐ marks the current top picks. The eight not listed are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and seven variants and test fixtures rather than different models: `qwen3-8b-nvfp4` (NVIDIA Blackwell cards only), `llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf` and `mimo-7b-ray` (the one entry that uses the vLLM + Ray gang backend, labelled TEST).
 
 | Catalog id | What it's for | RAM | Engine name |
 |---|---|---|---|
@@ -522,6 +523,8 @@ A summary of 41 of the 49 catalog entries — `opod model search` (or `opod cata
 
 ### Install + use a specific model
 
+The `ollama:` entries below need Ollama as the engine (Opod's default when `OPOD_ENGINE` is not set): on another engine `opod model add` refuses them. The `hf:` entries run on the engines named beside them.
+
 ```bash
 # 1. install the model
 opod model add qwen-coder-14b
@@ -565,13 +568,13 @@ The catalog is curated for UX, but Opod will pass through any Ollama model name 
 ollama pull mistral-nemo:12b
 
 # then in your API request, use the engine-native name:
-curl :8080/v1/chat/completions -H "Authorization: Bearer sk-orc-..." \
+curl http://localhost:8080/v1/chat/completions -H "Authorization: Bearer sk-orc-..." \
   -d '{"model":"mistral-nemo:12b","messages":[…]}'
 ```
 
 This works because Opod's router falls through to the engine when no catalog entry matches the requested model id.
 
-### Use a different engine entirely (vLLM, SGLang, MLX-LM, llama.cpp)
+### Use a different engine entirely (vLLM, SGLang, TensorRT-LLM, MLX-LM, llama.cpp)
 
 Edit `~/.opod/config.yaml`:
 
@@ -581,8 +584,8 @@ engine:
   vllm_endpoint: http://gpu-host:8000   # where your vLLM is running
 ```
 
-Or via env: `OPOD_ENGINE=vllm OPOD_VLLM_ENDPOINT=http://gpu:8000 opod up`. The five engine names are
-`ollama`, `vllm`, `sglang`, `mlx` and `llamacpp` (each driver's aliases work too — `sgl`, `tt`, `mlx-lm`,
+Or via env: `OPOD_ENGINE=vllm OPOD_VLLM_ENDPOINT=http://gpu:8000 opod up`. The six engine names are
+`ollama`, `vllm`, `sglang`, `trtllm`, `mlx` and `llamacpp` (each driver's aliases work too — `sgl`, `tt`, `mlx-lm`,
 `llama-cpp`), and each has its own endpoint setting (`engine.sglang_endpoint` defaults to
 `http://127.0.0.1:30000`). The router doesn't care which engine serves the request — it just routes by model
 name.
@@ -641,7 +644,7 @@ When a new release is published on GitHub, update in one command:
 opod update
 ```
 
-This checks the latest release, downloads the right binary for your platform, verifies the SHA-256 against the published `checksums.txt` (and, when `cosign` is installed, that list's signature for releases after v0.4.8), and replaces the binary in place. After it finishes:
+This checks the latest release, downloads the right binary for your platform, verifies the SHA-256 against the published `checksums.txt` (and, when `cosign` is installed, that list's signature for releases after v0.4.8), asks before it replaces the binary (`--yes` skips the question), and replaces it in place. After it finishes:
 
 ```bash
 opod down
@@ -687,18 +690,20 @@ If you're not on a trusted LAN, run the cluster **over a VPN or zero-trust overl
 
 ### 🌐 Network behavior — every call Opod can make
 
-`opod up` prints the part of this that is configured on this node — tracing, log export and "Telemetry: none" — as the "Network behavior on this node" banner; the table below is the complete set. **Telemetry is off — Opod never reports installs, usage, errors, or any data to opod.io or any analytics endpoint.** The only calls below the gateway makes are operator-configured.
+`opod up` prints the part of this that is configured on this node — tracing, log export, usage push and "Telemetry: none" — as the "Network behavior on this node" banner; the table below is the complete set. **Telemetry is off — Opod never reports installs, usage, errors, or any data to opod.io or any analytics endpoint.** The only calls below the gateway makes are operator-configured.
 
 | Direction | When | Disable |
 |---|---|---|
-| → engine endpoint (`ollama` / `vllm` / `sglang` / `mlx` / `llamacpp`) | Every inference request. The engine is operator-selected (`engine.preferred`) and normally on this host or your LAN. | Don't pick that engine. |
+| → engine endpoint (`ollama` / `vllm` / `sglang` / `trtllm` / `mlx` / `llamacpp`) | Every inference request. The engine is operator-selected (`engine.preferred`) and normally on this host or your LAN. | Don't pick that engine. |
 | ↔ leader / workers | A worker you joined heartbeats to its leader every 5 s and receives model loads; HMAC-signed per node. Only between machines you joined. | `opod node remove`, or don't `opod join`. |
-| → Hugging Face Hub (or `HF_ENDPOINT`) / the Ollama registry | When weights are pulled: `opod model add`, `opod fetch`, the first-run starter model you accepted, a worker loading a model it does not hold yet. | Pre-place the weights in the models directory; point `HF_ENDPOINT` at your mirror. |
+| → Hugging Face Hub (or `HF_ENDPOINT`) / the Ollama registry | When weights are pulled: `opod model add` (which first checks that the source exists), `opod fetch`, the first-run starter model you accepted, a worker loading a model it does not hold yet. | Pre-place the weights in the models directory; point `HF_ENDPOINT` at your mirror; `OPOD_SKIP_SOURCE_CHECK=1` skips the check. |
 | → `api.github.com/repos/opod-io/opod-core/releases/latest` (and the release download from `github.com/opod-io/opod-core/releases`) | Only when you run `opod update` / `opod update --check`. Anonymous; no Opod-specific identifier sent. **Never at `opod up`.** | Don't run `opod update`. |
 | → OTLP collector (traces) | If `OPOD_OTLP_ENDPOINT` is set. Spans go **only** to that endpoint — your own collector. | Unset `OPOD_OTLP_ENDPOINT`. |
 | → OTLP collector (logs) | If `OPOD_OTLP_LOGS_ENDPOINT` is set. This process's log records, beside stderr, to your own collector. | Unset `OPOD_OTLP_LOGS_ENDPOINT`. |
+| → OTLP collector (usage) | If `OPOD_USAGE_OTLP_ENDPOINT` is set. One record per request: key id, model, token counts, latency, worker. Never the prompt or the answer. | Unset `OPOD_USAGE_OTLP_ENDPOINT`. |
+| → the URLs you name | `opod batch run` (its `--base-url` and the input and output URLs), `opod up --role gateway` / `--role door` (the leader, or the endpoints in its routes file), and a manager's policy file that sets `routing.fallback` (used only when no worker can serve). | Don't run or set them. |
 
-That is the whole list. Opod does not forward requests to any cloud model vendor, holds no vendor API keys, and has no usage callbacks; with no OTLP endpoint configured, `opod up` makes **zero** outbound calls beyond the engines and nodes you chose.
+That is the whole list. Opod does not forward requests to any cloud model vendor, holds no vendor API keys, and has no usage callbacks; with no OTLP endpoint configured, `opod up` makes **zero** outbound calls beyond the engines, the nodes and the model downloads you chose.
 
 ---
 

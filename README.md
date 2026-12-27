@@ -13,7 +13,7 @@
 
 **Maintainer:** [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — [hadi.work.ca@gmail.com](mailto:hadi.work.ca@gmail.com) · [hadi@opod.io](mailto:hadi@opod.io)
 
-> **Pool the GPUs you already own.** Two 24 GB cards in two PCs are one 48 GB model. An NVIDIA card and an AMD or Intel card can serve the same model. A box with two NVIDIA cards serves one model across both. Every machine sits behind one OpenAI-compatible URL and one API key.
+> **Pool the GPUs you already own.** Two 24 GB cards in two PCs hold one model that fits neither. An NVIDIA card and an AMD or Intel card can serve the same model. A box with two NVIDIA cards serves one model across both. Every machine sits behind one OpenAI-compatible URL and one API key.
 >
 > A **heterogeneous GPU cluster** for LLM inference: **NVIDIA, AMD, Intel Arc, Tenstorrent**, Apple Silicon and CPU workers, with **model sharding** (tensor and pipeline parallelism), **KV-cache-aware routing** and the load signals a **GPU autoscaler** needs.
 >
@@ -70,7 +70,7 @@ The Control Plane drives core through the same open contract a script would (the
    │ │ gaming PC     │ │ workstation    │ │   │ │ Linux server        │ │
    │ │ NVIDIA 24 GB  │ │ AMD 24 GB      │ │   │ │ 2× NVIDIA 24 GB     │ │
    │ └───────────────┘ └────────────────┘ │   │ └─────────────────────┘ │
-   │  a 70B model at 4-bit (~43 GB)       │   │  one model on both      │
+   │  one model of about 32 GB            │   │  one model on both      │
    └──────────────────────────────────────┘   └─────────────────────────┘
           (hardware here is an example — see "Which engine for which goal")
 ```
@@ -85,7 +85,7 @@ If you have **one machine** and Ollama does what you need, keep Ollama. Opod sta
 
 | You want to… | Ollama alone | Opod |
 |---|---|---|
-| Run a model **bigger than one machine** — two 24 GB PCs as one 48 GB model | ❌ one machine per model | ✅ a gang: llama.cpp RPC (any vendor), vLLM + Ray (NVIDIA), SGLang (NVIDIA, Intel Arc) |
+| Run a model **bigger than one machine** — two 24 GB PCs serve one model of about 32 GB | ❌ one machine per model | ✅ a gang: llama.cpp RPC (any vendor), vLLM + Ray (NVIDIA), SGLang (NVIDIA, Intel Arc) |
 | Put an **NVIDIA, an AMD and an Intel card** under one model | ❌ | ✅ llama.cpp RPC gang |
 | Serve from **many machines behind one URL**, load-balanced | ❌ one server per machine | ✅ the leader routes to the least-loaded worker |
 | Use the **production engines** — vLLM, SGLang, TensorRT-LLM — for throughput | ❌ its own runtime only | ✅ six engines behind the same URL, mixed in one fleet |
@@ -220,6 +220,8 @@ opod shard create llama-3.3-70b-sharded      # no count: Opod picks the fewest p
 opod shard ls                                # parts + the coordinator that serves the gang
 ```
 
+How big a model fits: with no count, Opod asks for the weights plus 20 %, and keeps 20 % of each card free. Two 24 GB cards take weights of about 32 GB; the 4-bit 70B file (43 GB) needs three. A count you name is not checked against memory.
+
 The 70B entry reads a local GGUF on the leader; `opod model info llama-3.3-70b-sharded` names the file and its path. Requests for the model now go to the gang like any other model. Details, flags and several gangs of one model: [Sharded models](#sharded-models-split-one-brain-across-multiple-machines).
 
 **Two NVIDIA cards in one box** need no gang in Opod: vLLM splits the model across both cards itself. Join that machine with vLLM as its engine; the worker starts `vllm serve` with `--tensor-parallel-size` set to the largest power of 2 that fits its GPU count (pin it with `OPOD_ENGINE_FLAGS='{"tp":"2"}'`):
@@ -252,7 +254,7 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://<leader-host>:80
 
 See [CHANGELOG.md](CHANGELOG.md) for the full feature inventory, grouped by area (gateway, cluster, models, keys, observability, connect snippets, release + ops — and what moved to the control plane). For the per-release diff see [Releases](https://github.com/opod-io/opod-core/releases) .
 
-> **This page describes `main`.** The installer gives you the latest release, **v0.4.10** (December 2026). On `main` and in the next release: `opod node sleep|resume`, `opod status --check`, `opod cache responses`, and thinking blocks on `/v1/messages` (v0.4.10 refuses extended thinking there). To use them now, [build from source](#build-from-source).
+> **This page describes `main`.** The installer gives you the latest release, **v0.4.10** (December 2026). On `main` and in the next release: `opod node sleep|resume`, `opod status --check`, `opod cache responses`, `opod shard create --dry-run`, and thinking blocks on `/v1/messages` (v0.4.10 refuses extended thinking there). To use them now, [build from source](#build-from-source).
 
 **For new users**: see [QUICKSTART.md](QUICKSTART.md) — 3-minute install + first chat completion.
 **For full usage docs**: keep reading this file.
@@ -810,7 +812,7 @@ listen: ":8080"                       # HTTP listen address (used by leader and 
 external_url: ""                      # public URL printed by `opod up` and embedded in `opod connect` snippets; empty → use listen addr
 tls_cert: ""                          # PEM cert; with tls_key the ONE listener speaks TLS (gateway, /admin/v1,
 tls_key:  ""                          # probes, the join path). Empty → plain HTTP. Workers trust it via OPOD_LEADER_CA
-probe_listen: ""                      # e.g. ":8081" — a SECOND, always-plain listener serving only /healthz,
+probe_listen: ""                      # e.g. ":8082" — a SECOND, always-plain listener serving only /healthz,
                                       # /readyz, /loadz, /metrics, so a scraper or autoscaler needs no CA
 plain_listen: ""                      # a second, always-plain listener serving the WHOLE API (see OPOD_PLAIN_LISTEN)
 data_dir: "~/.opod"                  # root for state.db, models, logs
@@ -820,7 +822,7 @@ max_body_bytes: 0                     # request-body cap on /v1/chat/completions
                                       # (+ /count_tokens) in bytes; 0 → built-in 32 MiB. Fixed caps elsewhere: 8 MiB for
                                       # /v1/embeddings and /v1/rerank, 1 MiB for any other /v1 route
 trust_proxy_headers: false            # honour X-Forwarded-Host/-Proto when deriving the public base URL
-block_private_targets: false          # refuse outbound hook/probe calls to loopback + RFC-1918 (SSRF defence)
+block_private_targets: false          # accepted, but has NO effect today: nothing in core reads it
 
 storage:
   type: "sqlite"                      # only sqlite ships today
@@ -902,7 +904,7 @@ when library code reads a variable that is not on it, so the list is the whole s
 | `OPOD_EXTERNAL_URL` | `external_url` |
 | `OPOD_MAX_BODY_BYTES` | `max_body_bytes` |
 | `OPOD_TRUST_PROXY_HEADERS` | `trust_proxy_headers` |
-| `OPOD_BLOCK_PRIVATE_TARGETS` | `block_private_targets` |
+| `OPOD_BLOCK_PRIVATE_TARGETS` | `block_private_targets` — accepted, but has no effect today: do not rely on it to block private addresses |
 | `OPOD_ENGINE` | `engine.preferred` |
 | `OPOD_OLLAMA_ENDPOINT` / `OPOD_VLLM_ENDPOINT` / `OPOD_SGLANG_ENDPOINT` / `OPOD_MLX_ENDPOINT` / `OPOD_LLAMACPP_ENDPOINT` / `OPOD_TRTLLM_ENDPOINT` | the corresponding `engine.*_endpoint` |
 | `OPOD_VLLM_API_KEY` | bearer token sent to a vLLM server (no YAML equivalent). The old unprefixed `VLLM_API_KEY` still works as a deprecated fallback; the prefixed form wins when both are set |
@@ -1100,7 +1102,7 @@ For a model too large to fit on any single machine, Opod can split it across N w
 **Prereqs:**
 - `llama-server` on PATH on whichever machine runs the coordinator — by default the shard worker with the most **GPU** memory, so install llama.cpp there (`brew install llama.cpp`, or your distro's build).
 - `rpc-server` on PATH on every worker that will host a part. (At time of writing this needs a source build of llama.cpp with `-DGGML_RPC=ON`; the Homebrew bottle doesn't include it. The `opod-worker-llamacpp-*` container images carry the pair already.)
-- A catalog entry with `sharding.required: true`. `source.type: file` + `source.path` is a local GGUF the leader can read (the bundled `llama-3.3-70b-sharded` entry, in [`pkg/catalog`](pkg/catalog), is that shape); a `huggingface` source with a `file:` is downloaded by the leader and fanned out for you.
+- A catalog entry with `sharding.required: true`. `source.type: file` + `source.path` is a local GGUF the leader can read (the bundled `llama-3.3-70b-sharded` entry, in [`pkg/catalog`](pkg/catalog), is that shape); a `huggingface` source with a `file:` is downloaded for you by the coordinator's host. Only that host gets the file.
 - N workers already joined and `ready` (`opod node ls`).
 
 **One command on the leader:**
@@ -1762,7 +1764,7 @@ Workers no (no MLX, no native vLLM). Leader/CLI yes via WSL2. Native Windows isn
 Opod is a **self-hosted LLM gateway** and **inference router**. If you found this repo searching for an alternative to a hosted service or a frontend for a local engine, the answer is yes:
 
 - **LiteLLM alternative** (Go binary instead of Python) — one OpenAI-compatible gateway in front of your own engines, plus multi-node routing (no vendor proxying).
-- **Pool consumer GPUs / multi-GPU home lab** — two 24 GB cards in two PCs serve one 48 GB model; NVIDIA, AMD and Intel cards in one gang; two cards in one box with vLLM tensor parallel.
+- **Pool consumer GPUs / multi-GPU home lab** — two 24 GB cards in two PCs serve one model of about 32 GB; NVIDIA, AMD and Intel cards in one gang; two cards in one box with vLLM tensor parallel.
 - **Ollama frontend / multi-machine Ollama** — Opod puts several Ollama (or vLLM / MLX-LM / llama.cpp) nodes behind one gateway with keys and usage records. Each Ollama node serves whole models; to split one model across machines, those nodes run llama.cpp or vLLM instead.
 - **Private inference cluster / on-prem LLM gateway** — keep all inference on a trusted LAN or Tailscale; nothing leaves your network.
 - **Self-hosted Cursor / Aider / Continue backend** — drop-in OpenAI-compatible URL for IDE coding tools.

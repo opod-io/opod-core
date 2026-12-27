@@ -25,12 +25,14 @@ Consequences worth knowing:
 - **Ethernet firmware below 1.7.0** makes tt-metal fall back to single-erisc mode. Fine for one chip;
   it is the thing to check first when multi-chip performance disappoints.
 
-Verified on a 4× Blackhole p150b Quietbox, tt-kmd 2.11.0, 2026-09-11: tt-metal opened all four chips.
+Verified on a 4× Blackhole p150b Quietbox, tt-kmd 2.11.0: tt-metal opened all four chips (2026-09-11), one
+chip served through an opod leader and worker (2026-09-15), and one worker served on four chips as a single
+tensor group (2026-09-21).
 
-## What a plan must supply (the remaining V10 work)
+## What a plan must supply
 
-The base server is configured by environment, not by `vllm serve <id>`, so the control plane has to
-translate a plan's model into that contract rather than pass an id. Read out of
+The base server is configured by environment, not by `vllm serve <id>`. The Opod Control Plane translates a
+plan's model into that contract; started by hand, you supply it. Read out of
 `run_vllm_api_server.py` and tt-inference-server's `run.py` / `workflows/` at the release tag:
 
 | env | meaning |
