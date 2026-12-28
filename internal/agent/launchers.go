@@ -128,9 +128,21 @@ func (s *Server) trtllmCmdline(model, servedName, host string, port int) (cmdlin
 	if ta := s.toolParserArgs("trtllm", servedName); ta != "" {
 		flagArgs = strings.TrimSpace(flagArgs + " " + ta)
 	}
-	return gpuCountShell + fmt.Sprintf(
+	return portFreeShell(host, port) + gpuCountShell + fmt.Sprintf(
 		"%s exec trtllm-serve '%s' %s--host %s --port %d --backend pytorch --tp_size \"$TP\" --trust_remote_code %s",
 		flagOverrides, source, revArgs, host, port, flagArgs), servedAs, nil
+}
+
+// portFreeShell is the shell that waits, up to 75 s, until a plain bind of the
+// address works. trtllm-serve binds without SO_REUSEADDR, and Linux keeps a
+// closed connection on the port for 60 s (TIME_WAIT). An engine that died with
+// connections open therefore failed each restart with "Address already in use"
+// until its three were spent, and stayed dead (design-partner cell, 2026-12-27,
+// PLAN T10.47); a model loaded right after another one ended meets the same
+// port. Past 75 s something else holds it, and trtllm-serve says so itself.
+func portFreeShell(host string, port int) string {
+	return fmt.Sprintf(`i=0; while [ $i -lt 75 ] && command -v python3 >/dev/null && ! python3 -c 'import socket as s; f, t, p, _, a = s.getaddrinfo("%s", %d, type=s.SOCK_STREAM)[0]; s.socket(f, t, p).bind(a)' 2>/dev/null; do `+
+		`[ $i = 0 ] && echo "waiting for port %d: connections of the engine before are still closing" >&2; i=$((i+1)); sleep 1; done; `, host, port, port)
 }
 
 // trtllmGuidedDecoding turns on structured output (`response_format`): the

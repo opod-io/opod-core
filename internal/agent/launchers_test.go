@@ -2,10 +2,13 @@ package agent
 
 import (
 	"encoding/json"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/opod-io/opod-core/internal/fetch"
 	"gopkg.in/yaml.v3"
@@ -172,4 +175,35 @@ func writeOptions(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// trtllm-serve cannot bind a port with closed connections still on it, so its
+// line waits for a plain bind first (PLAN T10.47) — and does not wait when the
+// port is free.
+func TestTRTLLMWaitsForItsPort(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	line := portFreeShell("127.0.0.1", l.Addr().(*net.TCPAddr).Port) + "echo started"
+	freed := make(chan time.Time, 1)
+	time.AfterFunc(1500*time.Millisecond, func() { freed <- time.Now(); _ = l.Close() })
+	out, err := exec.Command("/bin/sh", "-c", line).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "waiting for port") || !strings.HasSuffix(strings.TrimSpace(string(out)), "started") {
+		t.Fatalf("held port: %v\n%s", err, out)
+	}
+	if at := <-freed; time.Now().Before(at) {
+		t.Fatal("started before the port was free")
+	}
+	if out, err := exec.Command("/bin/sh", "-c", line).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "started" {
+		t.Fatalf("free port: %v\n%s", err, out)
+	}
+	s := &Server{ModelsDir: t.TempDir()}
+	if got, _, err := s.trtllmCmdline("m", "", "127.0.0.1", 8000); err != nil || !strings.HasPrefix(got, portFreeShell("127.0.0.1", 8000)) {
+		t.Fatalf("the launch line does not wait for its port: %v\n%s", err, got)
+	}
 }
