@@ -79,9 +79,10 @@ func TestAPrefillStepOnAnEngineWithNoOneShotIsRefused(t *testing.T) {
 
 // The penalty gate's source (T16.9 §6): the served model's own
 // generation_config.json, read from the directory the engine loads. No file
-// there is the engine's default (no penalty); a model the engine pulls by repo
-// name has no directory here and is not known.
+// there is the engine's default (no penalty); a model that is neither there nor
+// in the hub cache is not known.
 func TestTheWorkerReadsTheServedModelsSamplingDefaults(t *testing.T) {
+	t.Setenv("HF_HUB_CACHE", t.TempDir())
 	dir := t.TempDir()
 	snapshot := func(repo string, files map[string]string) {
 		sdir := fetch.SnapshotDir(dir, repo, "0123abc")

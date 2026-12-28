@@ -12,6 +12,10 @@ the last section.
   of it (default 2,048; 1 = any length, as before) and a prefill worker has fewer than `routing.splitMaxPrefills` prompts in
   progress (default 4). The rest are served whole on the decode worker and counted as `short`, `cached` or `prefill-busy` in
   `opod_pd_handoff_total`. A decode worker that fails the KV of two prefill workers in a minute gets no split for that minute.
+- **A new prefill/decode pair splits from its first request.** A worker reads the served model's default repetition penalty before
+  the leader splits a request, and found it only for a model `opod fetch` had put there. An engine that pulled its model itself
+  left every request `penalty-unknown`, and so served whole, until the first rollout. The worker now reads the Hugging Face
+  cache the engine pulls into as well.
 - **Speculative decoding can stop under load (T33.24).** The worker flag `spec_max_running` makes vLLM guess tokens only in a
   step with at most that many running requests; a larger step decodes plainly.
 - **A leader with many workers carries far more requests (T28.22, T28.23).** A managed leader and a front door
