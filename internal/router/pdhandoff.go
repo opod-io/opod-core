@@ -21,6 +21,12 @@ package router
 // request to its decode worker WHOLE, which computes the prompt itself. Each
 // such outcome is counted (opod_pd_handoff_total) with its reason.
 //
+// A split is not free: the request waits for a second engine and a KV copy. So
+// the leader splits only a prompt the decode worker would have to compute at
+// least splitRule.minTokens of, and only while a prefill worker has fewer than
+// splitRule.maxPrefills prompts in progress (PLAN T16.14, feature
+// pd_split_rule); a short, cached or badly timed prompt is served whole.
+//
 // A split that the decode engine served on a streamed call is timed on its
 // pair (opod_pd_handoff_seconds{prefill,decode}, PLAN T28.13): the decode
 // call's start to its first event, which is the KV pull plus the decode
@@ -40,6 +46,7 @@ import (
 	"github.com/opod-io/opod-core/internal/engines"
 	"github.com/opod-io/opod-core/internal/metrics"
 	"github.com/opod-io/opod-core/internal/store"
+	"github.com/opod-io/opod-core/pkg/adminapi"
 )
 
 // prefillStep is what a vLLM prefill engine is asked for: compute the prompt,
@@ -75,6 +82,51 @@ const samplingUnknownTTL = 30 * time.Second
 // that is thrown away before it is served whole.
 const pairBackoff = time.Minute
 
+// splitRule is routing.splitMinTokens and splitMaxPrefills as applied, under
+// Router.mu. The zero value means the defaults.
+type splitRule struct{ minTokens, maxPrefills int }
+
+// SetSplitRule applies routing.splitMinTokens and splitMaxPrefills; a value
+// ≤ 0 is the default.
+func (r *Router) SetSplitRule(minTokens, maxPrefills int) {
+	r.mu.Lock()
+	r.split = splitRule{minTokens, maxPrefills}
+	r.mu.Unlock()
+}
+
+// splitLimits is the rule in force.
+func (r *Router) splitLimits() (minTokens, maxPrefills int) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	minTokens, maxPrefills = r.split.minTokens, r.split.maxPrefills
+	if minTokens <= 0 {
+		minTokens = adminapi.DefaultSplitMinTokens
+	}
+	if maxPrefills <= 0 {
+		maxPrefills = adminapi.DefaultSplitMaxPrefills
+	}
+	return minTokens, maxPrefills
+}
+
+// tooLittleToSplit says why the prompt is not worth a prefill worker, or "":
+// "short" when it is under the rule's length, "cached" when only what the
+// decode worker already holds puts it there.
+func (r *Router) tooLittleToSplit(ctx context.Context, decodeNode string, req engines.ChatRequest, minTokens int) string {
+	if minTokens <= 1 || r.uncachedTokens(ctx, req, blocksNodeOf(ctx, decodeNode)) >= minTokens { // 1 is any length: the estimate rounds a few letters down to 0
+		return ""
+	}
+	if r.uncachedTokens(ctx, req, "") >= minTokens {
+		return "cached"
+	}
+	return "short"
+}
+
+// decodeRestAfter is how many different prefill workers' KV a decode worker
+// may fail inside pairBackoff before no pair with it is tried: past that the
+// fault is the decode worker's, and each further prefill worker would cost
+// one more request a wasted prefill.
+const decodeRestAfter = 2
+
 // failingPairs remembers each pair's last failed transfer.
 type failingPairs struct {
 	mu sync.Mutex
@@ -93,8 +145,16 @@ func (f *failingPairs) failed(prefill, decode string, now time.Time) {
 func (f *failingPairs) failing(prefill, decode string, now time.Time) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	at, ok := f.m[[2]string{prefill, decode}]
-	return ok && now.Sub(at) < pairBackoff
+	if at, ok := f.m[[2]string{prefill, decode}]; ok && now.Sub(at) < pairBackoff {
+		return true
+	}
+	n := 0
+	for pair, at := range f.m {
+		if pair[1] == decode && now.Sub(at) < pairBackoff {
+			n++
+		}
+	}
+	return n >= decodeRestAfter
 }
 
 type samplingKey struct{ node, boot, model string }
@@ -183,6 +243,11 @@ func (r *Router) prefillHandoff(ctx context.Context, model, decodeNode string, r
 		metrics.ObservePDHandoff("engine")
 		return nil, "", false
 	}
+	minTokens, maxPrefills := r.splitLimits()
+	if why := r.tooLittleToSplit(ctx, decodeNode, req, minTokens); why != "" {
+		metrics.ObservePDHandoff(why)
+		return nil, "", false
+	}
 	if why := r.penaltyBlocksSplit(ctx, dn, model, req); why != "" {
 		metrics.ObservePDHandoff(why)
 		return nil, "", false
@@ -198,7 +263,12 @@ func (r *Router) prefillHandoff(ctx context.Context, model, decodeNode string, r
 		sat, sc := r.loadRank(w.node.ID)
 		rank[w.node.ID] = ranked{sat, sc}
 	}
+	prefill = slices.DeleteFunc(prefill, func(w worker) bool { return r.inflight[w.node.ID] >= maxPrefills })
 	r.mu.RUnlock()
+	if len(prefill) == 0 {
+		metrics.ObservePDHandoff("prefill-busy")
+		return nil, "", false
+	}
 	sort.SliceStable(prefill, func(i, j int) bool {
 		a, b := rank[prefill[i].node.ID], rank[prefill[j].node.ID]
 		if a.saturated != b.saturated {

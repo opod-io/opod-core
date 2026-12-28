@@ -156,7 +156,8 @@ func (s *Server) applyPolicySnapshot(doc *PolicySnapshot) {
 		// Token-weighted in flight (T28.10): the block sizes let the estimate
 		// take off the leading blocks a worker already holds.
 		s.router.SetTokenWeight(r.TokenWeight, s.prefix.blockSizeOf)
-		s.router.SetSlowFactor(r.SlowFactor) // per-worker latency outliers (T28.12)
+		s.router.SetSplitRule(r.SplitMinTokens, r.SplitMaxPrefills) // prefill/decode, per request (T16.14)
+		s.router.SetSlowFactor(r.SlowFactor)                        // per-worker latency outliers (T28.12)
 		s.applySessionPolicy(r.Session)
 		// Engine priority (T33.3): set per request from its class below.
 		s.enginePriority.Store(strings.EqualFold(strings.TrimSpace(r.EngineScheduling), adminapi.EngineSchedulingPriority))

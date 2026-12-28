@@ -7,6 +7,13 @@ the last section.
 
 ## Unreleased
 
+- **A prefill/decode endpoint splits only the requests worth it (T16.14).** Every request used to be sent through a prefill
+  worker. Now the leader splits a prompt only when the decode worker would have to compute at least `routing.splitMinTokens`
+  of it (default 2,048; 1 = any length, as before) and a prefill worker has fewer than `routing.splitMaxPrefills` prompts in
+  progress (default 4). The rest are served whole on the decode worker and counted as `short`, `cached` or `prefill-busy` in
+  `opod_pd_handoff_total`. A decode worker that fails the KV of two prefill workers in a minute gets no split for that minute.
+- **Speculative decoding can stop under load (T33.24).** The worker flag `spec_max_running` makes vLLM guess tokens only in a
+  step with at most that many running requests; a larger step decodes plainly.
 - **A leader with many workers carries far more requests (T28.22, T28.23).** A managed leader and a front door
   (`OPOD_MANAGED=1`) keep API keys, workers, placements and gang parts in plain memory tables; they were read from an in-memory
   SQLite database, one statement per worker per request, over one connection. A pick walks one shared list of the model's
