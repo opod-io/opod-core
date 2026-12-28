@@ -37,6 +37,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -359,4 +360,25 @@ func (r *Router) penaltyBlocksSplit(ctx context.Context, dn *store.Node, model s
 		return "penalty"
 	}
 	return ""
+}
+
+// firstOfCall is firstEvent, stricter for the decode step of a split. An
+// engine that cannot load the KV answers 200, may open the message, and only
+// then says so inside the stream (vLLM 0.33: an InternalServerError event).
+// Until something of the answer exists that is a step that failed, not one that
+// started, and the caller of start serves the request whole. An event that
+// carries nothing is passed over.
+func firstOfCall(ctx context.Context, s <-chan engines.StreamEvent, call engines.ChatRequest) (*engines.StreamEvent, error) {
+	for {
+		ev, err := firstEvent(ctx, s)
+		if err != nil || !engines.HasJSON(call.KVTransfer) {
+			return ev, err
+		}
+		if ev.Err != nil {
+			return nil, fmt.Errorf("decode step failed before its first token: %w", ev.Err)
+		}
+		if ev.Delta != "" || ev.Reasoning != "" || engines.HasJSON(ev.ToolCalls) || ev.Done {
+			return ev, nil
+		}
+	}
 }

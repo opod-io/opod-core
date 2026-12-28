@@ -31,6 +31,7 @@ type pdWorker struct {
 
 	defaults   string // the /v1/sampling-defaults body; "" = 404 (an older worker)
 	failWithKV bool   // answer 500 to a chat that carries kv_transfer_params
+	kvStream   string // or answer it 200 with this stream
 }
 
 const prefillAnswer = `{"do_remote_prefill":true,"do_remote_decode":false,"remote_engine_id":"eng-p","remote_block_ids":[[7,8]],"remote_host":"10.0.0.9","remote_port":5600,"remote_request_id":"r-1","tp_size":1}`
@@ -57,6 +58,11 @@ func newPDWorker(t *testing.T, defaults string) *pdWorker {
 		w.mu.Unlock()
 		if _, kv := body["kv_transfer_params"]; kv && w.failWithKV {
 			http.Error(rw, "engine: KV load failed", http.StatusInternalServerError)
+			return
+		}
+		if _, kv := body["kv_transfer_params"]; kv && w.kvStream != "" {
+			rw.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(rw, w.kvStream)
 			return
 		}
 		// The prefill step is the one call read as a JSON body (ChatOnce); a
@@ -410,5 +416,44 @@ func TestADecodeWorkerThatFailsTwoPrefillWorkersRests(t *testing.T) {
 	}
 	if f.failing("p3", "d1", now.Add(pairBackoff)) {
 		t.Fatal("the rest ends with the back-off")
+	}
+}
+
+// vLLM 0.33 reports a KV load it could not complete INSIDE a 200 stream: the
+// message is opened, then an error event. On the design-partner cell
+// (2026-12-27, a pair whose cards could not reach each other) every split
+// reached the caller as a 200 with no text and was counted a success.
+func TestADecodeStepThatFailsInsideItsStreamIsServedWhole(t *testing.T) {
+	const opened = `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}` + "\n\n"
+	const failed = `data: {"error":{"message":"Internal server error","type":"InternalServerError","code":500}}` + "\n\ndata: [DONE]\n\n"
+	for name, stream := range map[string]string{
+		"the error alone":                   failed,
+		"the message opened, then an error": opened + failed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, d := newPDWorker(t, `{"known":true}`), newPDWorker(t, `{"known":true,"repetition_penalty":1}`)
+			d.kvStream = stream
+			retried := handoffs(t, "retried")
+			r := pdPair(t, p, d)
+			if got := pdChat(t, r, nil); got != "decoded" {
+				t.Fatalf("answer = %q, want the decode worker's whole answer", got)
+			}
+			if n := handoffs(t, "retried") - retried; n != 1 {
+				t.Errorf("retried counted %v times, want 1", n)
+			}
+			if !r.pdFailing.failing("wp", "wd", time.Now()) {
+				t.Error("the pair must rest after a failed transfer")
+			}
+		})
+	}
+	// An error after the first token is the answer's own: never served twice.
+	p, d := newPDWorker(t, `{"known":true}`), newPDWorker(t, `{"known":true,"repetition_penalty":1}`)
+	d.kvStream = delta("half") + failed
+	stream, err := pdPair(t, p, d).Chat(context.Background(), engines.ChatRequest{Model: "m", Stream: true, Messages: []engines.Message{{Role: "user", Content: "hi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, evErr := drainAnswer(t, stream); text != "half" || evErr == nil || len(d.chats()) != 1 {
+		t.Errorf("text %q, err %v, %d calls: want the half answer, its error and no second call", text, evErr, len(d.chats()))
 	}
 }
