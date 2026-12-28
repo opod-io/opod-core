@@ -178,7 +178,7 @@ func (r *Router) Chat(ctx context.Context, req engines.ChatRequest) (<-chan engi
 					// A stream that breaks before its first event is a failed
 					// start like any other (engines.ErrBrokeBeforeFirstEvent).
 					var ev *engines.StreamEvent
-					if ev, err = firstEvent(thisCtx, s); err != nil {
+					if ev, err = firstOfCall(thisCtx, s, call); err != nil {
 						go drainWithTimeout(s, 30*time.Second)
 					} else {
 						first = ev

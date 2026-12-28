@@ -201,6 +201,8 @@ type Router struct {
 	sampling samplingCache
 	// pdFailing: prefill/decode pairs whose last transfer failed (pdhandoff.go).
 	pdFailing failingPairs
+	// split: when a request on a decode worker is split at all (pdhandoff.go).
+	split splitRule
 	// Token-weighted in-flight (tokenweight.go, T28.10): routing.tokenWeight,
 	// the block size a worker reports, and per router key the uncached prompt
 	// tokens of its requests that have not yet produced a first event.

@@ -64,7 +64,7 @@ var (
 
 	pdHandoffTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "opod_pd_handoff_total",
-		Help: "Prefill/decode handoffs by outcome: split (KV computed on a prefill worker and pulled by decode) | retried (the decode step failed with the KV and was served unsplit) | not split, with why (penalty | penalty-unknown | engine | prefill-failed | no-prefill | pair-failing).",
+		Help: "Prefill/decode handoffs by outcome: split (KV computed on a prefill worker and pulled by decode) | retried (the decode step failed with the KV and was served unsplit) | not split, with why (short | cached | prefill-busy | penalty | penalty-unknown | engine | prefill-failed | no-prefill | pair-failing).",
 	}, []string{"outcome"})
 
 	// The decode half of a prefill/decode handoff, per pair (PLAN T28.13,
