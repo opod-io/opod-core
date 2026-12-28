@@ -14,7 +14,7 @@ the last section.
   `opod_pd_handoff_total`. A decode worker that fails the KV of two prefill workers in a minute gets no split for that minute.
 - **A new prefill/decode pair splits from its first request.** A worker reads the served model's default repetition penalty before
   the leader splits a request, and found it only for a model `opod fetch` had put there. An engine that pulled its model itself
-  left every request `penalty-unknown`, and so served whole, until the first rollout. The worker now reads the Hugging Face
+  left every request `penalty-unknown`, and so served whole, until an explicit rollout fetched the model. The worker now reads the Hugging Face
   cache the engine pulls into as well.
 - **Speculative decoding can stop under load (T33.24).** The worker flag `spec_max_running` makes vLLM guess tokens only in a
   step with at most that many running requests; a larger step decodes plainly.
