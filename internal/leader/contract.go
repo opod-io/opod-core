@@ -145,7 +145,15 @@ func contractFeatures() map[string]bool {
 		// engine is not vLLM, or the prefill step fails; a decode step that
 		// fails with the KV is served whole on the same worker. Callers can
 		// never set kv_transfer_params or bootstrap_* (T16.18).
-		"pd_handoff":      true,
+		"pd_handoff": true,
+		// routing.splitMinTokens / splitMaxPrefills: a prefill/decode endpoint
+		// splits a request only when its decode worker would have to compute
+		// that many prompt tokens and a prefill worker has fewer prompts than
+		// that in progress; otherwise the decode worker serves it whole,
+		// counted as short, cached or prefill-busy. A decode worker that fails
+		// the KV of two prefill workers in a minute rests from every split for
+		// that minute (PLAN T16.14).
+		"pd_split_rule":   true,
 		"tool_calls":      true, // /v1/chat/completions carries `tools` + `tool_choice` to the engine and `tool_calls` back, streaming and aggregated, and reads them + `tool_call_id` back in on the next turn; an engine that cannot is refused 400 `unsupported_request` naming the field (T10.8)
 		"response_format": true, // /v1/chat/completions carries `response_format` (json_object | json_schema) to the engine — verbatim for OpenAI-shaped servers, translated for Ollama's `format` (T10.14)
 		// /v1/chat/completions carries every top-level body key it does not
@@ -311,7 +319,7 @@ func contractFeatures() map[string]bool {
 		// worker.slow_cleared (ADR-122 §4, PLAN T28.12).
 		"worker_slow": true,
 		// A worker renders the plan's speculative decoding (spec_method,
-		// spec_tokens, spec_draft) in its engine's own flags, and /loadz sums
+		// spec_tokens, spec_draft; vLLM also spec_max_running) in its engine's own flags, and /loadz sums
 		// the engines' draft and accepted token counters (ADR-120, PLAN T29.19).
 		"spec_decode": true,
 		// A worker reports the blocks its host-memory tier holds

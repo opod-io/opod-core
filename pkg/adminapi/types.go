@@ -625,6 +625,19 @@ type PolicyRouting struct {
 	// prefill weigh against one request in flight. 0 = the count of requests
 	// alone (the old order).
 	TokenWeight float64 `json:"tokenWeight,omitempty"`
+	// SplitMinTokens and SplitMaxPrefills (feature "pd_split_rule", PLAN
+	// T16.14) decide per request whether a prefill/decode endpoint splits it.
+	// The leader picks the decode worker, then sends the prompt to a prefill
+	// worker only when that decode worker would have to compute at least
+	// SplitMinTokens of it (estimated as TokenWeight's tokens are: the blocks
+	// the worker already holds are taken off, when PrefixBlockWeight is set)
+	// AND a prefill worker has fewer than SplitMaxPrefills prompts in
+	// progress. Otherwise the decode worker serves the request whole.
+	// SplitMinTokens 0 = DefaultSplitMinTokens, 1 = any length;
+	// SplitMaxPrefills 0 = DefaultSplitMaxPrefills. An endpoint with no
+	// prefill worker ignores both.
+	SplitMinTokens   int `json:"splitMinTokens,omitempty"`
+	SplitMaxPrefills int `json:"splitMaxPrefills,omitempty"`
 	// SlowFactor (feature "worker_slow", ADR-122 §4, PLAN T28.12) ranks down
 	// a worker slower than its siblings. Per model, each router process keeps
 	// a window of the last 20 answers per worker (none older than 2 min) of
@@ -672,6 +685,12 @@ type PolicyRouting struct {
 	// black-hole its share of the traffic.
 	Revisions []RevisionWeight `json:"revisions,omitempty"`
 }
+
+// What a leader uses when PolicyRouting leaves the split rule unset.
+const (
+	DefaultSplitMinTokens   = 2048
+	DefaultSplitMaxPrefills = 4
+)
 
 // PolicyRouting.CacheIsolation values. The empty string is CacheIsolationTeam.
 const (

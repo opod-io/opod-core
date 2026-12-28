@@ -79,8 +79,8 @@ func TestAPrefillStepOnAnEngineWithNoOneShotIsRefused(t *testing.T) {
 
 // The penalty gate's source (T16.9 §6): the served model's own
 // generation_config.json, read from the directory the engine loads. No file
-// there is the engine's default (no penalty); a model the engine pulls by repo
-// name has no directory here and is not known.
+// there is the engine's default (no penalty); a model that is neither there nor
+// in the hub cache is not known.
 func TestTheWorkerReadsTheServedModelsSamplingDefaults(t *testing.T) {
 	dir := t.TempDir()
 	snapshot := func(repo string, files map[string]string) {
@@ -103,7 +103,7 @@ func TestTheWorkerReadsTheServedModelsSamplingDefaults(t *testing.T) {
 	snapshot("org/penalised", map[string]string{"model.safetensors": "w", "generation_config.json": `{"repetition_penalty":1.1,"top_k":20}`})
 	snapshot("org/plain", map[string]string{"model.safetensors": "w", "generation_config.json": `{"top_k":20}`})
 	snapshot("org/nofile", map[string]string{"model.safetensors": "w"})
-	s := &Server{ModelsDir: dir, ModelRevision: "0123abc"}
+	s := &Server{ModelsDir: dir, ModelRevision: "0123abc", HFHubCache: t.TempDir()}
 	for model, want := range map[string]SamplingDefaults{
 		"org/penalised": {Known: true, RepetitionPenalty: 1.1},
 		"org/plain":     {Known: true, RepetitionPenalty: 1},

@@ -21,6 +21,21 @@ the last section.
   workers 106 → 15,400, 500 workers 14 → 8,200, 2,000 workers 3 → 3,000; with 24 KiB prompts and every routing signal on, 97 →
   5,000, 13 → 3,200 and 3 → 1,370. A leader whose store is a file keeps its store in SQLite and gets the rest. The figures
   include the load pull. `go test ./internal/leader -run '^$' -bench LeaderRequests` measures it.
+- **A prefill/decode endpoint splits only the requests worth it (T16.14).** Every request used to be sent through a prefill
+  worker. Now the leader splits a prompt only when the decode worker would have to compute at least `routing.splitMinTokens`
+  of it (default 2,048; 1 = any length, as before) and a prefill worker has fewer than `routing.splitMaxPrefills` prompts in
+  progress (default 4). The rest are served whole on the decode worker and counted as `short`, `cached` or `prefill-busy` in
+  `opod_pd_handoff_total`. A decode worker that fails the KV of two prefill workers in a minute gets no split for that minute.
+- **A failed prefill/decode handoff is served whole, never as an empty answer.** vLLM 0.33 reports a KV load it could not complete inside
+  a `200` stream. The leader took that first event for a started answer: the caller got a `200` with an error and no text, and the
+  request counted as `split`. An error before the first token of a decode step is now a failed step: the same worker serves the
+  request whole, it counts as `retried`, and the pair rests for a minute.
+- **A new prefill/decode pair splits from its first request.** A worker reads the served model's default repetition penalty before
+  the leader splits a request, and found it only for a model `opod fetch` had put there. An engine that pulled its model itself
+  left every request `penalty-unknown`, and so served whole, until an explicit rollout fetched the model. The worker now reads the Hugging Face
+  cache the engine pulls into as well.
+- **Speculative decoding can stop under load (T33.24).** The worker flag `spec_max_running` makes vLLM guess tokens only in a
+  step with at most that many running requests; a larger step decodes plainly.
 - **The load pull keeps its connections.** Every router asks each worker for its load twice a second, over a client that kept
   100 connections in all: past 100 workers nearly every pull opened a new one. It now keeps one per worker, spreads a large
   fleet's pulls over the interval, and drops the sample of a worker that was removed.

@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/opod-io/opod-core/internal/engines"
 	"github.com/opod-io/opod-core/internal/metrics"
 	"github.com/opod-io/opod-core/internal/store"
+	"github.com/opod-io/opod-core/pkg/adminapi"
 )
 
 // pdWorker is one half of a fake prefill/decode pair: it records every chat
@@ -28,6 +31,7 @@ type pdWorker struct {
 
 	defaults   string // the /v1/sampling-defaults body; "" = 404 (an older worker)
 	failWithKV bool   // answer 500 to a chat that carries kv_transfer_params
+	kvStream   string // or answer it 200 with this stream
 }
 
 const prefillAnswer = `{"do_remote_prefill":true,"do_remote_decode":false,"remote_engine_id":"eng-p","remote_block_ids":[[7,8]],"remote_host":"10.0.0.9","remote_port":5600,"remote_request_id":"r-1","tp_size":1}`
@@ -54,6 +58,11 @@ func newPDWorker(t *testing.T, defaults string) *pdWorker {
 		w.mu.Unlock()
 		if _, kv := body["kv_transfer_params"]; kv && w.failWithKV {
 			http.Error(rw, "engine: KV load failed", http.StatusInternalServerError)
+			return
+		}
+		if _, kv := body["kv_transfer_params"]; kv && w.kvStream != "" {
+			rw.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(rw, w.kvStream)
 			return
 		}
 		// The prefill step is the one call read as a JSON body (ChatOnce); a
@@ -89,6 +98,7 @@ func pdPair(t *testing.T, prefill, decode *pdWorker) *Router {
 		store.Node{ID: "wd", State: store.NodeStateReady, HardwareJSON: `{"Role":"decode","Engine":"vllm"}`})
 	r.remotes["wp"] = engines.MustNew("vllm", prefill.srv.URL, "")
 	r.remotes["wd"] = engines.MustNew("vllm", decode.srv.URL, "")
+	r.SetSplitRule(1, 0) // any length: these tests send two letters
 	return r
 }
 
@@ -297,5 +307,153 @@ func TestASplitIsTimedOnItsPair(t *testing.T) {
 	metrics.ForgetNode("wd")
 	if _, ok := handoffObserved(t, "wp", "wd"); ok {
 		t.Fatal("a forgotten decode worker keeps no handoff series")
+	}
+}
+
+// PLAN T16.14: a prompt is split only when its decode worker would have to
+// compute enough of it and a prefill worker has room; otherwise the decode
+// worker serves it whole, and the outcome says why.
+func TestOnlyAPromptWorthAPrefillWorkerIsSplit(t *testing.T) {
+	const blockSize = 16
+	long := strings.Repeat("word ", 2048*bytesPerToken/5+100) // just over the default 2,048 tokens
+	blocks := make([]string, len(long)/bytesPerToken/blockSize)
+	for i := range blocks {
+		blocks[i] = strconv.Itoa(i)
+	}
+	for _, c := range []struct {
+		name                   string
+		prompt                 string
+		minTokens, maxPrefills int
+		held                   int // leading blocks the decode worker already has
+		busy                   int // prompts in progress on the prefill worker
+		want                   string
+	}{
+		{name: "short under the default", prompt: "hi", want: "short"},
+		{name: "long over the default", prompt: long, want: "split"},
+		{name: "long, mostly held by the decode worker", prompt: long, held: len(blocks) / 2, want: "cached"},
+		{name: "long, a few blocks held", prompt: long, minTokens: 1024, held: 8, want: "split"},
+		{name: "the operator's own length", prompt: long, minTokens: 8192, want: "short"},
+		{name: "any length", prompt: "hi", minTokens: 1, want: "split"},
+		{name: "prefill at the default limit", prompt: long, busy: adminapi.DefaultSplitMaxPrefills, want: "prefill-busy"},
+		{name: "prefill one under it", prompt: long, busy: adminapi.DefaultSplitMaxPrefills - 1, want: "split"},
+		{name: "the operator's own limit", prompt: long, maxPrefills: 1, busy: 1, want: "prefill-busy"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, d := newPDWorker(t, `{"known":true}`), newPDWorker(t, `{"known":true,"repetition_penalty":1}`)
+			r := pdPair(t, p, d)
+			r.SetSplitRule(c.minTokens, c.maxPrefills)
+			if c.held > 0 {
+				r.SetTokenWeight(0, func(string) int { return blockSize })
+				r.SetPrefixBlocks(1, func(context.Context, engines.ChatRequest) []string { return blocks },
+					func(node string, _ []string) int {
+						if node == "wd" {
+							return c.held
+						}
+						return 0
+					})
+			}
+			for range c.busy {
+				r.incInflight("wp", "m")
+			}
+			before := handoffs(t, c.want)
+			stream, err := r.Chat(context.Background(), engines.ChatRequest{Model: "m", Stream: true,
+				Messages: []engines.Message{{Role: "user", Content: c.prompt}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text, evErr := drainAnswer(t, stream); evErr != nil || text != "decoded" {
+				t.Fatalf("answer = %q, %v", text, evErr)
+			}
+			if got := handoffs(t, c.want) - before; got != 1 {
+				t.Errorf("outcome %q counted %v times, want 1", c.want, got)
+			}
+			if split := len(p.chats()) == 1; split != (c.want == "split") {
+				t.Errorf("prefill steps = %d, want outcome %q", len(p.chats()), c.want)
+			}
+		})
+	}
+}
+
+// handoffs reads opod_pd_handoff_total for one outcome.
+func handoffs(t *testing.T, outcome string) float64 {
+	t.Helper()
+	fams, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fams {
+		if f.GetName() != "opod_pd_handoff_total" {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			if m.GetLabel()[0].GetValue() == outcome {
+				return m.GetCounter().GetValue()
+			}
+		}
+	}
+	return 0
+}
+
+// A decode worker that fails the KV of two prefill workers rests from every
+// split for the back-off: a third prefill worker would cost one more prefill.
+func TestADecodeWorkerThatFailsTwoPrefillWorkersRests(t *testing.T) {
+	var f failingPairs
+	now := time.Now()
+	f.failed("p1", "d1", now)
+	if f.failing("p3", "d1", now) {
+		t.Fatal("one failed pair must not stop the others")
+	}
+	f.failed("p1", "d1", now) // the same pair again is still one prefill worker
+	if f.failing("p3", "d1", now) {
+		t.Fatal("one prefill worker failing twice says nothing about another")
+	}
+	f.failed("p2", "d1", now)
+	if !f.failing("p3", "d1", now) {
+		t.Fatal("a decode worker that failed two prefill workers' KV must rest")
+	}
+	if f.failing("p3", "d2", now) {
+		t.Fatal("another decode worker is not affected")
+	}
+	if f.failing("p3", "d1", now.Add(pairBackoff)) {
+		t.Fatal("the rest ends with the back-off")
+	}
+}
+
+// vLLM 0.33 reports a KV load it could not complete INSIDE a 200 stream: the
+// message is opened, then an error event. On the design-partner cell
+// (2026-12-27, a pair whose cards could not reach each other) every split
+// reached the caller as a 200 with no text and was counted a success.
+func TestADecodeStepThatFailsInsideItsStreamIsServedWhole(t *testing.T) {
+	const opened = `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}` + "\n\n"
+	const failed = `data: {"error":{"message":"Internal server error","type":"InternalServerError","code":500}}` + "\n\ndata: [DONE]\n\n"
+	for name, stream := range map[string]string{
+		"the error alone":                   failed,
+		"the message opened, then an error": opened + failed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, d := newPDWorker(t, `{"known":true}`), newPDWorker(t, `{"known":true,"repetition_penalty":1}`)
+			d.kvStream = stream
+			retried := handoffs(t, "retried")
+			r := pdPair(t, p, d)
+			if got := pdChat(t, r, nil); got != "decoded" {
+				t.Fatalf("answer = %q, want the decode worker's whole answer", got)
+			}
+			if n := handoffs(t, "retried") - retried; n != 1 {
+				t.Errorf("retried counted %v times, want 1", n)
+			}
+			if !r.pdFailing.failing("wp", "wd", time.Now()) {
+				t.Error("the pair must rest after a failed transfer")
+			}
+		})
+	}
+	// An error after the first token is the answer's own: never served twice.
+	p, d := newPDWorker(t, `{"known":true}`), newPDWorker(t, `{"known":true,"repetition_penalty":1}`)
+	d.kvStream = delta("half") + failed
+	stream, err := pdPair(t, p, d).Chat(context.Background(), engines.ChatRequest{Model: "m", Stream: true, Messages: []engines.Message{{Role: "user", Content: "hi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, evErr := drainAnswer(t, stream); text != "half" || evErr == nil || len(d.chats()) != 1 {
+		t.Errorf("text %q, err %v, %d calls: want the half answer, its error and no second call", text, evErr, len(d.chats()))
 	}
 }

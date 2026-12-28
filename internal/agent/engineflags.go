@@ -49,6 +49,9 @@ package agent
 //	           mtp uses the model's own multi-token-prediction layers and takes no draft. A draft
 //	           or eagle3 method with no draft renders nothing; an `extra` that already carries the
 //	           engine's own speculative flag wins.
+//	vLLM:      spec_max_running (1–4096): guess only in an engine step that runs at most this many
+//	           requests; a larger step decodes plainly (num_speculative_tokens_per_batch_size,
+//	           PLAN T33.24). Unset = guess at every load.
 //	vLLM/SGLang: expert_balance (on → the engine's expert load balancer: vLLM --enable-eplb with the
 //	           --enable-expert-parallel it requires, SGLang --enable-eplb --ep-size <tp>, T33.6)
 //	SGLang:    dp_attention (on → --enable-dp-attention --dp-size <tp>: attention data-parallel
@@ -342,6 +345,9 @@ func specTakesDraft(method string) bool { return method == SpecDraft || method =
 // method and no count.
 const specDefaultTokens = 4
 
+// maxSpecRunning bounds spec_max_running: past any engine's running requests.
+const maxSpecRunning = 4096
+
 // spec is the plan's speculative decoding, or ok=false when there is none to
 // render: no method, an unknown one, or a draft or eagle3 method without its
 // weights.
@@ -399,6 +405,11 @@ func (f EngineFlags) vllmSpecConfig() (string, bool) {
 		return "", false
 	}
 	cfg := map[string]any{"num_speculative_tokens": n}
+	if limit, has := f.posInt("spec_max_running", 1, maxSpecRunning); has {
+		// Ranges of requests in one engine step and the guesses each makes; the
+		// last range holds for every larger step (vLLM spec_decode/dynamic).
+		cfg["num_speculative_tokens_per_batch_size"] = [][3]int{{1, limit, n}, {limit + 1, limit + 1, 0}}
+	}
 	switch method {
 	case SpecNgram:
 		// Look the next tokens up in the prompt: a match of 2–4 tokens

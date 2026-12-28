@@ -1226,7 +1226,12 @@ Router subsystem:
 
 Prefill/decode handoff (`internal/router/pdhandoff.go`, feature `pd_handoff`; timing T28.13, ADR-122):
 
-- `opod_pd_handoff_total{outcome}` — counter. `split`, `retried`, or why a request was served whole.
+- `opod_pd_handoff_total{outcome}` — counter. `split`, `retried`, or why a request was served whole: `short`, `cached`
+  and `prefill-busy` are the split rule's (feature `pd_split_rule`, PLAN T16.14). A request is split only when its decode
+  worker would have to compute at least `routing.splitMinTokens` of the prompt (default 2,048; 1 = any length; the
+  estimate `routing.tokenWeight` uses, which takes held blocks off when `routing.prefixBlockWeight` is set) and a prefill
+  worker has fewer than `routing.splitMaxPrefills` prompts in progress (default 4). Both apply live. `pair-failing`: the
+  pair's last KV load failed inside a minute, or the decode worker failed two prefill workers' KV in that minute.
 - `opod_pd_handoff_seconds{prefill,decode}` — histogram, labelled by the two workers' node ids. The router's own
   figure, so it exists for every engine whose handoff core conducts: the decode call's start to its first streamed
   event — the decode engine pulling the prompt's KV, waiting for a slot and computing its first token. Only a
