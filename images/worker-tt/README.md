@@ -75,9 +75,17 @@ was validated on for one (model, device) pair. On Blackhole, in tt-inference-ser
 | P150X4 | Llama-3.1/3.3-70B, FUNCTIONAL | `0.10.1-555f240-22be241` |
 | P150X8 | Llama-3.1-8B, Llama-3.x-70B, Qwen3-32B | `0.10.1-555f240-22be241` or `0.10.0-…`, as the spec says |
 
-**Measured on one p150a, Llama-3.1-8B-Instruct, 2026-12-27**, base images alone, on two hosts of one kind, the vendor's default precision
-(BFP4/BFP8), 1024 tokens in and out: 8 users 206 tokens/s against 203 on `0.10.0-55fd115-aa4ae1e`, and the
-first token of eight prompts that arrive together in 0.68 s (median) against 1.23 s. The default is not a
-throughput gain; it follows the spec, answers sooner, and closes the device on a stop.
+**Measured on one p150a of one host, Llama-3.1-8B-Instruct, 2026-12-27**, the vendor's default precision (BFP4/BFP8), 1024 tokens in
+and out, tokens per second:
+
+| Base | 1 user | 8 | 32 |
+|---|---|---|---|
+| `0.18.0-c49bb76-6b4a3a7` (the default here), in an opod worker | 26 | 199 | 644 |
+| `0.10.0-55fd115-aa4ae1e` | 26 | 203 | 619 |
+| `0.10.1-555f240-22be241` | 26 | 196 | 583 |
+
+The default follows the spec and closes the device on a stop. Through an opod leader it answered a short question in 0.22 s, and a worker
+that was deleted served again after 122 s, twice, with the chip healthy (its converted weights were already on the node; the first
+start took about five minutes).
 
 Qwen2.5-7B is specified only for Wormhole (N300, N150X4), so it cannot be the Blackhole proof model.
