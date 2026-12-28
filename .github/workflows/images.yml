@@ -189,7 +189,7 @@ jobs:
           # takes the same path.
           - { name: opod-worker-vllm-amd,        file: images/worker-vllm/Dockerfile,     base: "vllm/vllm-openai-rocm:v0.33.0@sha256:4fcd39b758b660c4e9c345c021e2ea8f0ccdb31e3c32507d676cc3005ae83fba", rpc: "", sbom_in_build: true }
           - { name: opod-worker-vllm-intel,      file: images/worker-vllm/Dockerfile,     base: "vllm/vllm-openai-xpu:v0.33.0@sha256:010bdc441c72ee222f459d3b688bb41317525f1bd7223afe6218490b0c526832", rpc: "" }
-          - { name: opod-worker-vllm-tt,         file: images/worker-tt/Dockerfile,       base: "ghcr.io/tenstorrent/tt-inference-server/vllm-tt-metal-src-release-ubuntu-22.04-amd64:0.10.0-55fd115-aa4ae1e@sha256:e48d532e8ea57141896af4cd2f098b406b081476a6cbb48d110c7f124873ea8f", rpc: "" }
+          - { name: opod-worker-vllm-tt,         file: images/worker-tt/Dockerfile,       base: "ghcr.io/tenstorrent/tt-inference-server/vllm-tt-metal-src-release-ubuntu-22.04-amd64:0.18.0-c49bb76-6b4a3a7@sha256:b1d9d8421069c0bc83541defa11769c5d92b4e87c49326bbbb04e29f0b158c91", rpc: "" }
           # SGLang is an engine core drives like any other (internal/engines/sglang,
           # launchSGLang, the sglang:cache_hit_rate the driver reads), so its images
           # ship with the rest. One node per endpoint until a multi-node path exists:

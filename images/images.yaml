@@ -169,7 +169,7 @@ images:
     vendor: tt
     arch: [amd64]
     dockerfile: images/worker-tt/Dockerfile
-    base: ghcr.io/tenstorrent/tt-inference-server/vllm-tt-metal-src-release-ubuntu-22.04-amd64:0.10.0-55fd115-aa4ae1e
+    base: ghcr.io/tenstorrent/tt-inference-server/vllm-tt-metal-src-release-ubuntu-22.04-amd64:0.18.0-c49bb76-6b4a3a7
     weights: [safetensors]
     proven: true
     hardware: Tenstorrent Wormhole / Blackhole (served on a Blackhole p150b)

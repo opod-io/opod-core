@@ -7,6 +7,12 @@ the last section.
 
 ## Unreleased
 
+- **The Tenstorrent image moves to the vendor's build for one Blackhole P150, and its engine now stops cleanly.** The base is
+  `0.18.0-c49bb76-6b4a3a7` (was `0.10.0-55fd115-aa4ae1e`), the one tt-inference-server names for Llama-3.1-8B-Instruct on a
+  P150. Regenerate the model spec from that release; a four-chip P150X4 spec names another base, which you set with
+  `VLLM_TT_BASE=`. The engine runs as its own user, and a worker pod without `CAP_KILL` could not signal it: every stop ended in
+  a `SIGKILL`, which can leave the chip hung until it is reset. A new `start-engine.sh` stops it as that user and waits. It
+  also keeps the converted weights per tt-metal build, so the first start after the update converts them again.
 - **A leader with many workers carries far more requests (T28.22, T28.23).** A managed leader and a front door
   (`OPOD_MANAGED=1`) keep API keys, workers, placements and gang parts in plain memory tables; they were read from an in-memory
   SQLite database, one statement per worker per request, over one connection. A pick walks one shared list of the model's
