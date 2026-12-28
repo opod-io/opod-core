@@ -975,6 +975,8 @@ or a worker and have **no YAML equivalent** — this is the surface a control pl
 | `OPOD_MODEL_SHA256` | both | the expected sha256 of the model file; a mismatch removes the file and fails the load |
 | `HF_TOKEN` | both | Hugging Face token for gated repositories |
 | `HF_ENDPOINT` | both | Hugging Face Hub base URL (a mirror); default `https://huggingface.co` |
+| `HF_HOME` | worker | where the Hugging Face library an engine pulls with keeps its files; the worker reads the served model's `generation_config.json` there. Default `~/.cache/huggingface` |
+| `HF_HUB_CACHE` | worker | that library's cache directory itself, when it is not `HF_HOME/hub` |
 
 A few more are read outside that contract, by the CLI rather than by a serving process:
 `OPOD_MODELS_DIR` (the default `--dir` for `opod fetch` and `opod cache`), `OPOD_TOKEN` and `OPOD_BASE_URL`

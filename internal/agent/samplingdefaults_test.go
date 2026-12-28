@@ -34,7 +34,6 @@ func TestSamplingDefaultsOfAModelTheEnginePulledItself(t *testing.T) {
 	write("models--org--late/refs/main", "aaa")
 	none("org--late", "aaa")
 
-	t.Setenv("HF_HUB_CACHE", hub)
 	for _, c := range []struct {
 		name, model, revision string
 		want                  SamplingDefaults
@@ -49,16 +48,14 @@ func TestSamplingDefaultsOfAModelTheEnginePulledItself(t *testing.T) {
 		{"not a repo name", "a-catalog-id", "", SamplingDefaults{}},
 		{"a path out of the cache", "../plain", "", SamplingDefaults{}},
 	} {
-		s := &Server{ModelsDir: t.TempDir(), ModelRevision: c.revision}
+		s := &Server{ModelsDir: t.TempDir(), ModelRevision: c.revision, HFHubCache: hub}
 		if got := s.samplingDefaultsOf(c.model); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
 	}
 
 	// HF_HOME is what the worker images set.
-	t.Setenv("HF_HUB_CACHE", "")
-	t.Setenv("HF_HOME", filepath.Dir(hub))
-	if got := (&Server{ModelsDir: t.TempDir()}).samplingDefaultsOf("org/plain"); !got.Known {
+	if got := (&Server{ModelsDir: t.TempDir(), HFHome: filepath.Dir(hub)}).samplingDefaultsOf("org/plain"); !got.Known {
 		t.Errorf("HF_HOME/hub was not read: %+v", got)
 	}
 }

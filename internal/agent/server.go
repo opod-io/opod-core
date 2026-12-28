@@ -70,6 +70,8 @@ type Server struct {
 	Blocks     *kvevents.Translator
 	HFToken    string // HF_TOKEN for the worker's own pulls
 	HFEndpoint string // HF_ENDPOINT ("" = the public Hub)
+	HFHome     string // HF_HOME, where an engine's own pulls land (hubCacheDir)
+	HFHubCache string // HF_HUB_CACHE, the cache directory itself
 	// Log is where the worker's own load (SelfLoad) reports; nil = slog's
 	// default. The HTTP surface answers its caller and needs none.
 	Log *slog.Logger

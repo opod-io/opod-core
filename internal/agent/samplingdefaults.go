@@ -47,7 +47,7 @@ func (s *Server) samplingDefaultsOf(model string) SamplingDefaults {
 	hub := !filepath.IsAbs(dir)
 	if hub {
 		var ok bool
-		if dir, ok = hubSnapshot(hubCacheDir(), native, s.ModelRevision); !ok {
+		if dir, ok = hubSnapshot(s.hubCacheDir(), native, s.ModelRevision); !ok {
 			return SamplingDefaults{}
 		}
 	}
@@ -80,12 +80,12 @@ func (s *Server) samplingDefaultsOf(model string) SamplingDefaults {
 
 // hubCacheDir is where the Hugging Face hub library keeps what it pulls: the
 // engine's process reads the same variables.
-func hubCacheDir() string {
-	if d := os.Getenv("HF_HUB_CACHE"); d != "" {
-		return d
+func (s *Server) hubCacheDir() string {
+	if s.HFHubCache != "" {
+		return s.HFHubCache
 	}
-	if d := os.Getenv("HF_HOME"); d != "" {
-		return filepath.Join(d, "hub")
+	if s.HFHome != "" {
+		return filepath.Join(s.HFHome, "hub")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -86,6 +86,8 @@ type Env struct {
 	SkipSourceCheck bool   `env:"OPOD_SKIP_SOURCE_CHECK" side:"both" doc:"1 = never HEAD-check a model's upstream (air-gapped mirrors)"`
 	HFToken         string `env:"HF_TOKEN" side:"both" doc:"Hugging Face token for gated repositories"`
 	HFEndpoint      string `env:"HF_ENDPOINT" side:"both" doc:"Hugging Face Hub base URL (a mirror); default https://huggingface.co"`
+	HFHome          string `env:"HF_HOME" side:"worker" doc:"where the Hugging Face library an engine pulls with keeps its files (its cache is the hub directory below); the worker reads the served model's generation_config.json there. Unset = ~/.cache/huggingface"`
+	HFHubCache      string `env:"HF_HUB_CACHE" side:"worker" doc:"the Hugging Face library's cache directory itself, when it is not HF_HOME/hub"`
 	ModelRevision   string `env:"OPOD_MODEL_REVISION" side:"both" doc:"pin the model's Hub revision (commit sha, tag or branch); cached under <repo>@<rev> so two revisions coexist. Empty = main, which moves"`
 	ModelSHA256     string `env:"OPOD_MODEL_SHA256" side:"both" doc:"the expected sha256 of the model file; a mismatch removes the file and fails the load"`
 }

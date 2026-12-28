@@ -315,6 +315,7 @@ func cmdJoin(args []string) {
 		Blocks:      blocks,
 		HFToken:     env.HFToken,
 		HFEndpoint:  env.HFEndpoint,
+		HFHome:      env.HFHome, HFHubCache: env.HFHubCache,
 		// R15.16: the version this worker serves, pinned by the manager.
 		ModelRevision: env.ModelRevision,
 		ModelSHA256:   env.ModelSHA256,
