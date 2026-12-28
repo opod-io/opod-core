@@ -201,6 +201,8 @@ func TestSpeculativeDecodingIsRenderedPerEngine(t *testing.T) {
 		{"llama draft", llama(`{"spec_method":"draft","spec_draft":"/data/models/draft.gguf"}`), `--spec-type draft-simple --spec-draft-model /data/models/draft.gguf --spec-draft-n-max 4 --spec-draft-ngl 999`},
 		// T33.1: EAGLE-3 heads and the model's own MTP layers.
 		{"vllm eagle3", vllm(`{"spec_method":"eagle3","spec_tokens":"3","spec_draft":"/data/models/eagle3-head@main"}`), `'--speculative-config' '{"method":"eagle3","model":"/data/models/eagle3-head@main","num_speculative_tokens":3}'`},
+		{"vllm load limit", vllm(`{"spec_method":"eagle3","spec_tokens":"3","spec_draft":"/h","spec_max_running":"16"}`), `'--speculative-config' '{"method":"eagle3","model":"/h","num_speculative_tokens":3,"num_speculative_tokens_per_batch_size":[[1,16,3],[17,17,0]]}'`},
+		{"vllm load limit out of range", vllm(`{"spec_method":"ngram","spec_max_running":"0"}`), `'--speculative-config' '{"method":"ngram","num_speculative_tokens":4,"prompt_lookup_max":4,"prompt_lookup_min":2}'`},
 		{"vllm mtp", vllm(`{"spec_method":"mtp","spec_tokens":"1"}`), `'--speculative-config' '{"method":"mtp","num_speculative_tokens":1}'`},
 		{"sglang eagle3", sglang(`{"spec_method":"eagle3","spec_draft":"/data/models/eagle3-head@main"}`), `'--speculative-algorithm' 'EAGLE3' '--speculative-draft-model-path' '/data/models/eagle3-head@main' '--speculative-num-steps' '4' '--speculative-eagle-topk' '1' '--speculative-num-draft-tokens' '5'`},
 		{"sglang mtp", sglang(`{"spec_method":"mtp","spec_tokens":"2"}`), `'--speculative-algorithm' 'NEXTN' '--speculative-num-steps' '2' '--speculative-eagle-topk' '1' '--speculative-num-draft-tokens' '3'`},
