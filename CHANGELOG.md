@@ -7,6 +7,14 @@ the last section.
 
 ## Unreleased
 
+- **A leader with many workers carries far more requests (T28.22, T28.23).** A managed leader and a front door
+  (`OPOD_MANAGED=1`) keep API keys, workers, placements and gang parts in plain memory tables; they were read from an in-memory
+  SQLite database, one statement per worker per request, over one connection. A pick walks one shared list of the model's
+  workers instead of copying every row, and the slots of a model are counted again only when a worker changes, not at every
+  heartbeat. Chats per second through one leader on a 16-thread host, with the client and the fake workers on it too: 64
+  workers 106 → 15,400, 500 workers 14 → 8,200, 2,000 workers 3 → 3,000; with 24 KiB prompts and every routing signal on, 97 →
+  5,000, 13 → 3,200 and 3 → 1,370. A leader whose store is a file keeps its store in SQLite and gets the rest. The figures
+  include the load pull. `go test ./internal/leader -run '^$' -bench LeaderRequests` measures it.
 - **A prefill/decode endpoint splits only the requests worth it (T16.14).** Every request used to be sent through a prefill
   worker. Now the leader splits a prompt only when the decode worker would have to compute at least `routing.splitMinTokens`
   of it (default 2,048; 1 = any length, as before) and a prefill worker has fewer than `routing.splitMaxPrefills` prompts in
@@ -22,14 +30,6 @@ the last section.
   cache the engine pulls into as well.
 - **Speculative decoding can stop under load (T33.24).** The worker flag `spec_max_running` makes vLLM guess tokens only in a
   step with at most that many running requests; a larger step decodes plainly.
-- **A leader with many workers carries far more requests (T28.22, T28.23).** A managed leader and a front door
-  (`OPOD_MANAGED=1`) keep API keys, workers, placements and gang parts in plain memory tables; they were read from an in-memory
-  SQLite database, one statement per worker per request, over one connection. A pick walks one shared list of the model's
-  workers instead of copying every row, and the slots of a model are counted again only when a worker changes, not at every
-  heartbeat. Chats per second through one leader on a 16-thread host, with the client and the fake workers on it too: 64
-  workers 106 → 15,400, 500 workers 14 → 8,200, 2,000 workers 3 → 3,000; with 24 KiB prompts and every routing signal on, 97 →
-  5,000, 13 → 3,200 and 3 → 1,370. A leader whose store is a file keeps its store in SQLite and gets the rest. The figures
-  include the load pull. `go test ./internal/leader -run '^$' -bench LeaderRequests` measures it.
 - **The load pull keeps its connections.** Every router asks each worker for its load twice a second, over a client that kept
   100 connections in all: past 100 workers nearly every pull opened a new one. It now keeps one per worker, spreads a large
   fleet's pulls over the interval, and drops the sample of a worker that was removed.
