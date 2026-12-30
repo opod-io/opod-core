@@ -13,7 +13,7 @@ import (
 )
 
 // Worker auth uses HMAC-SHA256 with the per-node `worker_token` as the
-// shared secret. The token is exchanged once at join time and never
+// shared secret. The token is sent once, on register, and never
 // transmitted afterward — only signatures travel.
 //
 // Signing format (canonical string, "\n"-separated):

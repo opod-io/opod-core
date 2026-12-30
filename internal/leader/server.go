@@ -585,6 +585,7 @@ func (s *Server) routes() http.Handler {
 		// join without one is refused whatever token it carries. Dormant while
 		// the auth snapshot says off, which is the default.
 		r.Use(s.nodeCertGate)
+		r.Use(s.nodeSignatureGate)
 		r.Use(auth.MiddlewareFn(s.store.APIKeys(), func() bool { return true }))
 		r.Use(s.auditMiddleware)
 

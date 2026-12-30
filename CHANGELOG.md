@@ -13,6 +13,13 @@ the last section.
   `VLLM_TT_BASE=`. The engine runs as its own user, and a worker pod without `CAP_KILL` could not signal it: every stop ended in
   a `SIGKILL`, which can leave the chip hung until it is reset. A new `start-engine.sh` stops it as that user and waits. It
   also keeps the converted weights per tt-metal build, so the first start after the update converts them again.
+- **A worker sends its join token once, on register (T10.49).** Every heartbeat carried it as a bearer beside the signature, so
+  on a plain-HTTP leader it crossed the network every five seconds. Heartbeats and block batches are now signed only, and a
+  revoked token still stops its worker at the next one. **Upgrade the leader before its workers**: an older leader refuses a
+  signature-only heartbeat, and the worker registers again and again without reporting its models.
+- **A fallback target never receives the caller's key (T10.49).** With `routing.fallbackUrl` and no `fallbackKey`, the leader
+  sent the caller's own `Authorization` header to that host. It now sends the policy's key or none. A target that answers
+  `401` or `403` counts as a failed fallback: the caller gets the usual `503`, and the leader's log names the missing key.
 - **A leader with many workers carries far more requests (T28.22, T28.23).** A managed leader and a front door
   (`OPOD_MANAGED=1`) keep API keys, workers, placements and gang parts in plain memory tables; they were read from an in-memory
   SQLite database, one statement per worker per request, over one connection. A pick walks one shared list of the model's

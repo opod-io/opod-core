@@ -21,8 +21,8 @@ import (
 
 const fallbackTimeout = 10 * time.Minute // long generations; the client's own timeout still applies
 
-// forwardToFallback proxies one chat request to fb. Returns false when no
-// forward was attempted (caller answers its usual 503).
+// forwardToFallback proxies one chat request to fb. Returns false when the
+// target served nothing (the caller answers its usual 503).
 func (s *Server) forwardToFallback(w http.ResponseWriter, r *http.Request, body []byte, fb *PolicyRouting) bool {
 	if fb == nil || fb.FallbackURL == "" {
 		return false
@@ -40,11 +40,10 @@ func (s *Server) forwardToFallback(w http.ResponseWriter, r *http.Request, body 
 	if a := r.Header.Get("Accept"); a != "" {
 		req.Header.Set("Accept", a)
 	}
-	switch {
-	case fb.FallbackKey != "":
+	// The policy's key or none. The caller's key opens this endpoint, and
+	// another host has no business seeing it (T10.49).
+	if fb.FallbackKey != "" {
 		req.Header.Set("Authorization", "Bearer "+fb.FallbackKey)
-	case r.Header.Get("Authorization") != "":
-		req.Header.Set("Authorization", r.Header.Get("Authorization"))
 	}
 	req.Header.Set("X-Opod-Forwarded-By", s.cfg.Router.DefaultModel)
 	client := httpsafe.NewClient(fallbackTimeout, false) // in-cluster targets are the point
@@ -58,6 +57,14 @@ func (s *Server) forwardToFallback(w http.ResponseWriter, r *http.Request, body 
 		return false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		// The target refused the policy's key, or wants one the policy does not
+		// have. Passed through, it would tell the caller their own key is bad.
+		s.log.Warn("fallback refused the forward — answering 503; set routing.fallbackKey to a key of the target",
+			"target", fb.FallbackURL, "status", resp.StatusCode, "keySet", fb.FallbackKey != "")
+		s.logEvent("routing.fallback_failed", fb.FallbackURL, map[string]any{"status": resp.StatusCode, "keySet": fb.FallbackKey != ""})
+		return false
+	}
 	for _, h := range []string{"Content-Type", "Cache-Control", "X-Request-Id"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)

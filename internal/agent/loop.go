@@ -162,7 +162,7 @@ func (a *Agent) registerOnce(ctx context.Context) (int, error) {
 		"hardware_json": mustJSON(a.Capabilities),
 		"boot_id":       a.BootID,
 	})
-	code, err := a.post(ctx, "/admin/v1/nodes/register", body)
+	code, err := a.post(ctx, nodeapi.PathRegister, body)
 	a.Join.note("register", code, err)
 	return code, err
 }
@@ -265,7 +265,7 @@ func (a *Agent) Heartbeat(ctx context.Context) (int, error) {
 		}
 	}
 	body, _ := json.Marshal(hb)
-	code, err := a.post(ctx, "/admin/v1/nodes/heartbeat", body)
+	code, err := a.post(ctx, nodeapi.PathHeartbeat, body)
 	a.Join.note("heartbeat", code, err)
 	// Also when the batches go on their own call (kvpush.go): a leader that
 	// restarted holds nothing for this worker, and an idle worker sends no
@@ -318,7 +318,7 @@ func (a *Agent) Goodbye(ctx context.Context) {
 	// cancelled — this is called BECAUSE the process was told to stop.
 	sayCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), goodbyeTimeout)
 	defer cancel()
-	if code, err := a.post(sayCtx, "/admin/v1/nodes/heartbeat", body); err != nil {
+	if code, err := a.post(sayCtx, nodeapi.PathHeartbeat, body); err != nil {
 		a.Log.Warn("goodbye not delivered — the leader will notice by the heartbeat bound instead",
 			"node", a.NodeID, "code", code, "err", err)
 		return
@@ -467,22 +467,18 @@ func (a *Agent) Loop(ctx context.Context) error {
 // post returns the HTTP status code (0 if the request never reached upstream)
 // and an error if one occurred.
 //
-// Two auth headers are stamped:
-//   - Authorization: Bearer <token>     — legacy, accepted by the leader's
-//     existing auth middleware for register / heartbeat scope=node tokens
-//   - X-Opod-Auth: HMAC               — replaces transmitting the token in
-//     clear text for any leader that prefers HMAC verification
-//
-// The leader's handler verifies HMAC first when the header is present and
-// falls back to bearer only if HMAC verification fails (transition mode).
-// In a future release the bearer header on these endpoints will go away.
+// Register carries the join token, because that is how the leader learns the
+// secret both sides sign with. Every other call is signed (X-Opod-Auth) and
+// does not carry it (T10.49).
 func (a *Agent) post(ctx context.Context, path string, body []byte) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.LeaderURL+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+a.Token) // legacy / register path
+	if path == nodeapi.PathRegister {
+		req.Header.Set("Authorization", "Bearer "+a.Token)
+	}
 	auth.SignRequest(req, a.NodeID, a.Token)
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
