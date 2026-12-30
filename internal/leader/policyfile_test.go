@@ -174,11 +174,22 @@ func TestPolicyFallbackForward(t *testing.T) {
 	if gotModel != "m1-remote" || gotAuth != "Bearer fb-key" {
 		t.Fatalf("fallback request: model=%q auth=%q", gotModel, gotAuth)
 	}
-	// caller's bearer is forwarded when the policy has none
+	// The caller's key opens this endpoint and is never sent to another host:
+	// a policy with no fallback key forwards with none (T10.49).
 	srv.applyPolicySnapshot(&PolicySnapshot{Revision: "f2", Routing: PolicyRouting{FallbackURL: fb.URL}})
-	chat(t, ts, body, "caller-key")
-	if gotModel != "m1" || gotAuth != "Bearer caller-key" {
-		t.Fatalf("passthrough: model=%q auth=%q", gotModel, gotAuth)
+	if resp, _ := chat(t, ts, body, "caller-key"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("a target that needs no key: %d", resp.StatusCode)
+	}
+	if gotModel != "m1" || gotAuth != "" {
+		t.Fatalf("no fallback key: model=%q auth=%q, want no Authorization", gotModel, gotAuth)
+	}
+	// A target that refuses the forward is the policy's fault, not the
+	// caller's: a passed-through 401 would tell them their own key is bad.
+	locked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer locked.Close()
+	srv.applyPolicySnapshot(&PolicySnapshot{Revision: "f2b", Routing: PolicyRouting{FallbackURL: locked.URL}})
+	if resp, _ := chat(t, ts, body, "caller-key"); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("a target that wants a key: want 503, got %d", resp.StatusCode)
 	}
 	// dead fallback → honest 503
 	srv.applyPolicySnapshot(&PolicySnapshot{Revision: "f3", Routing: PolicyRouting{FallbackURL: "http://127.0.0.1:1"}})
