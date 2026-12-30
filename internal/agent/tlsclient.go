@@ -27,7 +27,7 @@ func NewLeaderClient(caFile string, timeout time.Duration) (*http.Client, error)
 }
 
 // NewLeaderClientWithIdentity is NewLeaderClient plus the worker's own keypair
-// (R9.6). certFile and keyFile empty = the old behaviour exactly.
+// (R9.6). certFile and keyFile empty = the old behavior exactly.
 //
 // A keypair that does not load is a hard error and not a warning: a worker told
 // to present an identity, silently falling back to its token, is the one outcome

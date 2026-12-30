@@ -77,7 +77,7 @@ func TestManifestMatchesBuildScript(t *testing.T) {
 	for _, img := range manifest.Images {
 		if img.Upstream {
 			// Run as its vendor publishes it (T19.15): a build.sh row would be
-			// a derived copy its licence forbids.
+			// a derived copy its license forbids.
 			if _, built := specs[img.Name]; built {
 				t.Errorf("%s is marked upstream but images/build.sh builds it", img.Name)
 			}
@@ -99,9 +99,9 @@ func TestManifestMatchesBuildScript(t *testing.T) {
 		if tag, _, _ := strings.Cut(spec.base, "@"); spec.base != "-" && img.Base != tag {
 			t.Errorf("%s: manifest base %s, build.sh base %s", img.Name, img.Base, tag)
 		}
-		labelled := strings.Contains(repoFile(t, img.Dockerfile), `LABEL io.opod.llamacpp.rpc="true"`)
-		if claims := img.Gang == images.GangRPC; claims != labelled {
-			t.Errorf("%s: manifest gang=%q but %s sets the RPC label: %v", img.Name, img.Gang, img.Dockerfile, labelled)
+		labeled := strings.Contains(repoFile(t, img.Dockerfile), `LABEL io.opod.llamacpp.rpc="true"`)
+		if claims := img.Gang == images.GangRPC; claims != labeled {
+			t.Errorf("%s: manifest gang=%q but %s sets the RPC label: %v", img.Name, img.Gang, img.Dockerfile, labeled)
 		}
 	}
 	for name := range specs {
@@ -228,7 +228,7 @@ var digestPinned = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
 // the Dockerfile — and every BASE either lane passes in over the ARG default —
 // names a digest. What stays unpinned on purpose: `scratch`, a stage of the same
 // file, and a build context the lanes substitute (the prebuilt opod binary and
-// the prebuilt RPC pairs are our own artefacts, addressed by release).
+// the prebuilt RPC pairs are our own artifacts, addressed by release).
 // Moving a pin is `images/build.sh refresh-bases`, in a commit of its own.
 func TestEveryExternalBaseIsDigestPinned(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "..", "images", "*", "Dockerfile*"))
@@ -332,7 +332,7 @@ func TestRPCLabelMatchesThePair(t *testing.T) {
 		t.Fatalf("found %d Dockerfiles under images/ (%v) — the layout changed, fix this test", len(files), err)
 	}
 	pairCopy := regexp.MustCompile(`(?m)^COPY --from=rpc-[a-z]+ /opt/llama-rpc /opt/llama-rpc$`)
-	labelled := 0
+	labeled := 0
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -354,10 +354,10 @@ func TestRPCLabelMatchesThePair(t *testing.T) {
 			t.Errorf("%s names the RPC label outside its final stage, or in another spelling", name)
 		}
 		if hasLabel {
-			labelled++
+			labeled++
 		}
 	}
-	if labelled == 0 {
+	if labeled == 0 {
 		t.Error("no image carries the RPC label — the pair or the label shape changed, fix this test")
 	}
 	if !strings.Contains(repoFile(t, "images/README.md"), "io.opod.llamacpp.rpc") {

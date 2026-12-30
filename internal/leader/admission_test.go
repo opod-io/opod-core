@@ -64,7 +64,7 @@ func heldChat(t *testing.T, srv *Server) (int, string, time.Duration) {
 	return resp.StatusCode, resp.Header.Get("Retry-After"), time.Since(start)
 }
 
-// A budget of 0 is the old behaviour exactly: 503 + Retry-After at once, and
+// A budget of 0 is the old behavior exactly: 503 + Retry-After at once, and
 // nothing is held.
 func TestAdmissionHoldZeroIsTodaysShed(t *testing.T) {
 	srv := drainedLeader(t)

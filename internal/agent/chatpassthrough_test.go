@@ -26,7 +26,7 @@ func (c *chatRecorder) Chat(_ context.Context, req engines.ChatRequest) (<-chan 
 	return ch, nil
 }
 
-// The leader re-serialises a chat through the shared OpenAI body builder
+// The leader re-serializes a chat through the shared OpenAI body builder
 // before it reaches a worker, so any field the builder sends and the worker's
 // own request struct does not name is dropped HERE — one hop short of the
 // engine and invisibly. That is the whole failure mode T10.14 exists to fix,

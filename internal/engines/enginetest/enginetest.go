@@ -45,7 +45,7 @@ type Fixture struct {
 	NativeNames []NativeNameCase
 }
 
-// Expect is the observable behaviour the suite asserts against Backend.
+// Expect is the observable behavior the suite asserts against Backend.
 type Expect struct {
 	Models   []string       // List() result
 	Chat     string         // concatenated deltas Backend streams for any chat
@@ -92,7 +92,7 @@ func Run(t *testing.T, f Fixture) {
 		f.Backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	// Trailing slash on purpose: drivers must normalise the endpoint.
+	// Trailing slash on purpose: drivers must normalize the endpoint.
 	eng, err := engines.NewWithAuth(f.Name, srv.URL+"/", "test-key")
 	if err != nil {
 		t.Fatalf("NewWithAuth: %v", err)

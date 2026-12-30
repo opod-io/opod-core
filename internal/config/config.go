@@ -171,7 +171,7 @@ type AuthConfig struct {
 	// EMPTY BY DEFAULT — there is NO built-in shared secret. A leader with no
 	// JoinToken mints node tokens the normal way (`opod token create --node`), so
 	// nothing is joinable without an operator-issued credential. To get the
-	// zero-config "any matching leader accepts this worker" behaviour on a trusted
+	// zero-config "any matching leader accepts this worker" behavior on a trusted
 	// LAN / tailscale cluster, set this field (or OPOD_JOIN_TOKEN) to a private
 	// value you choose — a control plane does this by putting a token in a Secret.
 	JoinToken string `yaml:"join_token"`

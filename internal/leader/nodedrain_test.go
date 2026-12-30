@@ -256,7 +256,7 @@ func TestDrainTakesAGangOut(t *testing.T) {
 
 // TestLeaderNodeIsNotDrainable: the router serves from the local engine
 // before it looks at any worker, so a drain of "local" would be a state
-// nothing honours — refused instead of pretended.
+// nothing honors — refused instead of pretended.
 func TestLeaderNodeIsNotDrainable(t *testing.T) {
 	srv, ts, _ := drainFixture(t)
 	if err := srv.store.Nodes().Upsert(context.Background(), store.Node{ID: "local", Hostname: "leader", State: store.NodeStateReady, LastHeartbeat: time.Now()}); err != nil {

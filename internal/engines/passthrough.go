@@ -11,7 +11,7 @@ import (
 // The OpenAI chat body, passed through (PLAN T17.1).
 //
 // The gateway decodes a chat request into a struct that names the fields opod
-// reads, and json.Unmarshal silently discards every other key. Re-serialising
+// reads, and json.Unmarshal silently discards every other key. Re-serializing
 // only what the struct names dropped `seed`, `logprobs`, `top_k`, `min_p`,
 // `presence_penalty`, `max_completion_tokens`, `reasoning_effort` and whatever
 // the next OpenAI revision adds — so each engine feature had to be its own

@@ -204,7 +204,7 @@ func TestSupervisor_SignalsRunningAndBackoff(t *testing.T) {
 		select {
 		case <-sup.Changes():
 		case <-time.After(3 * time.Second):
-			t.Fatalf("no change signalled for %s", what)
+			t.Fatalf("no change signaled for %s", what)
 		}
 	}
 	wait("running")

@@ -86,7 +86,7 @@ func TestAStoppingLeaderServesUntilTrafficLeavesIt(t *testing.T) {
 	relayEnded := make(chan struct{})
 	go func() { _, _ = io.Copy(io.Discard, relay.Body); close(relayEnded) }()
 
-	signalled := time.Now()
+	signaled := time.Now()
 	cancel()
 	<-srv.stop.begun
 	select {
@@ -116,7 +116,7 @@ func TestAStoppingLeaderServesUntilTrafficLeavesIt(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the leader leaves once its last request is answered")
 	}
-	if took := time.Since(signalled); took < srv.stop.accept {
+	if took := time.Since(signaled); took < srv.stop.accept {
 		t.Fatalf("stopped after %s, before the %s it accepts for", took, srv.stop.accept)
 	}
 	if pushed.Load() != 1 {

@@ -221,7 +221,7 @@ func TestRunDrainsABacklogInOrderedBatches(t *testing.T) {
 }
 
 // Q4: the backoff is bounded and every wait ends with the parent context.
-func TestBackoffIsBoundedAndHonoursTheParentContext(t *testing.T) {
+func TestBackoffIsBoundedAndHonorsTheParentContext(t *testing.T) {
 	q := NewQueue(7, 0)
 	q.Add(rec("m", 1))
 	rc := &receiver{status: []int{503}}

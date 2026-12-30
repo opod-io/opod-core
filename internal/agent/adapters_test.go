@@ -169,7 +169,7 @@ func TestLoRARankSizesTheEngine(t *testing.T) {
 			t.Errorf("loRARankFor(%d) = %d, want %d", rank, got, want)
 		}
 	}
-	// A rank that travelled with the adapter survives parsing.
+	// A rank that traveled with the adapter survives parsing.
 	if as[1].Rank != 64 {
 		t.Errorf("rank lost in ParseAdapters: %+v", as[1])
 	}

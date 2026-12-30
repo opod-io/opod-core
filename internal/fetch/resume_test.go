@@ -14,9 +14,9 @@ import (
 	"testing"
 )
 
-// rangeHub serves body, honours Range when honour is true, and counts the
+// rangeHub serves body, honors Range when honor is true, and counts the
 // bytes it was asked for so a test can prove a resume did not re-fetch.
-func rangeHub(t *testing.T, body string, honour bool, served *int64) *httptest.Server {
+func rangeHub(t *testing.T, body string, honor bool, served *int64) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/api/models/") {
@@ -30,7 +30,7 @@ func rangeHub(t *testing.T, body string, honour bool, served *int64) *httptest.S
 			return
 		}
 		from := 0
-		if rng := r.Header.Get("Range"); rng != "" && honour {
+		if rng := r.Header.Get("Range"); rng != "" && honor {
 			n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rng, "bytes="), "-"))
 			if err == nil && n < len(body) {
 				from = n

@@ -183,7 +183,7 @@ type portAllocator struct{ used map[string]map[int]bool }
 
 // newPortAllocator reads every shard row once and records the port each one
 // occupies, per node. A store it cannot read yields an empty allocator: the
-// caller then gets the port it asked for, which is the old behaviour and no
+// caller then gets the port it asked for, which is the old behavior and no
 // worse than refusing to place at all.
 func (o *Orchestrator) newPortAllocator(ctx context.Context) *portAllocator {
 	a := &portAllocator{used: map[string]map[int]bool{}}

@@ -174,7 +174,7 @@ type Supervisor struct {
 	mu    sync.RWMutex
 	procs map[string]*Process
 	log   *slog.Logger
-	// changed is signalled (coalesced, never blocking) when a process reaches
+	// changed is signaled (coalesced, never blocking) when a process reaches
 	// running, starts waiting out a restart back-off, or gives up in
 	// crashloop: the moments the worker's heartbeat would otherwise report up
 	// to one interval late (Changes).
@@ -196,7 +196,7 @@ func NewSupervisor(log *slog.Logger) *Supervisor {
 	}
 }
 
-// Changes is signalled when a managed process changes what the worker's
+// Changes is signaled when a managed process changes what the worker's
 // heartbeat says about it: it reached running (its model is servable again),
 // it started a restart back-off, or it entered crashloop. One pending signal
 // stands for any number of changes. The agent's loop reads it to send its

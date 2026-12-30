@@ -57,7 +57,7 @@ type cacheSaltState struct {
 	key     []byte
 }
 
-// cacheIsolationMode normalises a policy value: "none", "key", or "team" for
+// cacheIsolationMode normalizes a policy value: "none", "key", or "team" for
 // anything else, the empty string included.
 func cacheIsolationMode(v string) (mode string, known bool) {
 	switch v = strings.ToLower(strings.TrimSpace(v)); v {

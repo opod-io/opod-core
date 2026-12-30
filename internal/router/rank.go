@@ -187,7 +187,7 @@ func (r *Router) rankCandidates(ctx context.Context, model string, cands []candi
 		}
 	}
 
-	// A pin is honoured only on a candidate of this pick with headroom.
+	// A pin is honored only on a candidate of this pick with headroom.
 	index := func(key string) int {
 		return slices.IndexFunc(cands, func(c candidate) bool { return c.key == key })
 	}

@@ -151,7 +151,7 @@ func (a *ToolCallAccumulator) Calls() []map[string]any {
 
 // HasJSON reports whether a raw field carries something worth sending on.
 //
-// `json.RawMessage` keeps the bytes it was given, so a client that serialises
+// `json.RawMessage` keeps the bytes it was given, so a client that serializes
 // an unset field rather than omitting it hands us the four bytes `null` — and
 // a bare length check then treats `"tools": null` as a tool declaration. Some
 // clients and proxies do exactly that, so every test of "did the caller ask

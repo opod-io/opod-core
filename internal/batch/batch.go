@@ -438,7 +438,7 @@ func runLocked(ctx context.Context, opt Options) (Result, error) {
 	// Requests run under their own context: a stop ends DISPATCH at once, and
 	// gives what is in flight Drain to finish before it is aborted too. The
 	// stop is judged (cancel or interruption) inside that drain, before any
-	// abort, so an aborted line is labelled by what the stop was.
+	// abort, so an aborted line is labeled by what the stop was.
 	reqCtx, abort := context.WithCancel(context.WithoutCancel(ctx))
 	defer abort()
 	var cancelStop atomic.Bool // valid once judged is closed

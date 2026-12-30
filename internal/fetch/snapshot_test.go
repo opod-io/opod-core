@@ -291,7 +291,7 @@ func TestSnapshotFallsBackToPyTorchWeights(t *testing.T) {
 	}
 }
 
-func TestSnapshotRefusesWhatItCannotHonour(t *testing.T) {
+func TestSnapshotRefusesWhatItCannotHonor(t *testing.T) {
 	hub := newSnapshotHub(t, "org/gguf-only", "main", map[string]string{"config.json": `{}`, "m.gguf": "GGUF"})
 	dir := t.TempDir()
 	if _, err := Snapshot(context.Background(), "org/gguf-only", dir, Options{Endpoint: hub.URL}); err == nil || !strings.Contains(err.Error(), "no safetensors") {

@@ -1,7 +1,7 @@
 // Package control holds the mutating operations of the Opod control
 // plane in one place. Both the CLI commands in cmd/opod and the admin
 // HTTP endpoints in internal/leader/admin_*.go invoke functions from this
-// package, so behaviour is identical across surfaces (same audit log
+// package, so behavior is identical across surfaces (same audit log
 // entry, same validation, same errors).
 //
 // New mutating operations should be added here first, then surfaced as

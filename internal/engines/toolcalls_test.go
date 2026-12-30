@@ -110,7 +110,7 @@ func TestOneBadFragmentDoesNotDropTheRest(t *testing.T) {
 }
 
 // `json.RawMessage` keeps whatever bytes it was given, so a client that
-// serialises an unset field hands us `null`. That is not a declaration.
+// serializes an unset field hands us `null`. That is not a declaration.
 func TestHasJSON(t *testing.T) {
 	for _, tc := range []struct {
 		in   string

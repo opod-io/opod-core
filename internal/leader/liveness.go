@@ -175,7 +175,7 @@ func gangServable(parts []store.Shard, alive map[string]bool) (coord store.Shard
 }
 
 // servableGangCoordinators is the coordinator row of every gang of model that
-// can serve right now — the same per-gang judgement as servableShardModels,
+// can serve right now — the same per-gang judgment as servableShardModels,
 // kept as the rows the leader can dial.
 func servableGangCoordinators(shards []store.Shard, alive map[string]bool, model string) []store.Shard {
 	var out []store.Shard
@@ -192,7 +192,7 @@ func servableGangCoordinators(shards []store.Shard, alive map[string]bool, model
 }
 
 // servableGangNodes: the nodes holding a part of a gang of model that can serve
-// right now — the same per-gang judgement as servableShardModels, kept as the
+// right now — the same per-gang judgment as servableShardModels, kept as the
 // node set instead of the answer.
 //
 // A gang's parts are capacity, and they are the ONLY capacity a sharded

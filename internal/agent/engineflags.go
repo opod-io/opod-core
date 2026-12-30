@@ -2,7 +2,7 @@ package agent
 
 // Engine flags (P12/P13 scenarios): the control plane's plan carries
 // `workers[].flags`, a small JSON map the worker pod receives as
-// OPOD_ENGINE_FLAGS. Only the keys below are honoured — the rest of an engine's
+// OPOD_ENGINE_FLAGS. Only the keys below are honored — the rest of an engine's
 // command line stays the worker's own decision — so an operator can pin the
 // knobs that change capacity or quality without owning the whole launch line.
 //
@@ -137,7 +137,7 @@ func (f EngineFlags) posInt(k string, lo, hi int) (int, bool) {
 }
 
 // vllmShellOverrides returns shell assignments that override the auto-detected
-// TP and utilisation inside the vLLM launch line ("" when nothing is pinned),
+// TP and utilization inside the vLLM launch line ("" when nothing is pinned),
 // plus the extra arguments appended to `vllm serve`.
 func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 	var sh []string
@@ -171,7 +171,7 @@ func (f EngineFlags) vllmShellOverrides() (overrides string, extraArgs string) {
 		args = append(args, "--scheduling-policy", "priority")
 	}
 	// prefill_chunk_tokens: how many prompt tokens ride one engine step (T33.4)
-	// — larger favours throughput and a long prompt's TTFT, smaller protects the
+	// — larger favors throughput and a long prompt's TTFT, smaller protects the
 	// token rate of the streams already running.
 	if n, ok := f.posInt("prefill_chunk_tokens", 256, 65536); ok && !f.extraHasPrefix("--max-num-batched-tokens") {
 		args = append(args, "--max-num-batched-tokens", strconv.Itoa(n))
@@ -499,7 +499,7 @@ func (f EngineFlags) extraHasPrefix(prefix string) bool {
 
 // VLLMShellOverrides is vllmShellOverrides for a caller outside the agent: the
 // scheduler's expert-parallel gang (PLAN T18.5), whose ranks are `vllm serve`
-// processes the leader launches — so a gang's max_model_len, utilisation or
+// processes the leader launches — so a gang's max_model_len, utilization or
 // extra args reach every rank the way a worker's do. The `TP=` assignment it
 // may carry is inert there: the gang writes its tensor width itself.
 func (f EngineFlags) VLLMShellOverrides() (overrides string, extraArgs string) {
@@ -699,7 +699,7 @@ func shellQuoteAll(args []string) string {
 
 // llamaModelSource picks how llama-server finds the weights: a cached file
 // path wins; a Hugging Face repo needs the GGUF file name when the repo holds
-// several quantisations (--hf-file); a bare name only when nothing else is
+// several quantizations (--hf-file); a bare name only when nothing else is
 // known (llama-server then expects <user>/<model>[:quant]).
 func llamaModelSource(nativeName, repo, file, path string) []string {
 	switch {

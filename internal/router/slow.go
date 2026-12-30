@@ -3,7 +3,7 @@ package router
 // Per-worker latency outliers (PLAN T28.12, ADR-122 §4; feature
 // "worker_slow").
 //
-// A card that throttles, a link that trained down, a noisy neighbour: the
+// A card that throttles, a link that trained down, a noisy neighbor: the
 // worker passes every health check and every request on it is slow (a gray
 // failure). The router measures what it serves — never a control-plane probe
 // (§11) — and, per model, compares each worker with its siblings:
@@ -38,11 +38,11 @@ import (
 )
 
 const (
-	// slowWindow is both the window and the samples a judgement needs, so a
+	// slowWindow is both the window and the samples a judgment needs, so a
 	// worker turns slow after slowWindow slow samples and is cleared after
 	// slowWindow normal ones.
 	slowWindow = 20
-	// slowSampleMaxAge drops a sample from every judgement.
+	// slowSampleMaxAge drops a sample from every judgment.
 	slowSampleMaxAge = 2 * time.Minute
 	// slowTokensFloor is the fewest tokens a TTFT is divided by.
 	slowTokensFloor = 256
@@ -51,7 +51,7 @@ const (
 	// whose chunks arrive together would compare as noise ÷ noise.
 	slowGapFloor = 2 * time.Millisecond
 	// slowJudgeEvery is how often a model with more than slowJudgeAlways
-	// workers is judged. A judgement reads every worker's window, under the
+	// workers is judged. A judgment reads every worker's window, under the
 	// router's lock; after every answer, thousands of workers would spend more
 	// on it than on routing.
 	slowJudgeEvery  = 100 * time.Millisecond
@@ -96,7 +96,7 @@ type slowRing struct {
 	n    int // written so far, capped at slowWindow
 	head int
 	// med is the median of the full window and oldest its oldest sample. No
-	// judgement needs either before the window is full, and both hold until the
+	// judgment needs either before the window is full, and both hold until the
 	// next push.
 	med    float64
 	oldest time.Time
@@ -177,7 +177,7 @@ type slowTracker struct {
 	factor  float64 // routing.slowFactor; 0 = off
 	windows map[slowKey]*slowWindows
 	slow    map[slowKey]slowVerdict // the workers ranked down now
-	judged  map[string]slowJudged   // model → its last judgement
+	judged  map[string]slowJudged   // model → its last judgment
 	hook    func(SlowChange)
 }
 
@@ -187,7 +187,7 @@ type slowJudged struct {
 	workers int
 }
 
-// SetSlowFactor applies routing.slowFactor. f ≤ 0 turns the judgement off:
+// SetSlowFactor applies routing.slowFactor. f ≤ 0 turns the judgment off:
 // the windows are dropped and every worker that was slow is cleared (its
 // worker.slow_cleared is sent), so no alert is left open by a policy change.
 func (r *Router) SetSlowFactor(f float64) {

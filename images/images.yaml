@@ -16,7 +16,7 @@
 #   proven      true once this image has served requests on the hardware it names
 #   requires    what the node must provide before the container can see the device
 #   upstream    true = run as the vendor publishes base (no dockerfile, never built or pushed here,
-#               because its licence forbids a derived copy); opod is copied in at start
+#               because its license forbids a derived copy); opod is copied in at start
 #   notes       limits a reader must know before choosing it
 schema: 1
 registry: ghcr.io/opod-io
@@ -256,10 +256,10 @@ images:
     hardware: NVIDIA GPUs (CUDA; Ampere and newer)
     requires:
       - NVIDIA driver and the NVIDIA container runtime on the node
-      - the owner's acceptance of NVIDIA's container licence (the image is pulled from nvcr.io as NVIDIA publishes it)
+      - the owner's acceptance of NVIDIA's container license (the image is pulled from nvcr.io as NVIDIA publishes it)
     summary: TensorRT-LLM's trtllm-serve on the PyTorch backend. Safetensors from the Hub, no engine build. Run as NVIDIA publishes it; opod is copied in at start.
     notes:
-      - Not rebuilt or pushed by opod - NVIDIA's container licence forbids a derived copy, so the chart names nvcr.io directly.
+      - Not rebuilt or pushed by opod - NVIDIA's container license forbids a derived copy, so the chart names nvcr.io directly.
       - One node only - its multi-node mode needs MPI, which core does not carry.
       - No runtime LoRA, no sleep mode; images are refused until a vision model is proven on it.
       - 'KV connector (read 2026-10-23 on 1.2.1): NIXL is in /opt/nvidia/nvda_nixl (cu13; UCX and GDS plugins) with UCX from HPC-X, and TensorRT-LLM ships its own NIXL, UCX and Mooncake transceiver wrappers; cache_transceiver_config.backend takes DEFAULT, UCX, NIXL, MOONCAKE or MPI. No prefill/decode split on this engine is rendered or proven yet.'

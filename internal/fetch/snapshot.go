@@ -4,7 +4,7 @@ package fetch
 // engine (vLLM, SGLang) loads, present in one directory it can be pointed at.
 //
 // A GGUF model is one file; a safetensors model is a directory — weight shards,
-// their index, the config, the tokenizer, sometimes the repo's own modelling
+// their index, the config, the tokenizer, sometimes the repo's own modeling
 // code. Left to itself the engine pulls all of it at first start, tens of GB
 // inside the launch path where nothing checks the disk or the digest first.
 // This makes the same set present BEFORE the engine starts, through the same
@@ -242,7 +242,7 @@ var weightSuffixes = [][]string{{".safetensors"}, {".bin", ".pt", ".pth"}}
 
 // snapshotSidecars are the non-weight files an engine reads from a model
 // directory: configs, tokenizer files in their several formats, chat
-// templates, and the modelling code a trust-remote-code repo ships.
+// templates, and the modeling code a trust-remote-code repo ships.
 var snapshotSidecars = map[string]bool{
 	".json": true, ".txt": true, ".model": true, ".tiktoken": true, ".jinja": true, ".py": true,
 }

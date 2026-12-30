@@ -6,7 +6,7 @@ package router
 // produce the first token and nothing after — so it never receives a
 // generation request while a decode half of the same model is alive. With no
 // decode worker at all (roles misconfigured, or a plan of complete servers)
-// nothing is filtered: the old behaviour, exactly. The KV-cache handoff that
+// nothing is filtered: the old behavior, exactly. The KV-cache handoff that
 // makes the pair faster than one server is TARGET; roles are recorded and
 // respected ahead of it so a plan can state them today.
 

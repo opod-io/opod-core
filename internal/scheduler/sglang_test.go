@@ -284,7 +284,7 @@ func TestSGLangCommandShape(t *testing.T) {
 // allocating its attention workspace with 512 KiB free, on a plan that had
 // given it 6 GB (design-partner cell, 2026-09-22) — a per-worker VRAM budget
 // that one start path ignores is not a budget.
-func TestSGLangGangHonoursThePartsVRAMBudget(t *testing.T) {
+func TestSGLangGangHonorsThePartsVRAMBudget(t *testing.T) {
 	got := sglangGangCommand(sglangGang{Model: "m", ServedAs: "m", ServePort: 30000,
 		DistAddr: "10.0.0.1:29500", NNodes: 2, NodeRank: 1, TP: 1, PP: 2})
 	if strings.Contains(got, "--mem-fraction-static 0.85") {

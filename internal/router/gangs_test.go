@@ -4,7 +4,7 @@ package router
 // each a complete copy of the weights that serves whole requests. The router
 // picks among their coordinators the way it picks among workers.
 //
-// Every test here is really one assertion in different clothes: a judgement
+// Every test here is really one assertion in different clothes: a judgment
 // about a gang must be made from THAT gang's parts. Made over the union of a
 // model's parts — which is what the code did when a model could only have one
 // gang — one gang's fault took its healthy siblings down, and one gang's ready

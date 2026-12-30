@@ -85,7 +85,7 @@ func TestProbePortServesProbesAndNothingElse(t *testing.T) {
 	}
 }
 
-// Off by default: an operator who sets nothing keeps exactly today's behaviour.
+// Off by default: an operator who sets nothing keeps exactly today's behavior.
 func TestProbePortIsOffByDefault(t *testing.T) {
 	s := probeTestServer(t)
 	s.cfg.ProbeListen = ""

@@ -39,7 +39,7 @@ func TestAlias(t *testing.T) {
 	}
 }
 
-// Load reads KV utilisation and the queue from /prometheus/metrics.
+// Load reads KV utilization and the queue from /prometheus/metrics.
 func TestLoadReadsPrometheusMetrics(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/prometheus/metrics" {

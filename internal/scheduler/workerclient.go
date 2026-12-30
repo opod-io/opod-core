@@ -459,7 +459,7 @@ func workerURL(address string) string {
 }
 
 // safeID folds a model id into a process id; the rule is the worker's
-// (agent.SafeProcessID), which recognises the ids the leader builds with it.
+// (agent.SafeProcessID), which recognizes the ids the leader builds with it.
 func safeID(s string) string { return agent.SafeProcessID(s) }
 
 // callWorkerFetch asks a worker to pull one GGUF into its own models directory

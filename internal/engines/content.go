@@ -4,7 +4,7 @@ package engines
 // parts — text and `image_url` — for a vision model (PLAN T16.2). The gateway
 // parses it, the leader re-sends it to a worker, and the worker hands it to its
 // engine; every hop uses these helpers, so an image survives all three. Before
-// them the gateway parsed images, the shared serialiser sent text only and the
+// them the gateway parsed images, the shared serializer sent text only and the
 // worker decoded a string, so no engine behind a worker ever saw one.
 
 import (

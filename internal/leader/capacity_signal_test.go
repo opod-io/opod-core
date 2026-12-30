@@ -51,11 +51,11 @@ func TestOnlyAHeartbeatThatChangesCapacitySignalsIt(t *testing.T) {
 		}},
 	} {
 		if signals() {
-			t.Fatalf("before %q: a heartbeat that changed nothing signalled a change", step.name)
+			t.Fatalf("before %q: a heartbeat that changed nothing signaled a change", step.name)
 		}
 		step.set()
 		if !signals() {
-			t.Errorf("%s: not signalled, so the pool keeps a count that is wrong", step.name)
+			t.Errorf("%s: not signaled, so the pool keeps a count that is wrong", step.name)
 		}
 	}
 }

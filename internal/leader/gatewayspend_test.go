@@ -52,7 +52,7 @@ func TestPushedUsageIsDeduplicatedByTheGatewaysRowID(t *testing.T) {
 	}
 	// The same push again — a retry after a response the gateway never saw.
 	if got := push(rows); got["accepted"] != float64(0) || got["duplicate"] != float64(2) {
-		t.Fatalf("a retry must be recognised, not billed again: %v", got)
+		t.Fatalf("a retry must be recognized, not billed again: %v", got)
 	}
 	// 40 tokens, once: a retry must not have doubled the record.
 	sum := 0

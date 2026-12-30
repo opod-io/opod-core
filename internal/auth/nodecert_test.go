@@ -159,7 +159,7 @@ func TestARevokedCertificateIsRefusedWithItsIdentity(t *testing.T) {
 	}
 }
 
-// An unrecognised mode is OFF, never require: a typo in a policy file must not
+// An unrecognized mode is OFF, never require: a typo in a policy file must not
 // lock a fleet out of its own leaders.
 func TestAnUnknownModeIsOff(t *testing.T) {
 	for _, in := range []string{"", "off", "OFF", " off ", "yes", "true", "1", "requre", "mtls"} {

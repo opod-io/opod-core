@@ -230,7 +230,7 @@ func TestAFullQueueLosesOnlyItsOldestUnsentRows(t *testing.T) {
 }
 
 // T32.69: a retry is the SAME batch under the same number — that is what lets
-// the leader recognise it however much came in between.
+// the leader recognize it however much came in between.
 func TestARetryRepeatsTheBatchAndItsNumber(t *testing.T) {
 	l := &usageLeader{ids: map[string]int{}, status: http.StatusServiceUnavailable}
 	ts := httptest.NewServer(l)

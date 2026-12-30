@@ -201,7 +201,7 @@ func download(url, dst string) error {
 }
 
 // LookupChecksum finds artifact's sha256 in a `sha256sum`-style file; names
-// may carry a "*" (binary mode) or "./" prefix, which are normalised away.
+// may carry a "*" (binary mode) or "./" prefix, which are normalized away.
 func LookupChecksum(sumFile, artifact string) (string, bool) {
 	data, err := os.ReadFile(sumFile)
 	if err != nil {
@@ -304,7 +304,7 @@ func copyFile(src, dst string) error {
 	return err
 }
 
-// CompareVersions compares two normalised "vX.Y.Z" strings numerically and
+// CompareVersions compares two normalized "vX.Y.Z" strings numerically and
 // returns -1 / 0 / +1; malformed segments count as 0.
 func CompareVersions(a, b string) int {
 	as := strings.Split(strings.TrimPrefix(a, "v"), ".")

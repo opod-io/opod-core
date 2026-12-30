@@ -4,7 +4,7 @@ package router
 // feature "routing_load_aware"). The picker used to order workers by the
 // leader's own in-flight counter alone, which is blind to what the engine
 // itself reports: a worker whose KV cache is full queues the next request
-// and answers late, while a neighbour with the same in-flight count has
+// and answers late, while a neighbor with the same in-flight count has
 // room. The workers' heartbeats already carry those samples (build item 14,
 // /loadz); this file lets pick() read them.
 //
@@ -182,7 +182,7 @@ const (
 	MaxPrefixDepthKiB     = 1024
 )
 
-// PrefixDepthKiB normalises a policy's routing.prefixDepthKiB: 0 or less is
+// PrefixDepthKiB normalizes a policy's routing.prefixDepthKiB: 0 or less is
 // DefaultPrefixDepthKiB, and more than MaxPrefixDepthKiB is that bound.
 func PrefixDepthKiB(v int) int {
 	switch {
@@ -195,7 +195,7 @@ func PrefixDepthKiB(v int) int {
 }
 
 // SetPrefixDepth applies the policy's routing.prefixDepthKiB (PrefixDepthKiB
-// normalises it).
+// normalizes it).
 func (r *Router) SetPrefixDepth(kib int) {
 	r.mu.Lock()
 	r.prefixDepthKiB = PrefixDepthKiB(kib)

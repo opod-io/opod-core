@@ -43,11 +43,11 @@ ENGINE=$!
 # The engine runs as another user, and root without CAP_KILL (a pod that drops capabilities) may not
 # signal it. The kill therefore runs as that user. It matters more here than elsewhere: an engine that
 # is SIGKILLed can leave the chip hung ("failed to initialize FW! Try resetting the board").
-signalled=0
-trap 'signalled=1; as_app kill -TERM "$ENGINE" || true' TERM INT
+signaled=0
+trap 'signaled=1; as_app kill -TERM "$ENGINE" || true' TERM INT
 rc=0
 wait "$ENGINE" || rc=$?
 # A trapped signal ends wait before the engine does, so wait again. Bash keeps a finished
 # child's status, so this is right even when the engine is already gone.
-while [ "$signalled" = 1 ]; do signalled=0; rc=0; wait "$ENGINE" || rc=$?; done
+while [ "$signaled" = 1 ]; do signaled=0; rc=0; wait "$ENGINE" || rc=$?; done
 exit "$rc"

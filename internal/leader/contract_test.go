@@ -41,7 +41,7 @@ func TestLeaderContract(t *testing.T) {
 	have := map[string]bool{}
 	err = chi.Walk(mux, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		// chi reports mounted patterns with a trailing "/*" for sub-routers
-		// and keeps placeholders verbatim; normalise only the slash noise.
+		// and keeps placeholders verbatim; normalize only the slash noise.
 		route = strings.TrimSuffix(route, "/")
 		if route == "" {
 			route = "/"
@@ -124,7 +124,7 @@ var contractFeatureFloor = []string{
 	"routing_weights", "model_revision", "adapters_runtime", "vram_budget", "stream_boot", "load_signals",
 	"lora", "boot_id", "registry_rebuilding", "tls_listener", "pd_roles", "routing_load_aware", "worker_sleep", "policy_file",
 	"shard_head", "ttft", "engines", "fetch_snapshot", "otlp_logs", "otlp_headers", "gang_kv_events", "cache_prune", "gang_devices_per_rank",
-	"node_drain",      // POST /admin/v1/nodes/{id}/drain|undrain, honoured by every picker
+	"node_drain",      // POST /admin/v1/nodes/{id}/drain|undrain, honored by every picker
 	"placement_drain", // a draining placement survives the worker's heartbeats
 	"worker_unload",   // POST /v1/model/unload on a worker
 	"worker_engine",   // hardware_json.Engine

@@ -12,7 +12,7 @@ package router
 //
 // Two rules make this safe rather than clever:
 //
-//   - a weight is a SHARE, not a percentage. The leader normalises whatever it
+//   - a weight is a SHARE, not a percentage. The leader normalizes whatever it
 //     is given, so nothing has to add to 100 and a manager cannot create a
 //     silent hole by sending 90 + 5;
 //   - a group with NO LIVE WORKER is skipped and its share goes to the others.

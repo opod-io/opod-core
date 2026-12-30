@@ -22,7 +22,7 @@ import (
 //
 // So before a whole llama-server starts on a worker that holds an accelerator,
 // the worker asks the same binary which devices it can reach
-// (`llama-server --list-devices`, which initialises every backend it was built
+// (`llama-server --list-devices`, which initializes every backend it was built
 // with and prints what it found). No device is a refused load with llama.cpp's
 // own words, and a worker with no model is what the leader and the manager
 // already see and act on (SelfLoad). An answer that cannot be read — an older
@@ -37,7 +37,7 @@ var llamaDeviceProbe = func(ctx context.Context) (string, error) {
 	return string(out), err
 }
 
-// llamaDeviceProbeTimeout bounds the probe: backend initialisation is seconds,
+// llamaDeviceProbeTimeout bounds the probe: backend initialization is seconds,
 // and a hung driver must not hold the load forever.
 const llamaDeviceProbeTimeout = 60 * time.Second
 

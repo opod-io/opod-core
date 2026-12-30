@@ -128,7 +128,7 @@ func TestSelfLoadRetriesThenLeavesTheWorkerAlive(t *testing.T) {
 // The worker waits for its engine before the first attempt (vLLM binds its
 // port only after loading weights) and stops waiting when the process is
 // asked to stop.
-func TestSelfLoadWaitsForTheEngineAndHonoursCancellation(t *testing.T) {
+func TestSelfLoadWaitsForTheEngineAndHonorsCancellation(t *testing.T) {
 	quickSelfLoad(t)
 	eng := &loadStub{healthErr: errors.New("connection refused")}
 	srv := &Server{Engine: eng, Aliases: &Aliases{}}

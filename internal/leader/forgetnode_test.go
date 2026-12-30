@@ -197,7 +197,7 @@ func TestAWorkerThatStoppedHeartbeatingIsForgotten(t *testing.T) {
 	}
 }
 
-// seriesNamesNode reports whether any metric series is labelled with the node.
+// seriesNamesNode reports whether any metric series is labeled with the node.
 func seriesNamesNode(t *testing.T, node string) bool {
 	t.Helper()
 	mfs, err := prometheus.DefaultGatherer.Gather()
