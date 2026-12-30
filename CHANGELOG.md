@@ -5,7 +5,10 @@ the CLI-only inference runtime. For the per-release diff see
 [Releases](https://github.com/opod-io/opod-core/releases). For what moved to the control plane and why, see
 the last section.
 
-## Unreleased
+## v0.4.11 — 2026-12-29
+
+**Before you upgrade:** upgrade the leader before its workers. A program that calls `/v1` with a worker's join token gets 403 and
+needs a key of its own (`opod token create`). Request hedging is gone. Building from source needs Go 1.27.
 
 - **A worker's join token no longer opens `/v1` (T10.49).** The leader checked that a key existed and not what it was for, so
   a node key could send inference requests. `/v1` takes a user or an admin key; a node key gets `403` with the command that

@@ -254,7 +254,7 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://<leader-host>:80
 
 See [CHANGELOG.md](CHANGELOG.md) for the full feature inventory, grouped by area (gateway, cluster, models, keys, observability, connect snippets, release + ops — and what moved to the control plane). For the per-release diff see [Releases](https://github.com/opod-io/opod-core/releases) .
 
-> **This page describes `main`.** The installer gives you the latest release, **v0.4.10** (December 2026). On `main` and in the next release: `opod node sleep|resume`, `opod status --check`, `opod cache responses`, `opod shard create --dry-run`, and thinking blocks on `/v1/messages` (v0.4.10 refuses extended thinking there). To use them now, [build from source](#build-from-source).
+> **This page describes `main`.** The installer gives you the latest release, **v0.4.11** (December 2026). New in it: `opod node sleep|resume`, `opod status --check`, `opod cache responses`, `opod shard create --dry-run`, and thinking blocks on `/v1/messages` (v0.4.10 refuses extended thinking there).
 
 **For new users**: see [QUICKSTART.md](QUICKSTART.md) — 3-minute install + first chat completion.
 **For full usage docs**: keep reading this file.
@@ -382,7 +382,7 @@ Every answer carries `X-Opod-Request-Id`: quote it when you look for a request i
 
 ```bash
 opod status                                  # this host, the models and the nodes
-opod status --check                          # one real request through the router, timed (newer than v0.4.10)
+opod status --check                          # one real request through the router, timed (v0.4.11 and newer)
 opod node ls                                 # every worker and the state the leader acts on
 opod model ps                                # what is in the local engine's memory, and what is free
 curl http://<leader-host>:8080/loadz         # in flight, queue depth, KV-cache use, tokens/s, time to first token
@@ -719,7 +719,7 @@ OPOD_ENGINE=vllm OPOD_LOAD_MODEL=llama-3.1-8b opod join "http://127.0.0.1:8080?t
 ```bash
 # pin a specific version (skips the GH API lookup — also avoids the 60/hr rate limit)
 curl -fsSL https://raw.githubusercontent.com/opod-io/opod-core/main/installer/install.sh \
-  | OPOD_VERSION=v0.4.10 sh
+  | OPOD_VERSION=v0.4.11 sh
 
 # install to a custom dir
 curl -fsSL https://raw.githubusercontent.com/opod-io/opod-core/main/installer/install.sh \
@@ -781,7 +781,7 @@ Requires Go 1.27+. See [ARCHITECTURE.md → Build from source](ARCHITECTURE.md#b
 | `port :8080 is in use` | Another program listens there | `OPOD_LISTEN=:9000 opod up` (not `:8081`: a worker on the same machine listens there) |
 | `already running (pid …)` | This host's leader is up already | `opod status`, or `opod down` first |
 | `checksum MISMATCH` | Corrupt download or tampering | Re-run installer; if it persists, file a security report (see SECURITY.md) |
-| GH API rate-limited during install | Anonymous GH API limit (60/hr) | Wait, or set `OPOD_VERSION` to a release tag (e.g. `OPOD_VERSION=v0.4.10`) to skip the lookup |
+| GH API rate-limited during install | Anonymous GH API limit (60/hr) | Wait, or set `OPOD_VERSION` to a release tag (e.g. `OPOD_VERSION=v0.4.11`) to skip the lookup |
 
 ---
 
