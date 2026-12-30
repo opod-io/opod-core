@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -140,8 +141,8 @@ func validKey(r *http.Request, keys store.APIKeyStore) *store.APIKey {
 func RequireScope(want string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if ScopeFrom(r.Context()) != want {
-				writeError(w, http.StatusForbidden, "forbidden", "Insufficient scope")
+			if got := ScopeFrom(r.Context()); got != want {
+				writeError(w, http.StatusForbidden, "forbidden", scopeRefusal(got, want))
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -158,13 +159,24 @@ func RequireScopeAny(scopes ...string) func(http.Handler) http.Handler {
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !allow[ScopeFrom(r.Context())] {
-				writeError(w, http.StatusForbidden, "forbidden", "Insufficient scope")
+			if got := ScopeFrom(r.Context()); !allow[got] {
+				writeError(w, http.StatusForbidden, "forbidden", scopeRefusal(got, scopes...))
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// scopeRefusal says which kind of key was presented, which kind the route takes
+// and the command that creates one.
+func scopeRefusal(got string, want ...string) string {
+	create := "opod token create"
+	if !slices.Contains(want, "user") {
+		create += " --" + want[0]
+	}
+	return fmt.Sprintf("this is a key of scope %q and the route takes scope %s; create one on the leader: %s",
+		got, strings.Join(want, " or "), create)
 }
 
 // ScopeFrom returns the scope attached to the request context (or "").

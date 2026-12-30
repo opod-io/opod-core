@@ -7,6 +7,9 @@ the last section.
 
 ## Unreleased
 
+- **A worker's join token no longer opens `/v1` (T10.49).** The leader checked that a key existed and not what it was for, so
+  a node key could send inference requests. `/v1` takes a user or an admin key; a node key gets `403` with the command that
+  creates the right one. A program that called `/v1` with a join token needs a key of its own: `opod token create`.
 - **The Tenstorrent image moves to the vendor's build for one Blackhole P150, and its engine now stops cleanly.** The base is
   `0.18.0-c49bb76-6b4a3a7` (was `0.10.0-55fd115-aa4ae1e`), the one tt-inference-server names for Llama-3.1-8B-Instruct on a
   P150. Regenerate the model spec from that release; a four-chip P150X4 spec names another base, which you set with

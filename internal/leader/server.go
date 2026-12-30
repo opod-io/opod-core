@@ -518,6 +518,9 @@ func (s *Server) routes() http.Handler {
 		// handlers) buffers an unbounded body.
 		r.Use(s.limitRequestBody)
 		r.Use(auth.MiddlewareFn(s.store.APIKeys(), s.requireKeys))
+		// A node key joins workers and nothing else: every GPU host holds one,
+		// so it must not spend the fleet's tokens (T10.49).
+		r.Use(auth.RequireScopeAny("user", "admin"))
 		// No per-key limit runs here: limits, quotas and model access are the
 		// owner's gateway's job in front of the endpoint (ADR-111, ADR-112).
 		//
