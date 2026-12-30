@@ -251,7 +251,7 @@ docker run -d --name opod-worker --gpus all --ipc host --network host \
   -v /data/models:/data/models \
   -e OPOD_ROLE=worker -e OPOD_LEADER_URL=http://<leader-host>:8080 -e OPOD_JOIN_TOKEN=<token> \
   -e OPOD_ENGINE=vllm -e OPOD_LOAD_MODEL=llama-3.1-8b \
-  ghcr.io/opod-io/opod-worker-vllm-nvidia:0.4.10      # the release you run; there is no maintained `latest`
+  ghcr.io/opod-io/opod-worker-vllm-nvidia:0.4.11      # the release you run; there is no maintained `latest`
 ```
 
 | Image | Engine · vendor | Docker device flags |
