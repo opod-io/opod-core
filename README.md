@@ -480,7 +480,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 
 ### Multi-tenancy
 
-- Per-user API keys with revocation, scopes (admin / user / node), and **TTL expiry** (`--ttl 7d`, `--expires-at 2026-07-01`, `opod token renew/expire`)
+- Per-user API keys with revocation, scopes (admin / user / node), and **TTL expiry** (`--ttl 7d`, `--expires-at 2026-07-01`, `opod token renew/expire`) — a `node` key joins workers and is refused on `/v1`
 - **A key is an identity — who is calling, with which scope, until when.** A key minted with `opod token create` carries no limits. Neither does a key a manager delivers in the auth snapshot: rate limits, quotas, model access, accounts, users and billing plans belong to the gateway in front of an endpoint (LiteLLM, for example); every request is recorded per key in the usage stream, which is what such a layer meters from. Older clients that send `rpm_limit`, `tpm_limit`, `quota_daily_tokens` or `allowed_models` to `opod token` are accepted and the fields are ignored.
 - An always-on `X-Opod-Request-Id` correlation token on every `/v1/*` response (also embedded in audit rows for traceability)
 - OIDC / SSO — **not in core** (explicitly [out of scope](#deliberately-out-of-scope)). Core authenticates API keys only; per-user keys and the event stream cover accountability, and SSO belongs to the control plane
