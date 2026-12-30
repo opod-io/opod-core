@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Opod auto-releases from `main` on every `feat:` / `fix:` commit; core is pre-1.0 (the in-tree stamp is `0.x`, and the published tags are what [Releases](https://github.com/opod-io/opod-core/releases) lists). Security fixes ship on `main` and land in the next auto-cut release. Older releases are not patched — upgrade with `opod update`.
+Opod releases from `main`: a `feat:` / `fix:` commit cuts a release automatically, and a maintainer can also tag one by hand; core is pre-1.0 (the in-tree stamp is `0.x`, and the published tags are what [Releases](https://github.com/opod-io/opod-core/releases) lists). Security fixes ship on `main` and land in the next release. Older releases are not patched — upgrade with `opod update`.
 
 | Version | Supported |
 |---------|-----------|
@@ -24,7 +24,7 @@ Include:
 
 ## Disclosure timeline
 
-- **Day 0**: report received; acknowledgement within 48 hours
+- **Day 0**: report received; acknowledgment within 48 hours
 - **Day 7**: triage complete; severity assigned (CVSS 3.1)
 - **Day 30**: fix in `main`, backports if applicable
 - **Day 90**: public advisory and CVE if applicable
@@ -59,7 +59,7 @@ cosign verify \
   ghcr.io/opod-io/opod-leader:<version>
 
 # the worker images are mostly upstream bases (vLLM, llama.cpp, ROCm, SYCL);
-# the SBOM is where their components and licences are enumerated
+# the SBOM is where their components and licenses are enumerated
 cosign download attestation ghcr.io/opod-io/opod-worker-llamacpp-nvidia:<version> \
   | jq -r .payload | base64 -d | jq .predicate
 ```
@@ -79,10 +79,9 @@ cosign verify-blob --new-bundle-format --bundle checksums.txt.sigstore.json \
 sha256sum -c --ignore-missing checksums.txt   # then the archive against the signed list
 ```
 
-Two honest limits. Images built outside that workflow — a local `images/build.sh` run for development —
+One honest limit: images built outside that workflow — a local `images/build.sh` run for development —
 are **not signed**, and `build.sh` refuses to push from a dirty tree so such builds stay on the machine
-that made them. And garbling (used by the commercial control plane, not by this repo) raises the cost of
-reading a binary; it is not a security boundary. If verification fails, do not run the image.
+that made them. If verification fails, do not run the image.
 
 ## Hall of fame
 

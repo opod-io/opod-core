@@ -67,10 +67,10 @@ Quick map. Deeper explanation in [ARCHITECTURE.md](ARCHITECTURE.md).
 What `opod` prints is part of its interface: a person reads it to learn what happened and what to do next, and a
 script reads its exit code and its JSON. Every command follows these rules.
 
-1. **Success names what changed, with its ids, and the next command, filled in.** `token created: tok_3f… (admin)`,
-   then `next: opod token ls`. A query with no result says so — `no nodes registered yet — issue a join token:
+1. **Success names what changed, with its ids, and the next command, filled in.** `qwen3-8b ready: gang g1 on n_a, n_b (head n_a)`,
+   then `its parts: opod shard ls · remove it: opod shard remove qwen3-8b --gang g1`. A query with no result says so — `no nodes registered yet — issue a join token:
    opod token create --node` — never an empty table.
-2. **A repeat says it changed nothing.** `already drained — nothing changed`, exit 0.
+2. **A repeat says it changed nothing.** `n_a is already draining — nothing changed`, exit 0.
 3. **An error goes to stderr with a non-zero exit, in three parts:** *what* failed (the verb and the object), *why*
    (the leader's message and code, or the wrapped cause — never a raw JSON body, a bare HTTP status or a bare Go
    error), and *what to do* — a command or a flag to type, already filled in, and where its value comes from
@@ -80,7 +80,7 @@ script reads its exit code and its JSON. Every command follows these rules.
    to clean up.
 5. **A destructive operation** asks first or needs `--yes`, refuses without a terminal by naming `--yes`, and prints
    what it removed.
-6. **Machine output:** every list and show verb has `--json`; JSON on stdout carries no human line; colour obeys
+6. **Machine output:** every list and show verb has `--json`; JSON on stdout carries no human line; color obeys
    `NO_COLOR` and a non-terminal; human warnings go to stderr.
 7. **Help:** every flag has a sentence, its default and an example, and no internal ids (task numbers, ADR numbers,
    section signs).
@@ -102,12 +102,12 @@ message you add or change — success, repeat and each error class — then run
 7. If the change adds a config field, README's "Full reference" includes it.
 8. PR title follows the commit convention (`feat:`, `fix:`, `docs:`, `catalog:` …) — that is what cuts the next release tag.
 
-## Licence and the Developer Certificate of Origin
+## License and the Developer Certificate of Origin
 
-Opod core is Apache-2.0 (see [LICENSE](LICENSE)). There is no contributor licence agreement.
+Opod core is Apache-2.0 (see [LICENSE](LICENSE)). There is no contributor license agreement.
 Every commit must carry a [Developer Certificate of Origin](https://developercertificate.org/) sign-off —
 `git commit -s` adds the `Signed-off-by:` trailer — which states that you wrote the change or have the
-right to submit it under the project's licence. Unsigned commits are not merged.
+right to submit it under the project's license. Unsigned commits are not merged.
 
 ## Reporting bugs
 
@@ -124,7 +124,7 @@ Use **GitHub Discussions** for design questions, RFCs, and "is this a bug?". Use
 
 ## Further reading
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — design rationale, subsystem boundaries, and the rule that the CLI and the admin API are two callers of one function in `internal/control/`
+- [ARCHITECTURE.md](ARCHITECTURE.md) — design rationale, subsystem boundaries, and the rule that the CLI and the admin API are two callers of one function in the package that owns the operation
 - [README.md → Deliberately out of scope](README.md#deliberately-out-of-scope) — what this project has decided not to become, and why
 - [CHANGELOG.md](CHANGELOG.md) — the feature inventory by area, newest notes on top
 - `pkg/` — the `/admin/v1` and worker wire types, the Messages ↔ chat translator and the catalog (`pkg/catalog/README.md` for its schema). They are what the leader and the worker put on the wire, not a supported client API.

@@ -194,7 +194,7 @@ One known limit: SGLang v0.5.21 cannot run a **pipeline** (pp > 1) of a Llama-fa
 
 ### Install
 
-The simplest path is NVIDIA's container, with the host's `opod` binary mounted in. Opod does not publish a TensorRT-LLM image: NVIDIA's licence forbids distributing a modified copy, so you pull it from `nvcr.io` and accept NVIDIA's terms.
+The simplest path is NVIDIA's container, with the host's `opod` binary mounted in. Opod does not publish a TensorRT-LLM image: NVIDIA's license forbids distributing a modified copy, so you pull it from `nvcr.io` and accept NVIDIA's terms.
 
 ```bash
 docker run -d --name opod-trtllm --gpus all --ipc host --network host \

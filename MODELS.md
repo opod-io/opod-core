@@ -50,7 +50,7 @@ Scan the column that matches your hardware, then pick by use case. ⭐ = recomme
 | `gemma4-e4b`                   | 9.6 GB | 12 GB   |  ●   |      |           |   ●    |   ●   |    ●●    | Gemma \*    | Mobile/edge multimodal, larger E-tier  |
 | **Mid — 24-32 GB box**         |        |         |      |      |           |        |       |          |             |                                        |
 | `gpt-oss-20b` ⭐                | 14 GB  | 16 GB   |  ●   |  ●   |    ●●     |        |       |    ●     | Apache-2.0  | OpenAI open-weight, adjustable thinking |
-| `qwen3.6-27b` ⭐                | 17 GB  | 24 GB   |  ●●  |  ●●  |    ●      |        |       |    ●●    | Apache-2.0  | 77 % SWE-bench, top consumer pick      |
+| `qwen3.6-27b` ⭐                | 17 GB  | 24 GB   |  ●●  |  ●●  |    ●      |        |       |    ●●    | Apache-2.0  | 77% SWE-bench, top consumer pick      |
 | `gemma4-26b`                   | 18 GB  | 24 GB   |  ●   |      |           |   ●    |       |    ●●    | Gemma \*    | MoE 4B-active, multimodal              |
 | `qwen3-30b`                    | 19 GB  | 24 GB   |  ●●  |      |           |        |       |    ●●    | Apache-2.0  | MoE 3B-active, very fast               |
 | `qwen3-coder-30b`              | 19 GB  | 24 GB   |  ●   |  ●●  |           |        |       |    ●●    | Apache-2.0  | MoE 3.3B-active coder                  |
