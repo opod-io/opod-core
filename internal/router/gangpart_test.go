@@ -45,7 +45,7 @@ func TestAGangPartIsNotJudgedByAnEngineItNeverRuns(t *testing.T) {
 	}
 }
 
-// The same judgement through the router: the gang is routable although its
+// The same judgment through the router: the gang is routable although its
 // non-head part's engine has been silent for ever.
 func TestShardGroupRoutableIgnoresANonHeadPartsEngine(t *testing.T) {
 	st, err := store.OpenSQLite(":memory:")

@@ -392,7 +392,7 @@ func (h *Handler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
-		// A field the ENGINE cannot honour: the caller must see which one, and
+		// A field the ENGINE cannot honor: the caller must see which one, and
 		// a 400 is the honest status — nothing upstream failed (T10.8).
 		var unsup *engines.UnsupportedRequestError
 		if errors.As(err, &unsup) {

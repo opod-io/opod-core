@@ -540,7 +540,7 @@ func download(ctx context.Context, opt Options, repo, fileURL, target string, wa
 		// back and asks for the rest, and the digest is what proves they were
 		// good. With no digest nothing will ever resume from this file, so
 		// keeping it is litter the sweeper has to clear, and the old
-		// behaviour (leave nothing behind) is the right one.
+		// behavior (leave nothing behind) is the right one.
 		if wantSum == "" {
 			_ = os.Remove(tmp)
 			return fmt.Errorf("download %s: %w", fileURL, copyErr)

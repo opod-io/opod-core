@@ -116,7 +116,7 @@ func quantile(d []time.Duration, q float64) time.Duration {
 	return s[max(0, min(i, len(s)-1))]
 }
 
-// verdict is the gate's judgement of one arm against the direct one.
+// verdict is the gate's judgment of one arm against the direct one.
 type verdict struct {
 	Arm             string  `json:"arm"`
 	Concurrency     int     `json:"concurrency"`

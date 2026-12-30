@@ -11,7 +11,7 @@ import (
 
 // A gang part is started with the budget its PLAN gave it, not with a constant.
 //
-// This is the twin of TestSGLangGangHonoursThePartsVRAMBudget, and it exists
+// This is the twin of TestSGLangGangHonorsThePartsVRAMBudget, and it exists
 // because the fix that landed there on 2026-09-22 did not reach this start
 // path: vllmray.go carried its own copy of the command with a literal
 // `--gpu-memory-utilization 0.85` for four more days. Every unit test of the
@@ -21,7 +21,7 @@ import (
 // On a dedicated whole-card part 0.85 and the budget coincide and nothing shows.
 // On a PACKED card the part takes memory the ledger promised to another
 // endpoint, and the ledger is then wrong rather than merely optimistic.
-func TestVLLMRayGangHonoursThePartsVRAMBudget(t *testing.T) {
+func TestVLLMRayGangHonorsThePartsVRAMBudget(t *testing.T) {
 	got := vllmGangCommand(vllmGang{
 		Model: "org/model", ServedAs: "m", Host: "10.0.0.1", Port: 9100, TP: 1, PP: 2,
 	})

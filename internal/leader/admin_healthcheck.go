@@ -37,7 +37,7 @@ func (s *Server) healthcheck(w http.ResponseWriter, r *http.Request) {
 	// Translate the catalog id (e.g. "llama-3.2-1b") to the engine-native
 	// name (e.g. "llama3.2:1b" for Ollama). The /v1/* endpoints do the
 	// same thing via openaiH.ResolveModel — keep us on the same path so
-	// the healthcheck mirrors real client behaviour.
+	// the healthcheck mirrors real client behavior.
 	resolved, err := s.openaiH.ResolveModel(catalogID)
 	if err != nil {
 		writeJSON(w, http.StatusOK, healthcheckResult{

@@ -20,7 +20,7 @@
 // sig=<hex>", an HMAC-SHA256 keyed by the node's join token over the string
 // "v1\n<METHOD>\n<path without query>\n<ts>". The body is NOT signed — model
 // uploads stream gigabytes and are never buffered to be hashed. So the
-// signature does not depend on how a body is serialised: key order, and
+// signature does not depend on how a body is serialized: key order, and
 // whether a struct or a map produced it, change nothing a receiver verifies.
 // What a receiver does depend on is the key SET, omitted-versus-present, and
 // value types — which is what this package freezes and its golden files hold.

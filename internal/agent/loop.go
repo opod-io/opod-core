@@ -507,7 +507,7 @@ func engineNotRunning(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED)
 }
 
-// engineState summarises the supervisor's view of the engine process for the
+// engineState summarizes the supervisor's view of the engine process for the
 // heartbeat. nil = nothing of ours launched an engine here (a llama.cpp RPC
 // part, a worker whose engine is started by the platform), which is a
 // different thing from a healthy engine and is sent as nothing at all.

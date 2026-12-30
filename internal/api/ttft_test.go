@@ -21,7 +21,7 @@ func TestObserveTTFTIgnoresNonStreamedAnswers(t *testing.T) {
 	metrics.ObserveTTFT("m", 0)
 	metrics.ObserveTTFT("m", -5*time.Millisecond)
 	// Nothing to assert beyond not panicking and not recording: the guard is
-	// the behaviour, and the histogram is package-private on purpose.
+	// the behavior, and the histogram is package-private on purpose.
 }
 
 func TestStreamedAnswerRecordsTheFirstDeltaNotTheRoleChunk(t *testing.T) {

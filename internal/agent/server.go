@@ -478,7 +478,7 @@ type workerChatRequest struct {
 	TopP        *float32 `json:"top_p,omitempty"`
 	MaxTokens   *int     `json:"max_tokens,omitempty"`
 	Stop        []string `json:"stop,omitempty"`
-	// The leader re-serialises a chat through the OpenAI body builder
+	// The leader re-serializes a chat through the OpenAI body builder
 	// before it reaches this worker, so anything the builder sends and
 	// this struct does not name is dropped HERE — one hop short of the
 	// engine, invisibly. response_format is carried for that reason
@@ -560,7 +560,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	stream, err := s.Engine.Chat(r.Context(), engReq)
 	if err != nil {
-		// A field this engine cannot honour is the CALLER's problem, not a
+		// A field this engine cannot honor is the CALLER's problem, not a
 		// bad gateway: answer 400 in the OpenAI shape so the leader relays it
 		// verbatim (api.upstreamPassthrough) and the caller reads the field
 		// name rather than "502 engine" (T10.8).
@@ -1000,7 +1000,7 @@ func (s *Server) launchVLLM(model, servedName string) error {
 // ledger instead of each grabbing 85% of it. The device size is the
 // manager's OPOD_CARD_MIB, else nvidia-smi's; with neither the default stands
 // (MemFractionShell).
-// Plan flags (OPOD_ENGINE_FLAGS) may pin TP / utilisation and add the
+// Plan flags (OPOD_ENGINE_FLAGS) may pin TP / utilization and add the
 // capacity knobs the control plane exposes (max_model_len, kv dtype, …).
 //
 // --revision: a worker that pins a model version and has no prefetched

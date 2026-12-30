@@ -75,7 +75,7 @@ const spiffeNodePath = "/opod/node/"
 // let in, the other is one that was and has been turned off.
 var ErrCertRevoked = errors.New("certificate revoked")
 
-// ParseMTLSMode normalises what a snapshot said. Anything unrecognised is OFF,
+// ParseMTLSMode normalizes what a snapshot said. Anything unrecognized is OFF,
 // never require: a typo in a policy file must not lock a fleet out of its own
 // leaders, and the doctor row says which mode is in force.
 func ParseMTLSMode(s string) string {
@@ -145,7 +145,7 @@ func NormaliseSerial(s string) string {
 // NodeIdentity is what a leader learns about the process that called it.
 type NodeIdentity struct {
 	NodeID string // from the certificate's SPIFFE SAN
-	Serial string // normalised, for the revoked list and the audit row
+	Serial string // normalized, for the revoked list and the audit row
 	// Present is false when the call carried no verified client certificate at
 	// all, which in "allow" means fall back to the token.
 	Present bool
@@ -159,7 +159,7 @@ type NodeIdentity struct {
 // the offered leaf is the difference between "the CA vouched for this" and "the
 // client sent this", and that distinction is exactly what the mode is about.
 //
-// revoked is the snapshot's list; the serials are normalised by the caller.
+// revoked is the snapshot's list; the serials are normalized by the caller.
 func VerifiedNodeIdentity(r *http.Request, revoked map[string]bool) (NodeIdentity, error) {
 	if r == nil || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
 		return NodeIdentity{}, nil
@@ -176,7 +176,7 @@ func VerifiedNodeIdentity(r *http.Request, revoked map[string]bool) (NodeIdentit
 	return ni, nil
 }
 
-// RevokedSet turns a snapshot's list into the map the check uses, normalising
+// RevokedSet turns a snapshot's list into the map the check uses, normalizing
 // every entry so an operator's spelling does not decide whether a revocation
 // takes effect.
 func RevokedSet(serials []string) map[string]bool {

@@ -98,7 +98,7 @@ func (d *Driver) Unload(context.Context, string) error { return engines.ErrUnloa
 
 var _ engines.Engine = (*Driver)(nil)
 
-// Load scrapes /prometheus/metrics: KV-cache utilisation (a 0–1 fraction),
+// Load scrapes /prometheus/metrics: KV-cache utilization (a 0–1 fraction),
 // requests waiting, generated tokens/s between samples and the KV block reuse
 // rate. Names moved between releases, so each signal reads the first alias.
 func (d *Driver) Load(ctx context.Context) (engines.EngineLoad, error) {

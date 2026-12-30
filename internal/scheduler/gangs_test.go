@@ -33,7 +33,7 @@ func TestGangProcessMatchingIsExact(t *testing.T) {
 	g1 := gangShardID(model, "g1", "rpc-0")
 
 	if !agent.IsGangProcess(g0, model, "g0") {
-		t.Error("a gang must recognise its own part")
+		t.Error("a gang must recognize its own part")
 	}
 	if agent.IsGangProcess(g1, model, "g0") {
 		t.Error("g0's sweep must not match g1's part — that stops a serving gang")

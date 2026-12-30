@@ -155,7 +155,7 @@ esac
 # OPOD_ENGINE_START lets such an image say how to start its engine; opod then
 # just connects to it, which is exactly what the vLLM driver documents ("assumes
 # the user runs vLLM; it does not start/stop the process"). Left unset,
-# behaviour is unchanged and the agent launches the engine on model load.
+# behavior is unchanged and the agent launches the engine on model load.
 if [ -n "${OPOD_ENGINE_START:-}" ]; then
   log "engine: starting vendor launcher: $OPOD_ENGINE_START"
   sh -c "$OPOD_ENGINE_START" >&2 &

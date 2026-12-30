@@ -251,7 +251,7 @@ func NewServer(cfg *config.Config, st store.Store, eng engines.Engine, cat []mod
 	// the pool's total, the picker lands each admitted request on a free slot.
 	routed.SetSlotSource(s.routerSlots)
 	// A worker slower than its siblings (router/slow.go) is recorded on the
-	// event stream; the policy's routing.slowFactor switches the judgement on.
+	// event stream; the policy's routing.slowFactor switches the judgment on.
 	routed.SetSlowHook(s.recordSlow)
 	// The blocks each worker's engine holds (prefixindex.go): wired always,
 	// scored only when the policy gives the weight.
@@ -727,7 +727,7 @@ func realRemoteAddr(r *http.Request) string {
 // the TCP peer stashed one middleware earlier, and that is the invariant to
 // keep when either side of this file changes.
 //
-// Honouring the header only when the peer is a trusted proxy is the stronger
+// Honoring the header only when the peer is a trusted proxy is the stronger
 // answer and needs a configured CIDR list, which is an addition to core's
 // environment contract and therefore not made here.
 func forwardedClientIP(next http.Handler) http.Handler {

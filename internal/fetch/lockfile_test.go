@@ -31,7 +31,7 @@ func TestLockHolderGoneOnlyWhenItsFlockIsFree(t *testing.T) {
 	}
 	lf.die()
 	if !lockHolderGone(lock) {
-		t.Fatal("a dead holder's lock was not recognised as abandoned")
+		t.Fatal("a dead holder's lock was not recognized as abandoned")
 	}
 }
 

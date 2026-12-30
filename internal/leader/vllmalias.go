@@ -15,7 +15,7 @@ package leader
 //	  LoRASpec:            "vllm:lora_requests_info"   (optional; skipped silently when absent)
 //	  CacheInfoSpec:       "vllm:cache_config_info"    (block size, for prefix scoring)
 //
-// The KV figure is a FRACTION 0–1 despite its name: the KV-utilisation scorer
+// The KV figure is a FRACTION 0–1 despite its name: the KV-utilization scorer
 // scores an endpoint 1 − KVCacheUsagePercent
 // (pkg/epp/framework/plugins/scheduling/scorer/kvcacheutilization/kvcache_utilization.go).
 //

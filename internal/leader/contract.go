@@ -82,7 +82,7 @@ var LeaderContract = []ContractRoute{
 var EnvContract = config.Vars()
 
 // contractFeatures names the mechanisms a manager may probe for instead of
-// sniffing behaviour. Only ever add keys; a key present means the mechanism
+// sniffing behavior. Only ever add keys; a key present means the mechanism
 // is shipped in this binary.
 func contractFeatures() map[string]bool {
 	return map[string]bool{
@@ -176,7 +176,7 @@ func contractFeatures() map[string]bool {
 		"anthropic_messages": true,
 		// An image (`image_url` content parts, or an Anthropic base64 image
 		// block) reaches the engine: the leader re-sends content parts to its
-		// worker and the shared serialiser sends them on. A catalog model
+		// worker and the shared serializer sends them on. A catalog model
 		// without `vision` is refused 400 naming `image_url`, and so is an
 		// engine not proven to take images — SGLang, llama.cpp, MLX — rather
 		// than answering about the text alone (T16.2).
@@ -302,7 +302,7 @@ func contractFeatures() map[string]bool {
 		// A request names its conversation (X-Opod-Session, else the OpenAI
 		// `user` field) and the pin is the conversation's, not the key's;
 		// routing.session.signedRoute answers X-Opod-Session-Route, a signed
-		// token any door of the endpoint honours when it is echoed;
+		// token any door of the endpoint honors when it is echoed;
 		// routing.session.turnPriority ranks a flow's waiters by their
 		// session's turns, capped (ADR-109, PLAN T28.3). A pin never lands a
 		// request on a saturated worker or one with no free slot.

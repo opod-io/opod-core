@@ -22,7 +22,7 @@ package leader
 // a snapshot-managed key that disappears from the file is revoked. Keys the
 // operator minted locally (`opod token create`) are never touched.
 //
-// No file → no-op: standalone `opod up` keeps its config/CLI behaviour.
+// No file → no-op: standalone `opod up` keeps its config/CLI behavior.
 
 import (
 	"context"

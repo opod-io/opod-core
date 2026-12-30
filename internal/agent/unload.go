@@ -252,7 +252,7 @@ func writeUnload(w http.ResponseWriter, code int, body unloadModelResponse) {
 
 // ShardProcessPrefix is the id prefix of every helper process a leader starts
 // on a worker for a sharded placement of the model ("s-<id>-rpc-0",
-// "s-<id>-coord", …). The leader builds the ids and the worker recognises
+// "s-<id>-coord", …). The leader builds the ids and the worker recognizes
 // them, so the rule lives in one place.
 //
 // It matches EVERY gang of the model. A caller that means one gang wants

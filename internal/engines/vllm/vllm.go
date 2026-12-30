@@ -184,7 +184,7 @@ func readTier(m map[string]float64, ld *engines.EngineLoad) {
 // readTransfer fills the prefill/decode KV transfer figures (PLAN T28.13)
 // from the same scrape, each only when vLLM publishes it. On the pinned
 // release (v0.33.0) the NIXL connector declares nixl_bytes_transferred and
-// nixl_xfer_time_seconds as histograms labelled by model and engine — no
+// nixl_xfer_time_seconds as histograms labeled by model and engine — no
 // peer — on the side that posts the transfer
 // (kv_connector/v1/nixl/stats.py), and a KV consumer declares
 // num_requests_kv_fetch_by_stage (v1/metrics/loggers.py). A worker with no

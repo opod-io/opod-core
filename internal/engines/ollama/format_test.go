@@ -7,7 +7,7 @@ import (
 
 // Ollama's field is `format`, not `response_format`, and its schema sits one
 // level higher than OpenAI's. The translation is the whole reason this driver
-// does not share the OpenAI serialiser here (T10.14).
+// does not share the OpenAI serializer here (T10.14).
 func TestOllamaFormat(t *testing.T) {
 	cases := []struct {
 		name string

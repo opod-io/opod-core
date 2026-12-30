@@ -40,20 +40,20 @@ func TestAPinNeverBeatsLoad(t *testing.T) {
 	if got := r.stickyPick(ctx, "m"); got != "w1" {
 		t.Fatalf("routed node: %q", got)
 	}
-	if !r.pinHonoured("w1") {
+	if !r.pinHonored("w1") {
 		t.Fatal("an idle worker with no sample is a fine pin")
 	}
 	r.SetLoadAware(1, 90, false)
 	r.SetLoadSource(func(string) (LoadSignal, bool) { return LoadSignal{KVUsedPct: 95}, true })
-	if r.pinHonoured("w1") {
-		t.Fatal("a pin was honoured on a worker at 95 % KV (saturation 90)")
+	if r.pinHonored("w1") {
+		t.Fatal("a pin was honored on a worker at 95 % KV (saturation 90)")
 	}
 	r.SetLoadSource(func(string) (LoadSignal, bool) { return LoadSignal{KVUsedPct: 10}, true })
 	r.SetSlotSource(func(string) (int, bool) { return 1, true })
 	r.mu.Lock()
 	r.inflight["w1"] = 1
 	r.mu.Unlock()
-	if r.pinHonoured("w1") {
-		t.Fatal("a pin was honoured on a worker with no free slot")
+	if r.pinHonored("w1") {
+		t.Fatal("a pin was honored on a worker with no free slot")
 	}
 }

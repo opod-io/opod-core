@@ -73,8 +73,8 @@ type Image struct {
 	Families []string `yaml:"families,omitempty" json:"families,omitempty"`
 	Requires []string `yaml:"requires,omitempty" json:"requires,omitempty"`
 	// Upstream marks an image run exactly as its vendor publishes it, from
-	// Base, and never rebuilt or pushed here — because its licence forbids a
-	// derived copy (NVIDIA's container licence, T19.15). It has no Dockerfile;
+	// Base, and never rebuilt or pushed here — because its license forbids a
+	// derived copy (NVIDIA's container license, T19.15). It has no Dockerfile;
 	// the manager copies the opod binary and entrypoint into it at start from
 	// the leader image, and the owner accepts the vendor's terms by pulling it.
 	Upstream bool     `yaml:"upstream,omitempty" json:"upstream,omitempty"`

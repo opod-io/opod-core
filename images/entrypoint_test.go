@@ -96,7 +96,7 @@ func TestAGatewaysModelsDirectoryIsOneItCanMake(t *testing.T) {
 // (bash 4.3+), as every image ships. Under macOS's /bin/bash 3.2 the wait
 // block's `wait -n` is an invalid option that returns at once, so the exit code
 // raced the SIGTERM trap (6 of 100 runs under load ended 1), and 3.2 itself
-// crashed in its signal handling once — neither is the entrypoint's behaviour.
+// crashed in its signal handling once — neither is the entrypoint's behavior.
 func stopBash(t *testing.T) string {
 	t.Helper()
 	bash, err := exec.LookPath("bash")

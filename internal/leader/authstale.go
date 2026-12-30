@@ -8,9 +8,9 @@ package leader
 // can append a tombstone. What an outage does do is let the snapshot grow old.
 // Whether an old snapshot should still admit keys is a trade between
 // availability and revocation that only the endpoint's owner can make, so it
-// is a setting with no default judgement: policy auth.maxSnapshotAgeSec.
+// is a setting with no default judgment: policy auth.maxSnapshotAgeSec.
 //
-//   - 0, or a snapshot with no issuedAt: fail-static — exactly the behaviour
+//   - 0, or a snapshot with no issuedAt: fail-static — exactly the behavior
 //     before the field existed. Serving continues on whatever snapshot is held.
 //   - > 0 and issuedAt older than that: the gateway refuses keyed traffic with
 //     a reason a person can read, until a fresher snapshot lands.

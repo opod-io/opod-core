@@ -81,11 +81,11 @@ func (r *Router) pinKey(ctx context.Context, model string) (string, time.Duratio
 	return "", 0
 }
 
-// pinHonoured reports whether a pin may put this request on node: never on a
+// pinHonored reports whether a pin may put this request on node: never on a
 // worker whose slots are all in flight, nor one at or above the KV saturation
 // line — a pin never beats load (ADR-109 §4). The request then routes by rank,
 // and the pin moves to where it lands.
-func (r *Router) pinHonoured(node string) bool {
+func (r *Router) pinHonored(node string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	saturated, _ := r.loadRank(node)

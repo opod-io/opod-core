@@ -29,7 +29,7 @@ type Version struct {
 }
 
 // Capabilities is GET /admin/v1/capabilities: the frozen route list plus the
-// feature flags a manager may probe instead of sniffing behaviour.
+// feature flags a manager may probe instead of sniffing behavior.
 type Capabilities struct {
 	Contract string          `json:"contract"`
 	Routes   []Route         `json:"routes"`
@@ -385,10 +385,10 @@ type PolicySnapshot struct {
 	// Auth bounds how the leader treats its own auth snapshot (ADR-085).
 	Auth PolicyAuth `json:"auth,omitzero"`
 	// Admission says what a saturated endpoint does with the next request
-	// (ADR-082). The zero value is the old behaviour: shed at once.
+	// (ADR-082). The zero value is the old behavior: shed at once.
 	Admission PolicyAdmission `json:"admission,omitzero"`
 	// Wake bounds the leader's own request wake (feature "request_wake").
-	// The zero value is the old behaviour: any sleeping worker may be resumed.
+	// The zero value is the old behavior: any sleeping worker may be resumed.
 	Wake PolicyWake `json:"wake,omitzero"`
 }
 
@@ -408,7 +408,7 @@ type PolicyWake struct {
 }
 
 // PolicyAuth is the endpoint owner's choice between availability and
-// revocation under a manager outage (ADR-085 §4). No setting, no judgement.
+// revocation under a manager outage (ADR-085 §4). No setting, no judgment.
 type PolicyAuth struct {
 	// MaxSnapshotAgeSec, when > 0, makes the leader refuse keyed traffic once
 	// its auth snapshot's IssuedAt is older than this many seconds, with a
@@ -678,7 +678,7 @@ type PolicyRouting struct {
 	// weight before it chooses a worker inside it. Empty = no split, which is
 	// every endpoint that is not mid-canary.
 	//
-	// A weight is a share, not a percentage: the leader normalises whatever it
+	// A weight is a share, not a percentage: the leader normalizes whatever it
 	// is given, so [{1, 9}, {2, 1}] is 10 % on revision 2 and so is
 	// [{1, 90}, {2, 10}]. A group with no live worker is skipped and its share
 	// goes to the others — a canary whose only pod is restarting must not

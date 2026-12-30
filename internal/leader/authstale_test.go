@@ -118,7 +118,7 @@ func TestAuthTombstoneRefusesAndSurvives(t *testing.T) {
 // TestAuthSnapshotStaleBound: with policy auth.maxSnapshotAgeSec set, a
 // snapshot older than the bound refuses keyed traffic with 503 and a reason
 // naming the stale snapshot; a fresh one serves; no bound, or no issuedAt,
-// is exactly the behaviour before the field existed.
+// is exactly the behavior before the field existed.
 func TestAuthSnapshotStaleBound(t *testing.T) {
 	ctx := context.Background()
 	srv, _, call := keyedLeader(t)
@@ -127,7 +127,7 @@ func TestAuthSnapshotStaleBound(t *testing.T) {
 	old := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
 	fresh := time.Now().UTC().Format(time.RFC3339)
 
-	// Unset bound: an hour-old snapshot serves (fail-static, today's behaviour).
+	// Unset bound: an hour-old snapshot serves (fail-static, today's behavior).
 	if err := srv.applyAuthSnapshot(ctx, &AuthSnapshot{Revision: "r1", RequireKeys: true, Keys: keys, IssuedAt: old}); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestAuthSnapshotStaleBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c, _ := call(plain); c != http.StatusOK {
-		t.Fatalf("no issuedAt: today's behaviour: %d", c)
+		t.Fatalf("no issuedAt: today's behavior: %d", c)
 	}
 	if st := srv.authSnapshotState(time.Now()); st == nil || st.AgeSec != nil || st.Stale {
 		t.Fatalf("unknown age is reported as unknown: %+v", st)

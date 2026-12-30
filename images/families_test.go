@@ -8,9 +8,9 @@ import (
 )
 
 // The four-place drift rule, extended to the family axis (T8.1): a family
-// declared in images.yaml must be a token the readers recognise, and build.sh
+// declared in images.yaml must be a token the readers recognize, and build.sh
 // must actually stamp it on the image — a declared family nobody labels refuses
-// nothing, and a labelled family nobody declares cannot be reviewed.
+// nothing, and a labeled family nobody declares cannot be reviewed.
 func TestEveryDeclaredFamilyIsAToken(t *testing.T) {
 	m, err := Load()
 	if err != nil {

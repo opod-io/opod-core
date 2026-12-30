@@ -50,7 +50,7 @@ REG=${REG:-ghcr.io/opod-io}
 SOURCE_URL=${SOURCE_URL:-https://github.com/opod-io/opod-core}
 # vLLM publishes its own image per silicon: vllm/vllm-openai (CUDA),
 # vllm/vllm-openai-rocm and vllm/vllm-openai-xpu, at one release. AMD's rocm/vllm
-# and the ROCm/vllm fork are retired in their favour (vLLM's docs mark
+# and the ROCm/vllm fork are retired in their favor (vLLM's docs mark
 # rocm/vllm deprecated). The ROCm image is ONE build for Instinct and Radeon:
 # gfx90a, gfx942, gfx950, gfx1100/1101, gfx1150/1151, gfx1200/1201 (its
 # PYTORCH_ROCM_ARCH) — no RDNA2. It carries nixl_rocm, which vLLM's NIXL

@@ -275,7 +275,7 @@ func TestHardwareJSONIsByteExact(t *testing.T) {
 }
 
 // What today's writers omit stays omitted, and what they always send stays
-// present — a zero that starts travelling is a wire change too.
+// present — a zero that starts traveling is a wire change too.
 func TestOmittedVersusZero(t *testing.T) {
 	has := func(v any, key string) bool {
 		raw, err := json.Marshal(v)

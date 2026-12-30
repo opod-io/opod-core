@@ -262,7 +262,7 @@ func (p Parallelism) resolve(ranks int) (Parallelism, error) {
 	return Parallelism{TP: tp, PP: pp, DevicesPerRank: k}, nil
 }
 
-// CheckShardShape is every judgement of a gang's SHAPE — the backend, its
+// CheckShardShape is every judgment of a gang's SHAPE — the backend, its
 // parallelism and where its weights come from — that needs no worker and no
 // network. CreateSharded runs it before anything is torn down, so a refused
 // shape leaves the model's serving gangs exactly as they were; `opod shard

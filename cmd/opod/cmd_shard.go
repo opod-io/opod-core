@@ -355,7 +355,7 @@ func shardCreate(model, gang string, n int, nodes []string, tp, pp int, dryRun b
 
 // shardDryRun is the leader's own shape check (scheduler.CheckShardShape)
 // run here against this host's catalog, with nothing sent. A real create
-// leaves the judgement to the leader, whose catalog is the one that counts
+// leaves the judgment to the leader, whose catalog is the one that counts
 // (it may be another host's, or carry entries this one does not).
 func shardDryRun(cat []models.Entry, model, gang string, n int, nodes []string, tp, pp int) {
 	entry := models.FindByID(cat, model)

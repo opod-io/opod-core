@@ -205,7 +205,7 @@ func SetModelLoaded(model, node string, loaded bool) {
 	modelLoaded.WithLabelValues(model, node).Set(v)
 }
 
-// ForgetNode drops every series labelled with a node the leader no longer
+// ForgetNode drops every series labeled with a node the leader no longer
 // knows (T25.10): each replaced worker otherwise left its node_up,
 // model_loaded and router_inflight series behind for the process's life.
 func ForgetNode(node string) {

@@ -254,7 +254,7 @@ func handoffObserved(t *testing.T, prefill, decode string) (uint64, bool) {
 	return 0, false
 }
 
-// PLAN T28.13: a streamed split is timed on its pair, labelled by the two
+// PLAN T28.13: a streamed split is timed on its pair, labeled by the two
 // workers' node ids. A request that did not split, or whose decode step failed
 // with the KV and was served whole, is not timed — its figure would not be a
 // handoff's, so it is absent rather than a made-up one. Forgetting a worker

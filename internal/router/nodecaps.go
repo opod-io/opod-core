@@ -20,7 +20,7 @@ type nodeCaps struct {
 	// sibling's blocks as a peer hit for it.
 	kvPeer bool
 	// engine: the engine the worker serves through (Capabilities.Engine,
-	// feature worker_engine) — what the leader's client for it is labelled
+	// feature worker_engine) — what the leader's client for it is labeled
 	// in errors. "" for a worker that predates the field.
 	engine string
 }

@@ -144,7 +144,7 @@ var pidNumber = regexp.MustCompile(`pid [0-9]+`)
 
 var transcripts = []transcriptCase{
 	{name: "unknown-command", args: []string{"nodes"}},
-	// A warning goes to stderr, with no colour in a pipe (rule 6).
+	// A warning goes to stderr, with no color in a pipe (rule 6).
 	{name: "status-no-leader", args: []string{"status"}},
 	// T24.76 — `opod up` says ready only once the port is its own.
 	{name: "up-port-taken", args: []string{"up", "--no-wizard", "--auto-pull=false"}, stub: answer(http.StatusNotFound, ``)},
@@ -564,7 +564,7 @@ func runTranscript(t *testing.T, c transcriptCase) string {
 }
 
 // cleanEnv is the parent's environment without what would point the command
-// somewhere else than the case says (a real leader, a real key, colour).
+// somewhere else than the case says (a real leader, a real key, color).
 func cleanEnv() []string {
 	var out []string
 	for _, kv := range os.Environ() {

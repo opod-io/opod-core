@@ -148,7 +148,7 @@ func readFile(t *testing.T, p string) string {
 	return string(b)
 }
 
-// A stop that cuts an answer's body short is labelled like one that cuts the
+// A stop that cuts an answer's body short is labeled like one that cuts the
 // request: by what the stop was, not as a transport failure.
 func TestAStopWhileReadingTheAnswerIsNamed(t *testing.T) {
 	for _, cancelled := range []bool{true, false} {

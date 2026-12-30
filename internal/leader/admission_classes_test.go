@@ -137,7 +137,7 @@ func TestEffectiveClassOnlyLowers(t *testing.T) {
 		{"", "", classStandard},
 		{"bogus", "", classStandard},
 		{"critical", "", classCritical},
-		{"critical", "sheddable", classSheddable}, // lowered: honoured
+		{"critical", "sheddable", classSheddable}, // lowered: honored
 		{"critical", "Standard ", classStandard},  // case and space do not matter
 		{"standard", "critical", classStandard},   // raised: ignored
 		{"sheddable", "critical", classSheddable}, // raised: ignored

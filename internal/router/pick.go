@@ -239,7 +239,7 @@ func (r *Router) takingRequests(model string, holders []store.Holder) []worker {
 // the same shape as picking among workers, and for the same reason: the least
 // loaded one should get the request.
 //
-// Every judgement here is made per gang and never over the union of a model's
+// Every judgment here is made per gang and never over the union of a model's
 // parts. Over the union, one gang losing a part looked like the model losing a
 // part and took healthy siblings out with it, and one gang's ready coordinator
 // made a broken sibling look routable.
@@ -380,7 +380,7 @@ func (r *Router) gangHead(ctx context.Context, parts []store.Shard) (store.Shard
 
 // shardGroupRoutable reports whether every part of a gang sits on a worker
 // that takes new work (store.Node.TakesNewWork: not drained, heartbeating
-// within heartbeatMaxAge — 0 disables the age half, the legacy behaviour). A
+// within heartbeatMaxAge — 0 disables the age half, the legacy behavior). A
 // gang is one serving unit, so draining or losing the node of any part takes
 // the whole gang out of rotation. Parts hosted by the leader itself ("local"
 // / empty node id) always pass.
@@ -524,7 +524,7 @@ func (r *Router) modelOnNode(ctx context.Context, nodeID, modelID string) (bool,
 
 // getOrCreateRemote returns a cached remote engine (vLLM driver pointing at the
 // worker's address) or builds + caches one. engine is what the worker
-// registered it serves through; the client is labelled with it, so an error a
+// registered it serves through; the client is labeled with it, so an error a
 // caller reads names the engine behind the worker — "worker" when the worker
 // did not say — never the driver the leader happens to speak to it with.
 //

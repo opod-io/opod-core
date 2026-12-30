@@ -26,7 +26,7 @@ var (
 	ErrUnknownNode = errors.New("unknown node — register first")
 	// ErrLeaderNotDrainable: the leader's own "local" row. The router serves
 	// from the local engine before it looks at any worker, so a drain there
-	// would be a state nothing honours.
+	// would be a state nothing honors.
 	ErrLeaderNotDrainable = errors.New("the leader's own node cannot be drained — unload its models or stop the leader instead")
 )
 

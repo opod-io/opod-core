@@ -28,7 +28,7 @@ func ansi(code, s string) string {
 	return "\033[" + code + "m" + s + "\033[0m"
 }
 
-// ansiFor is ansi for a given stream: colour only when that stream is a
+// ansiFor is ansi for a given stream: color only when that stream is a
 // terminal and NO_COLOR / OPOD_NO_COLOR are unset. The stdout rule above is
 // right for stdout and wrong for stderr, which is often a terminal while
 // stdout is a pipe (and the other way round).

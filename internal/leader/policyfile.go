@@ -28,7 +28,7 @@ package leader
 //   - routing.cacheIsolation: whose requests may share an engine's prefix
 //     cache — team, key or none (PLAN T26.8; cachesalt.go).
 //
-// No file → no-op: standalone `opod up` keeps its config behaviour. A bad
+// No file → no-op: standalone `opod up` keeps its config behavior. A bad
 // file keeps the last good policy (never a half-applied one).
 
 import (

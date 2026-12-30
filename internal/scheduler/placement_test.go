@@ -151,7 +151,7 @@ func TestCoordinatorGoesOnTheBiggestCardNotTheBiggestHost(t *testing.T) {
 	// An explicit head still wins over any of it (feature shard_head).
 	o.CoordinatorNode = "small-card"
 	if got := o.pickCoordinatorHost(ctx, []store.Node{small, big}, Parallelism{}); got.nodeID != "small-card" {
-		t.Errorf("a named head must be honoured, got %q", got.nodeID)
+		t.Errorf("a named head must be honored, got %q", got.nodeID)
 	}
 	// And a create's OWN head wins over the leader-wide one, and is not
 	// remembered: the next create with no head reads the leader-wide default

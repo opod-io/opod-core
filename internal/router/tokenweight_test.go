@@ -255,7 +255,7 @@ func TestEveryDispatchPathReleasesItsTokens(t *testing.T) {
 		store.Node{ID: "w1", State: store.NodeStateReady},
 		store.Node{ID: "w2", State: store.NodeStateReady})
 	r.SetTokenWeight(1, nil)
-	behaviours := []func(ctx context.Context) (<-chan engines.StreamEvent, error){
+	behaviors := []func(ctx context.Context) (<-chan engines.StreamEvent, error){
 		func(context.Context) (<-chan engines.StreamEvent, error) { // fails before answering
 			return nil, errors.New("dial: refused")
 		},
@@ -286,16 +286,16 @@ func TestEveryDispatchPathReleasesItsTokens(t *testing.T) {
 	}
 	rng := rand.New(rand.NewSource(3))
 	var mu sync.Mutex
-	pick := func() int { mu.Lock(); defer mu.Unlock(); return rng.Intn(len(behaviours)) }
+	pick := func() int { mu.Lock(); defer mu.Unlock(); return rng.Intn(len(behaviors)) }
 	for _, id := range []string{"w0", "w1", "w2"} {
 		r.remotes[id] = &scriptEngine{chat: func(ctx context.Context, _ engines.ChatRequest) (<-chan engines.StreamEvent, error) {
-			return behaviours[pick()](ctx)
+			return behaviors[pick()](ctx)
 		}}
 	}
 	// Every worker failing sends a request to the leader's own engine, which
 	// must take concurrent calls too.
 	r.local = &scriptEngine{chat: func(ctx context.Context, _ engines.ChatRequest) (<-chan engines.StreamEvent, error) {
-		return behaviours[len(behaviours)-1](ctx)
+		return behaviors[len(behaviors)-1](ctx)
 	}}
 	var wg sync.WaitGroup
 	for i := 0; i < 300; i++ {
