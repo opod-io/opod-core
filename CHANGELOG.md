@@ -329,8 +329,7 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
   known-answer prompts right; a re-run on 2026-12-04 with a newer build of the image served both shapes again. No
   Xe2 card (upstream's target) has served yet; SGLang's pipeline parallel is not run on Intel. `opod image recommend`
   now offers this image for a model that SGLang splits.
-- **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (the
-  control plane writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
+- **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (a manager writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
   key vLLM v0.33's Transformers reads, and `max_position_embeddings` at the scaled window — for yarn vLLM takes it as
   already scaled), SGLang `--json-model-override-args` (both `rope_scaling` and `rope_parameters`, and the same window),
   llama.cpp `--rope-scaling yarn --rope-scale F --yarn-orig-ctx N`. An `extra` with the engine's own flag wins.
@@ -374,7 +373,7 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
   `--reasoning-format none`). An `extra` that names a parser wins.
 - **`prefill_chunk_tokens`, the prefill budget per step, as one engine flag (T33.4).** vLLM
   `--max-num-batched-tokens` and SGLang `--chunked-prefill-size` (256–65536), llama.cpp's micro-batch `-ub`
-  (256–512 — the control plane sizes llama.cpp's attention mask at the default 512). Larger favors throughput and a
+  (256–512 — a manager may size llama.cpp's attention mask at the default 512). Larger favors throughput and a
   long prompt's time to first token; smaller protects the token rate of the streams already running. An `extra` that
   carries the engine's own flag wins.
 - **A request's class reaches the engine's scheduler (T33.3; feature `engine_priority`).** Classes ordered requests
@@ -513,8 +512,7 @@ that refused requests without them, and the pruner with two hosts writing one NF
 - **Leaders send their traces and logs to a collector that wants a token or sits behind a path (T21.18).**
   `OPOD_OTLP_HEADERS` (`k=v,k=v`, e.g. `Authorization=Bearer <token>`; feature `otlp_headers`) is sent on every trace
   and log export, and `OPOD_OTLP_ENDPOINT` / `OPOD_OTLP_LOGS_ENDPOINT` keep their URL path as a prefix: `/v1/traces`
-  and `/v1/logs` are added after it unless it already ends in them (`…/otel` → `…/otel/v1/logs`) — the control plane's
-  own rule. Before, the leader sent no header and dropped the path, so a collector that needed either got nothing from
+  and `/v1/logs` are added after it unless it already ends in them (`…/otel` → `…/otel/v1/logs`). Before, the leader sent no header and dropped the path, so a collector that needed either got nothing from
   leaders. A header value that is not `k=v`, or an
   endpoint that is not a usable URL, turns that export off with a warning and never stops the leader; the startup line
   names the headers, never their values.
@@ -682,13 +680,13 @@ engines (2.9–3.5× tokens/s at 1 stream on a copy-heavy load).
 
 ## v0.4.4 — 2026-11-08
 
-What the control plane needs to show how routing decides: `/loadz` states the sample each worker is ranked on and what
+What a manager needs to show how routing decides: `/loadz` states the sample each worker is ranked on and what
 conversations' pins did, typed in `pkg/adminapi`. Also a usage-count fix and a removed dead knob.
 
 - **`/loadz` lists the sample the picker ranks each worker on (T28.1, feature `load_pull`).** The `load_samples` map
   `/gatewayz` already carried — per worker its `source` (`pull` or `heartbeat`), `age_ms` and whether it is still
   `ranked` — is now on `/loadz` too, so a probe or an operator reads it on the leader and on every door. Omitted before
-  any pull answers. It is typed in `pkg/adminapi` (`Load.LoadSamples`, `LoadSample`), so the control plane reads it;
+  any pull answers. It is typed in `pkg/adminapi` (`Load.LoadSamples`, `LoadSample`), so a manager reads it;
   a heartbeat source is `ranked` only while its sample is inside the 30 s rule.
 
 - **`/loadz` counts the requests that name a conversation and what their pins did (T28.3, feature
@@ -703,8 +701,7 @@ conversations' pins did, typed in `pkg/adminapi`. Also a usage-count fix and a r
 
 - **A usage record the queue dropped while its batch was in flight is no longer counted as lost (T32.63).** Under
   load the queue's cap could drop the oldest records while an export batch held copies of them; the batch then landed,
-  and the records were both delivered and counted in `opod_usage_dropped_total`, so the control plane's `missing`
-  figure was too high by the batch. Such a drop is now counted only if its batch fails.
+  and the records were both delivered and counted in `opod_usage_dropped_total`, so a manager that compares the two read too many lost rows. Such a drop is now counted only if its batch fails.
 
 ## v0.4.3 — 2026-11-07
 
@@ -1798,13 +1795,6 @@ checking prompts is the gateway's job in front of it.
 
 ## 2026-09-29 — a door trusts its leader, a budget is what the card loses, gangs take turns
 
-- **One gang's stuck create no longer strands its sibling.** The guard against two creates of one model tearing each
-  other's parts down was keyed by the model alone; a gang whose coordinator never came up held its create for the
-  whole formation budget and the healthy sibling, whose parts had been re-created meanwhile, was refused its own
-  create for as long. A named create replaces only its own gang and places only on the nodes it names, so two named
-  creates of different gangs run at once; a whole-model create still excludes every other. (A first attempt at this
-  was reverted the same night: the creates collided through the shared head above, which is what the fix before
-  this one ends.)
 - **A gang create's head is the request's own, never the leader's shared state.** The `head` of a create was written
   into the orchestrator's `OPOD_COORDINATOR_NODE` field and never cleared, so a later or concurrent create read
   whichever head had last been written — a sibling gang's — and fell back to the default picker after a warning.
@@ -1922,7 +1912,7 @@ usage stream, which is what such a layer meters from.
 - **`/loadz` publishes `kv_busy_workers`** (SDK v0.2.6): the mean KV-cache use across reporting workers times
   the worker count — "how many workers' worth of cache is in use" — beside `kv_used_pct`, which is a maximum. A
   horizontal scaler computes replicas as ceil(metric ÷ target), so only a figure that grows with the replica
-  count can ask for more than one step; the control plane's external-scaler KV trigger reads this one.
+  count can ask for more than one step; a manager's scaler can read this one.
 - **llama.cpp KV pressure is slot occupancy**: the shipped llama-server emits no `kv_cache_usage_ratio`, so the
   field read 0 for ever and the autoscaler's KV trigger could never fire. It is now `requests_processing ÷
   total_slots` (from `/props`, read once) — exact once the context is pinned, because each slot owns a fixed
@@ -2103,8 +2093,7 @@ Every item here was measured before it was changed; none changes the wire, and t
   46 GB card and an 8 GB card, the tie falling to whichever came first, and llama.cpp dying on startup
   allocating a 4 GiB KV buffer on the small one.
 - **A probe is not a customer** (feature `probe_header`): a request carrying `X-Opod-Probe` is served like any
-  other and counted in none of `in_flight`, `rpm_1m`, `unavailable_1m` or the idle clock — the control plane's
-  own proof probe was waking gangs the autoscaler had just parked.
+  other and counted in none of `in_flight`, `rpm_1m`, `unavailable_1m` or the idle clock — a manager's own proof probe was waking gangs the autoscaler had just parked.
 - **The probes can have their own port** (feature `probe_port`): `OPOD_PROBE_LISTEN` serves `/healthz`,
   `/readyz`, `/loadz` and `/metrics` on a second, **always-plain** listener, whatever TLS the main one speaks,
   so a scraper or an autoscaler reads a number without being handed a per-endpoint CA — which is how a
@@ -2181,18 +2170,16 @@ Every item here was measured before it was changed; none changes the wire, and t
   `sglang.launch_server` are launched by the worker for a placement; engine endpoints and keys per engine via
   env; `GET /admin/v1/capabilities` lists the linked drivers as data (feature `engines`)
 - Hardware auto-detection (mac + linux + NVIDIA) and a default model auto-pick
-- Per-key API keys with rpm / tpm / daily-token quotas, model allowlists, expiry; OpenAI-style
-  `X-RateLimit-*` headers; keys as hashes in a watched `auth.json` when a manager mounts one
+- API keys with an expiry; keys as hashes in a watched `auth.json` when a manager mounts one
 - Per-request fallback: an engine 5xx or timeout retries the catalog's fallback chain within the endpoint
 - Placement cooldown (circuit breaker) per worker; heartbeat-age liveness drives `/readyz`, node and
   shard listings and routing
-- Response cache (in-process, opt-in) and the pre/post guardrail **hook interface** (implementations live
-  in the manager; a webhook rule in the mounted `policy.json` is applied by the leader)
+- Response cache (in-process, opt-in)
 - Errors follow the OpenAI shape with a `type` that follows the status (`unavailable`, `server_error`, …)
 
 ## Catalog and models
 
-- 47 curated entries with `released:` dates and license metadata enforced by CI; `opod model search|info|ls|ps`
+- 49 curated entries with `released:` dates and license metadata enforced by CI; `opod model search|info|ls|ps`
 - Non-catalog installs: `opod model add hf:owner/repo`, `ollama:tag`, `file:/path.gguf`, `--from my.yaml`;
   user entries persist in `~/.opod/catalog/`
 - Signed catalog files: a minisign `<file>.minisig` beside a directory catalog file is verified against
@@ -2323,14 +2310,13 @@ Every item here was measured before it was changed; none changes the wire, and t
 ## Manager surface
 
 - Frozen, additive-only `/admin/v1` contract (`contract.go`, `GET /admin/v1/version|capabilities`,
-  `TestLeaderContract`): the probes incl. `/metrics`, the two gateway routes, worker register/heartbeat,
+  `TestLeaderContract`): the probes incl. `/metrics`, the gateway routes, worker register/heartbeat,
   nodes (list, drain, undrain, sleep, resume, delete), models (list, load, move), adapters (load, drop),
   healthcheck, `events/stream` and `usage/stream` (cursor + replay + `boot`), shards (list, create, delete a
-  model's gangs, delete one gang) — and **45 feature keys** beside it, which is what a manager should probe
+  model's gangs, delete one gang) — and the feature keys beside it, which is what a manager should probe
   instead of sniffing behavior. `GET /gatewayz`, `POST /admin/v1/usage/push` and `GET /admin/v1/spend` are
   shipped but deliberately **not** frozen yet
-- Every state-changing `/admin/v1` call is an `admin.call` lifecycle event (actor, status) — audit rides
-  the stream; guardrail verdicts too
+- Every state-changing `/admin/v1` call is an `admin.call` lifecycle event (actor, status) — audit rides the stream
 - Managed mode: `OPOD_MANAGED` (`TestSurfacesOff` walks the contract on a managed leader). The
   `OPOD_UI` · `OPOD_EGRESS` · `OPOD_CALLBACKS` switches are retired — the surfaces they switched left
   with ADR-022 — and are still accepted and ignored, in the environment and in `config.yaml`
@@ -2341,7 +2327,7 @@ Every item here was measured before it was changed; none changes the wire, and t
 - `opod up|down|join|status|doctor|version|update|completion`, `opod node ls|show|drain|undrain|remove`,
   `opod model add|load|unload|move|rm|ls|ps|search|info`, `opod shard create|ls|remove`,
   `opod catalog ls|export`, `opod fetch [--snapshot]`, `opod cache ls|prune`,
-  `opod image ls|show|recommend`, `opod token create|ls|edit|renew|expire|revoke`,
+  `opod image ls|show|recommend`, `opod token create|ls|renew|expire|revoke`,
   `opod connect|disconnect <client>` (copy-paste snippets for 15 OpenAI-shape tools), `opod config show`
   (secrets redacted) `|path|edit`
 - Interactive pickers, `--json` everywhere, `NO_COLOR`, a "did you mean" on a mistyped verb
@@ -2368,5 +2354,4 @@ vendor egress (12 hosted providers, key pools, Bedrock/Vertex signing, the `mode
 the Anthropic Messages and audio/rerank adapters, callback sinks (webhooks, Langfuse, S3), dollar budgets
 and `$` cost fields, the usage/audit query APIs (`opod usage|audit`), and the guardrail implementations.
 Each has one home now: the control plane (`opodcp`) — console, Routing, Integrations, Usage, Audit,
-Guardrails pages — driven from core's typed event and usage streams. Core keeps the mechanisms and the
-hook interfaces. Rollback of any core release is a re-pin of the previous leader image digest.
+Guardrails pages — driven from core's typed event and usage streams. Core keeps the mechanisms. Rollback of any core release is a re-pin of the previous leader image digest.
