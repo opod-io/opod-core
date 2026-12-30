@@ -5,6 +5,15 @@ the CLI-only inference runtime. For the per-release diff see
 [Releases](https://github.com/opod-io/opod-core/releases). For what moved to the control plane and why, see
 the last section.
 
+## Unreleased
+
+- **A vLLM or SGLang gang stops as soon as it is idle (T31.13).** A stopping gang member waited while any peer held a
+  connection to it. The parts of these gangs dial the head and each other as well, so members that stopped together waited
+  for one another, and an idle gang kept its cards for the whole `OPOD_DRAIN_SECONDS` (120 s under a control plane) on every
+  park, rollout and delete. Now the head waits only for the requests on its engine's port, and a part waits only for its
+  head. The leader names the head in a new optional field of the process it starts, `GangHead`; with an older leader or
+  worker the old wait stays. Upgrade both and re-form the gang to get the short stop.
+
 ## v0.4.11 — 2026-12-29
 
 **Before you upgrade:** upgrade the leader before its workers. A program that calls `/v1` with a worker's join token gets 403 and

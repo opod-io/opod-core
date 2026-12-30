@@ -136,6 +136,8 @@ func (o *Orchestrator) createShardedSGLang(ctx context.Context, entry models.Ent
 		}
 		if rank == 0 { // the only rank that serves
 			spec.ServeAddr = net.JoinHostPort(host, strconv.Itoa(servePort))
+		} else {
+			spec.GangHead = net.JoinHostPort(rendezvousHost, strconv.Itoa(distPort))
 		}
 		if _, err := o.callWorkerStart(ctx, w, spec); err != nil {
 			o.rollback(ctx, created)

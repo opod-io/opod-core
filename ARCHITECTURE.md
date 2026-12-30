@@ -133,6 +133,7 @@ The leader and worker share the same internal packages; the difference is which 
 
 - Stop accepting new HTTP connections
 - Wait up to 23 s on a leader (10 s on a worker, `OPOD_DRAIN_SECONDS`) for in-flight requests
+- A gang member then waits by its role, under the same bound: the head for the requests on its engine's port, a part for its head to go (`internal/agent/drain.go`)
 - Stop background goroutines (heartbeat loop on workers, supervised engine processes, cache reaper)
 - Flush metrics, traces, logs
 - Close DB

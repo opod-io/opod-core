@@ -215,6 +215,8 @@ func (o *Orchestrator) createShardedVLLMExpert(ctx context.Context, entry models
 		}
 		if rank == 0 { // the only rank that serves
 			spec.ServeAddr = net.JoinHostPort(host, strconv.Itoa(servePort))
+		} else {
+			spec.GangHead = net.JoinHostPort(rank0Host, strconv.Itoa(rpcPort))
 		}
 		if _, err := o.callWorkerStart(ctx, w, spec); err != nil {
 			o.rollback(ctx, created)

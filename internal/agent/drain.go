@@ -15,25 +15,28 @@ package agent
 //
 //   - requests through this worker's own API (a whole worker: the leader
 //     proxies to the engine through it). http.Server.Shutdown waits for them;
-//   - connections a PEER holds to a process the leader started here (a gang).
-//     The leader dials a gang's head process directly, never through this
-//     API, and the head holds its parts' rpc-servers (or Ray's workers) for as
-//     long as it serves. So a gang member waits while any remote peer still
-//     holds a connection to a port it listens on: the head's streams end, the
-//     leader's idle connection to the head closes (openaicompat keeps one
-//     2 s), the head process stops, and its parts see their last connection go.
+//   - connections to a process the leader started here (a gang), which never
+//     pass through this API. What a member waits for follows its role
+//     (gangWait): the HEAD waits for the requests on the address its engine
+//     answers on, then stops; every other PART waits for its head to go.
 //
-// The peer wait is bounded, never exact, in two cases: a part stopped on its
-// own while its head serves on (one pod evicted) is held by the head for the
-// whole bound, and a pod on the host's network sees the host's sockets, so
-// another process's connections hold it too. Both end at the bound.
+// The order matters because a gang is a mesh, not a star. Ray's and SGLang's
+// parts dial the head as well as the other way round, and dial each other, so
+// members that waited for "any peer" waited for one another: every vLLM and
+// SGLang gang held its cards for the whole bound, idle, on every park, rollout
+// and delete (two machines, 2026-12-30, T31.13).
+//
+// The wait is bounded, never exact, in one case: a part stopped on its own
+// while its head serves on (one pod evicted) is held for the whole bound.
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,12 +68,46 @@ func ParseDrain(s string) (time.Duration, error) {
 // peerPoll is how often a draining gang member looks at its connections.
 const peerPoll = 500 * time.Millisecond
 
-// waitForPeers blocks until no remote peer holds a connection to a port this
-// network namespace listens on (other than skipPort, the worker's own API,
-// which the leader keeps a pooled connection to), or until the deadline. It
-// reads /proc/net/tcp and tcp6, so off Linux it returns at once: there is no
-// gang off Linux.
-func waitForPeers(deadline time.Time, skipPort int) (held int) {
+// gangWait is what a stop waits for on behalf of one gang process: the remote
+// connections that mean its gang still works.
+type gangWait struct {
+	// servePort > 0: the gang's head. Only the requests on this port count.
+	servePort int
+	// heads is where a part's head lives, headPort the port it is dialed on. A
+	// part waits while the head holds a connection to it or it holds one to that
+	// port. The second half matters on a separate fabric, where the head's own
+	// connections come from another address.
+	heads    []net.IP
+	headPort int
+	// Neither: the leader did not say (it is older than GangHead, or it runs
+	// the coordinator itself). Any remote peer on a listened port counts.
+}
+
+// gangWaitOf reads a gang process's role from its spec. A head that is named by
+// a host name is resolved once, here.
+func gangWaitOf(ctx context.Context, spec ProcessSpec) gangWait {
+	if _, p, err := net.SplitHostPort(spec.ServeAddr); err == nil {
+		if port, err := strconv.Atoi(p); err == nil && port > 0 {
+			return gangWait{servePort: port}
+		}
+	}
+	host, p, err := net.SplitHostPort(spec.GangHead)
+	if err != nil {
+		return gangWait{}
+	}
+	port, _ := strconv.Atoi(p)
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return gangWait{}
+	}
+	return gangWait{heads: ips, headPort: port}
+}
+
+// waitForGang blocks until no connection in waits is left, or until the
+// deadline, and returns how many were. skipPort is the worker's own API, which
+// the leader keeps a pooled connection to. It reads /proc/net/tcp and tcp6, so
+// off Linux it returns at once: there is no gang off Linux.
+func waitForGang(deadline time.Time, skipPort int, waits []gangWait) (held int) {
 	for {
 		held = 0
 		for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
@@ -78,7 +115,7 @@ func waitForPeers(deadline time.Time, skipPort int) (held int) {
 			if err != nil {
 				continue
 			}
-			held += peersHolding(b, skipPort)
+			held += gangHolding(b, skipPort, waits)
 		}
 		if held == 0 || !time.Now().Before(deadline) {
 			return held
@@ -93,22 +130,37 @@ const (
 	tcpListen      = "0A"
 )
 
-// peersHolding counts the established connections in one /proc/net/tcp{,6}
-// table whose local port is a port the table also LISTENS on, from a remote
-// address that is not this pod, leaving out skipPort. This pod is loopback and
-// every address the table shows as a local one: a gang's head dials its OWN
-// rpc-server by the pod's address, not by loopback, and that connection lives
-// exactly as long as the head's engine — counted, the head waited out the whole
-// bound on every park (design-partner cell, 2026-10-28). An outbound
-// connection has an ephemeral local port nobody listens on.
-func peersHolding(table []byte, skipPort int) int {
-	type conn struct {
-		port   int
-		remote net.IP
+// gangConn is one established connection of this pod to another machine.
+type gangConn struct {
+	port       int  // local
+	listened   bool // the pod listens on port: the peer dialed us
+	remote     net.IP
+	remotePort int
+}
+
+// holds reports whether c is one w waits for.
+func (w gangWait) holds(c gangConn, skipPort int) bool {
+	dialedUs := c.listened && c.port != skipPort
+	switch {
+	case w.servePort > 0:
+		return dialedUs && c.port == w.servePort
+	case len(w.heads) > 0:
+		return slices.ContainsFunc(w.heads, c.remote.Equal) && (dialedUs || c.remotePort == w.headPort)
+	default:
+		return dialedUs
 	}
+}
+
+// gangHolding counts the established connections in one /proc/net/tcp{,6}
+// table that one of waits still waits for. This pod itself never counts: it is
+// loopback and every address the table shows as a local one. A gang's head
+// dials its OWN rpc-server by the pod's address, not by loopback, and that
+// connection lives exactly as long as the head's engine — counted, the head
+// waited out the whole bound on every park (design-partner cell, 2026-10-28).
+func gangHolding(table []byte, skipPort int, waits []gangWait) int {
 	listens := map[int]bool{}
 	self := map[string]bool{}
-	var est []conn
+	var est []gangConn
 	for _, line := range bytes.Split(table, []byte("\n"))[1:] {
 		f := strings.Fields(string(line))
 		if len(f) < 4 {
@@ -125,14 +177,18 @@ func peersHolding(table []byte, skipPort int) int {
 		case tcpListen:
 			listens[port] = true
 		case tcpEstablished:
-			if ip, _, ok := procAddr(f[2]); ok {
-				est = append(est, conn{port, ip})
+			if ip, rport, ok := procAddr(f[2]); ok {
+				est = append(est, gangConn{port: port, remote: ip, remotePort: rport})
 			}
 		}
 	}
 	n := 0
 	for _, c := range est {
-		if listens[c.port] && c.port != skipPort && !c.remote.IsLoopback() && !self[c.remote.String()] {
+		if c.remote.IsLoopback() || self[c.remote.String()] {
+			continue
+		}
+		c.listened = listens[c.port]
+		if slices.ContainsFunc(waits, func(w gangWait) bool { return w.holds(c, skipPort) }) {
 			n++
 		}
 	}

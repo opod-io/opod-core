@@ -67,6 +67,7 @@ func (o *Orchestrator) createShardedVLLMRay(ctx context.Context, entry models.En
 		Env:            distEnv(headHost),
 		HealthPort:     gcsPort,
 		HealthHost:     headHost,
+		GangHead:       net.JoinHostPort(headHost, strconv.Itoa(gcsPort)),
 		Restart:        true,
 		MaxRestarts:    3,
 		RestartBackoff: 2 * time.Second,
@@ -113,6 +114,7 @@ func (o *Orchestrator) createShardedVLLMRay(ctx context.Context, entry models.En
 			// that child is the one that opens the Gloo mesh socket, so the
 			// interface pin has to be here, not just on the head's vLLM process.
 			Env:            distEnv(wHost),
+			GangHead:       net.JoinHostPort(headHost, strconv.Itoa(gcsPort)),
 			Restart:        true,
 			MaxRestarts:    3,
 			RestartBackoff: 2 * time.Second,

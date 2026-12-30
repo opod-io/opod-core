@@ -127,12 +127,7 @@ type Server struct {
 	Warm *Warmup
 
 	loadCache loadCache // the last engine sample GET /v1/load served (loadroute.go)
-	// gang is set once the leader started a process here (/v1/process/start):
-	// this worker is a gang member, reached by peers on its processes' own
-	// ports, so its stop also waits for them (waitForPeers).
-	gang atomic.Bool
-
-	http *http.Server
+	http      *http.Server
 }
 
 // Start serves on ln until ctx is done, then drains. The caller binds ln
@@ -201,7 +196,7 @@ func (s *Server) serve(ctx context.Context, ln net.Listener, h http.Handler) err
 }
 
 // drain is the stop (drain.go): no new connection is taken, the requests
-// already running finish, and a gang member waits for its peers — all under one
+// already running finish, and a gang member waits by its role — all under one
 // bound that starts now. A request still running when the bound passes is cut:
 // the manager's grace period is longer than the bound, so the bound is ours to
 // spend, not Kubernetes'.
@@ -213,14 +208,21 @@ func (s *Server) drain(listen string) {
 		_ = s.http.Close()
 		s.logger().Warn("drain bound passed with requests still running on this worker — cut them", "bound", s.Drain)
 	}
-	if !s.gang.Load() {
+	if s.Supervisor == nil {
+		return
+	}
+	var waits []gangWait
+	for _, spec := range s.Supervisor.gangSpecs() {
+		waits = append(waits, gangWaitOf(ctx, spec))
+	}
+	if len(waits) == 0 {
 		return
 	}
 	port := 0
 	if _, p, err := net.SplitHostPort(listen); err == nil {
 		port, _ = strconv.Atoi(p)
 	}
-	if held := waitForPeers(deadline, port); held > 0 {
+	if held := waitForGang(deadline, port, waits); held > 0 {
 		s.logger().Warn("drain bound passed with gang peers still connected — stopping the processes anyway", "bound", s.Drain, "connections", held)
 	}
 }
@@ -1330,7 +1332,7 @@ func (s *Server) processStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.gang.Store(true) // a part (or a gang's head) — its stop waits for peers (drain.go)
+	spec.gang = true // a part (or a gang's head) — a stop waits by its role (drain.go)
 	if spec.KVEvents {
 		s.startKVEvents() // a gang's head engine publishes here (no-op unless OPOD_KV_EVENTS=1)
 	}
