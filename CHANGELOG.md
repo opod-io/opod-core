@@ -155,14 +155,14 @@ the last section.
   The mirror now carries them.
 - **Front doors route by what each engine holds, and every router hears it at once (ADR-130, PLAN T28.17).** A door's
   prefix-cache block index was always empty — workers reported to the leader only — so with documents bigger than one
-  worker's cache the doors kept 73–74 % of the prompt in cache where the leader alone kept 88–93 %, serving 16–20 %
+  worker's cache the doors kept 73–74% of the prompt in cache where the leader alone kept 88–93%, serving 16–20%
   fewer requests (design-partner cell, 2026-12-16). Now a worker posts its batches as they form, every ~100 ms, on
   `POST /admin/v1/nodes/kv-blocks` (feature `kv_block_stream`; a leader without it gets them on the heartbeat), the
   leader streams every change to its doors on `GET /admin/v1/prefix-blocks` (feature `prefix_index_relay`; a full
   copy first, a door silent from its leader for 30 s empties its copy, `/loadz` `prefix_index.relay_age_s`), and
   every router counts a request it just sent as held by that worker or gang for 2 s. Measured on the same cell after
-  the change (two vLLM workers, 32 documents through a leader and two doors in turn, two seeds): 92.5–93.2 % in
-  cache through the doors against 87.4–87.6 % through the leader alone, 20,386–20,501 requests against
+  the change (two vLLM workers, 32 documents through a leader and two doors in turn, two seeds): 92.5–93.2% in
+  cache through the doors against 87.4–87.6% through the leader alone, 20,386–20,501 requests against
   18,036–18,048, TTFT p95 90–91 ms against 108–111 ms; a burst of one new prompt landed on one worker 10 times
   of 10; the doors' memory stayed at 75–99 MiB over 30 minutes; a door credited a vLLM gang's head with the
   blocks it holds. Every new store is capped: the
@@ -306,7 +306,7 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
 
 - **The memory fraction is cut at four decimals, not two (T33.11).** A budgeted vLLM or SGLang launch still divides the
   budget less the engine's overhead by the card's size and never rounds up; cut at two decimals it could leave up to
-  1 % of the card (480 MiB of a 48 GB card) unused and uncounted. The fraction now prints as `0.6153`, not `0.61`.
+  1% of the card (480 MiB of a 48 GB card) unused and uncounted. The fraction now prints as `0.6153`, not `0.61`.
 
 - **An NVFP4 model in the catalog (T33.8).** `qwen3-8b-nvfp4` (`nvidia/Qwen3-8B-NVFP4`, 6.4 GB against 16.4 GB in bf16):
   NVIDIA's 4-bit floating point, whose kernels run on Blackwell cards only; vLLM reads the quantization from the
@@ -329,8 +329,7 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
   known-answer prompts right; a re-run on 2026-12-04 with a newer build of the image served both shapes again. No
   Xe2 card (upstream's target) has served yet; SGLang's pipeline parallel is not run on Intel. `opod image recommend`
   now offers this image for a model that SGLang splits.
-- **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (the
-  control plane writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
+- **Long context past the native window (T33.7).** Worker flags `context_scale: F` and `context_native: N` (a manager writes N from the catalog) render YaRN on each engine: vLLM `--hf-overrides` (`rope_parameters`, the
   key vLLM v0.33's Transformers reads, and `max_position_embeddings` at the scaled window — for yarn vLLM takes it as
   already scaled), SGLang `--json-model-override-args` (both `rope_scaling` and `rope_parameters`, and the same window),
   llama.cpp `--rope-scaling yarn --rope-scale F --yarn-orig-ctx N`. An `extra` with the engine's own flag wins.
@@ -339,7 +338,7 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
   engine stops, within 15 s — the worker saves every slot that holds a prompt, and on the next start it restores them
   once the engine answers. Best-effort both ways.
 - **A worker back at a new address gets a new client (T28.16).** The router cached each worker's client under its node
-  id alone; a worker re-created under its pinned id at a new pod address kept being dialled at the dead one. The leader
+  id alone; a worker re-created under its pinned id at a new pod address kept being dialed at the dead one. The leader
   escaped it by forgetting the node on re-register, but a front door never sees that, and on the design-partner cell a
   door answered 503 ("worker … unreachable at <old address>") for more than 150 s after a roll. The cache now records
   the address each client was built for and rebuilds when it changes — for workers and for gang coordinators.
@@ -374,7 +373,7 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
   `--reasoning-format none`). An `extra` that names a parser wins.
 - **`prefill_chunk_tokens`, the prefill budget per step, as one engine flag (T33.4).** vLLM
   `--max-num-batched-tokens` and SGLang `--chunked-prefill-size` (256–65536), llama.cpp's micro-batch `-ub`
-  (256–512 — the control plane sizes llama.cpp's attention mask at the default 512). Larger favours throughput and a
+  (256–512 — a manager may size llama.cpp's attention mask at the default 512). Larger favors throughput and a
   long prompt's time to first token; smaller protects the token rate of the streams already running. An `extra` that
   carries the engine's own flag wins.
 - **A request's class reaches the engine's scheduler (T33.3; feature `engine_priority`).** Classes ordered requests
@@ -440,7 +439,7 @@ llama.cpp v1.1.0, salted and deeper prefix routing, and class borrowing.
   prefill and a 50-token chat counted as one request each, so a burst of long prompts could land on one worker. The new
   policy field `routing.tokenWeight` puts each dispatch's estimated uncached prompt tokens (prompt bytes ÷ 4, or the
   block index's count when that is more, less the leading blocks the worker holds) on that worker's rank until its first
-  streamed event, or until it fails or is cancelled: the score gains `tokenWeight × tokens / 1000`. `0`, the default,
+  streamed event, or until it fails or is canceled: the score gains `tokenWeight × tokens / 1000`. `0`, the default,
   ranks exactly as before.
 - **A worker slower than its siblings ranks down (T28.12, ADR-122 §4, feature `worker_slow`).** With the new policy
   field `routing.slowFactor`, a worker whose median time to first token per 1,000 uncached tokens, or whose median gap
@@ -513,8 +512,7 @@ that refused requests without them, and the pruner with two hosts writing one NF
 - **Leaders send their traces and logs to a collector that wants a token or sits behind a path (T21.18).**
   `OPOD_OTLP_HEADERS` (`k=v,k=v`, e.g. `Authorization=Bearer <token>`; feature `otlp_headers`) is sent on every trace
   and log export, and `OPOD_OTLP_ENDPOINT` / `OPOD_OTLP_LOGS_ENDPOINT` keep their URL path as a prefix: `/v1/traces`
-  and `/v1/logs` are added after it unless it already ends in them (`…/otel` → `…/otel/v1/logs`) — the control plane's
-  own rule. Before, the leader sent no header and dropped the path, so a collector that needed either got nothing from
+  and `/v1/logs` are added after it unless it already ends in them (`…/otel` → `…/otel/v1/logs`). Before, the leader sent no header and dropped the path, so a collector that needed either got nothing from
   leaders. A header value that is not `k=v`, or an
   endpoint that is not a usable URL, turns that export off with a warning and never stops the leader; the startup line
   names the headers, never their values.
@@ -577,7 +575,7 @@ cell.
 - **`opod cache *`: a missing directory is said, empty says empty, one unit.** `kv-prune` on a directory that does not
   exist warns (a mistyped `--dir` read as an empty tier and guarded nothing); with `--every` it prints a start line,
   waits for the directory and says so every 10 minutes, and shows an idle pass once a minute. `ls` says when the cache is
-  empty; sizes are labelled GiB; a failed sweep of crashed pulls is a warning and the dry run says it does not sweep;
+  empty; sizes are labeled GiB; a failed sweep of crashed pulls is a warning and the dry run says it does not sweep;
   kv-prune names the missing flag; extra arguments are refused. JSON stays one object per line.
 
 - **`opod image` and `opod catalog`: the same answer in both views, a line on success.** A `--vendor` or `--engine`
@@ -646,9 +644,9 @@ cell.
   run only when this host's own leader does not answer: a leader answering 500 with no body read as "no leader", and
   `node remove` then wrote the store under it. The CLI output rules are in CONTRIBUTING.md, pinned by golden
   transcripts (`cmd/opod/testdata/cli`).
-- **Warnings go to stderr, and colour follows each stream.** `warn` writes to stderr only (44 warnings in `status`,
+- **Warnings go to stderr, and color follows each stream.** `warn` writes to stderr only (44 warnings in `status`,
   `doctor`, `up`, `join`, `model add|rm|unload` and `down` were on stdout), and the `▶ ✔ ⚠` markers and the `opod:` prefix
-  are coloured only when their own stream is a terminal and `NO_COLOR` / `OPOD_NO_COLOR` are unset — they kept their
+  are colored only when their own stream is a terminal and `NO_COLOR` / `OPOD_NO_COLOR` are unset — they kept their
   escape codes in a pipe.
 - **One usage error, exit 2.** A bad flag, a missing argument, an unknown command or subcommand is three lines on
   stderr — `opod: <what is wrong>`, the usage line, `opod <command> --help for every flag` — and exit 2, never Go's
@@ -682,13 +680,13 @@ engines (2.9–3.5× tokens/s at 1 stream on a copy-heavy load).
 
 ## v0.4.4 — 2026-11-08
 
-What the control plane needs to show how routing decides: `/loadz` states the sample each worker is ranked on and what
+What a manager needs to show how routing decides: `/loadz` states the sample each worker is ranked on and what
 conversations' pins did, typed in `pkg/adminapi`. Also a usage-count fix and a removed dead knob.
 
 - **`/loadz` lists the sample the picker ranks each worker on (T28.1, feature `load_pull`).** The `load_samples` map
   `/gatewayz` already carried — per worker its `source` (`pull` or `heartbeat`), `age_ms` and whether it is still
   `ranked` — is now on `/loadz` too, so a probe or an operator reads it on the leader and on every door. Omitted before
-  any pull answers. It is typed in `pkg/adminapi` (`Load.LoadSamples`, `LoadSample`), so the control plane reads it;
+  any pull answers. It is typed in `pkg/adminapi` (`Load.LoadSamples`, `LoadSample`), so a manager reads it;
   a heartbeat source is `ranked` only while its sample is inside the 30 s rule.
 
 - **`/loadz` counts the requests that name a conversation and what their pins did (T28.3, feature
@@ -703,8 +701,7 @@ conversations' pins did, typed in `pkg/adminapi`. Also a usage-count fix and a r
 
 - **A usage record the queue dropped while its batch was in flight is no longer counted as lost (T32.63).** Under
   load the queue's cap could drop the oldest records while an export batch held copies of them; the batch then landed,
-  and the records were both delivered and counted in `opod_usage_dropped_total`, so the control plane's `missing`
-  figure was too high by the batch. Such a drop is now counted only if its batch fails.
+  and the records were both delivered and counted in `opod_usage_dropped_total`, so a manager that compares the two read too many lost rows. Such a drop is now counted only if its batch fails.
 
 ## v0.4.3 — 2026-11-07
 
@@ -784,7 +781,7 @@ its commands, its routes and the images are unchanged in name.
   running engine: vLLM's `/version`, SGLang's `/server_info`, llama-server's `/props` `build_info` (for example
   `b11028-972d2313b`). `GET /admin/v1/nodes` shows it on each node's `engine`.
 - **`/loadz` `prefix_hit_pct` is weighted by traffic on vLLM.** It was the plain mean of the workers' rates, and a
-  worker that had served nothing counted as 0 %: two workers, all traffic on one at 98 %, read 49 %. A vLLM worker now
+  worker that had served nothing counted as 0%: two workers, all traffic on one at 98%, read 49%. A vLLM worker now
   sends its prefix-cache counters (`prefix_hit_tokens_total`, `prefix_query_tokens_total`) and the leader divides
   their sums; `/loadz` carries the two sums too. An engine that publishes only a rate (SGLang, TensorRT-LLM) keeps
   the mean. Needs SDK v0.6.1.
@@ -824,7 +821,7 @@ usage table, so a manager that reads `usage_stream` must move to the push; requi
   processes (llama.cpp `rpc-server`, the `llama-server` coordinator) bound, the address it advertises — which behind NAT
   or a port forward is not the host's, so the bind failed. `OPOD_BIND_ADDR=host[:port]` names what the host owns; the
   worker states it on registration (`BindHost` in its capabilities) and the leader binds gang processes there while it
-  keeps dialling the advertised address. Unset = as before. `0.0.0.0` is taken only when stated, with a warning.
+  keeps dialing the advertised address. Unset = as before. `0.0.0.0` is taken only when stated, with a warning.
 - **Leftovers removed or wired.** The `opod_callback_*` metrics, which nothing has emitted since callbacks left core,
   are gone. The config view names the response cache's fields in snake case and drops its empty `egress` object. A
   default model is recorded under the engine that serves it, not always `ollama:`. The SGLang NVIDIA and AMD images
@@ -865,7 +862,7 @@ usage table, so a manager that reads `usage_stream` must move to the push; requi
   `vllm/vllm-openai:v0.33.0` (was v0.27.1), `opod-worker-vllm-amd` on `vllm/vllm-openai-rocm:v0.33.0` (was AMD's
   `rocm/vllm` 0.23 RDNA build, which vLLM's docs mark deprecated) and `opod-worker-vllm-intel` on
   `vllm/vllm-openai-xpu:v0.33.0` (was `intel/vllm` 0.21). The AMD image is now one build for Instinct (gfx90a, gfx942,
-  gfx950) and Radeon RX 7000 / RX 9000 (gfx1100, gfx1101, gfx1150, gfx1151, gfx1200, gfx1201) and is labelled
+  gfx950) and Radeon RX 7000 / RX 9000 (gfx1100, gfx1101, gfx1150, gfx1151, gfx1200, gfx1201) and is labeled
   `amd:cdna,amd:rdna3,amd:rdna4`; **it no longer covers RDNA2 (RX 6000)**, and the node's amdgpu driver must run ROCm
   10.0 userspace. Removed with the old bases: the build-time backport of vLLM's pinned host-to-device staging
   (the base has it) and the UCX + RIXL compile (the ROCm base ships `nixl_rocm`, which vLLM 0.33 imports). Served on
@@ -938,11 +935,11 @@ checking prompts is the gateway's job in front of it.
   may act as a node: a certificate acts as the node it names whatever bound it, and a node a certificate registered is
   bound to that certificate, so no node token acts as it while certificates are checked — before this such a node had
   no binding at all. With mTLS back to `off` the node's token takes it back.
-- **An Intel (SYCL) llama.cpp gang forms.** The SYCL backend's reorder optimisation attaches backend data to every
+- **An Intel (SYCL) llama.cpp gang forms.** The SYCL backend's reorder optimization attaches backend data to every
   Q4_0/Q8_0/Q3_K–Q6_K tensor, and ggml's RPC server refuses such a tensor, so the coordinator aborted loading with
   "Remote RPC server crashed or returned malformed response" and no Intel gang of a k-quant GGUF ever formed. The
   Intel image's `rpc-server` now starts with `GGML_SYCL_ENABLE_OPT=0` (an operator's own value wins); llama-server's
-  local backend keeps the optimisation. Proven on two Arc A770 nodes.
+  local backend keeps the optimization. Proven on two Arc A770 nodes.
 - **The leader's own calls join the trace too (T32.42).** A model load or unload, a worker's sleep or resume, the
   pre-route tokenize and the external fallback forward now carry the request's W3C `traceparent`, like the chat
   dispatch does (`engines.TraceTransport`). A door already passed the caller's header through untouched; a test now
@@ -1020,7 +1017,7 @@ checking prompts is the gateway's job in front of it.
   environment sets one) so every process sharing the directory names one prefix with one file. It is the host tier's
   connector, never a second one: without a host tier, with another backend, or beside a `--kv-transfer-config` of the
   plan's own, the flag is ignored. The engine never deletes from the directory, so **`opod cache kv-prune --dir <dir>
-  --max-gb N [--every 10s] --apply`** bounds it: oldest blocks first down to 90 % of the cap, crashed writes after
+  --max-gb N [--every 10s] --apply`** bounds it: oldest blocks first down to 90% of the cap, crashed writes after
   10 minutes, only the tier's own files (`*.bin`, `*.tmp`, `config.json`); `--max-gb 0` empties it but for the
   `--keep` entries.
 - **`opod cache kv-prune --every` follows a burst instead of a clock.** A pass that trimmed the tier, or found it larger
@@ -1176,9 +1173,9 @@ checking prompts is the gateway's job in front of it.
 - **A TensorRT-LLM driver** (`trtllm`, T19.15, ADR-092 §7). A worker launches `trtllm-serve <model>` on the PyTorch
   backend — safetensors from the Hub, no engine build — with `tp`, `max_num_seqs` (`--max_batch_size`, always set),
   `max_model_len` (`--max_seq_len`), `kv_cache_free_gpu_memory_fraction` and `extra`; the driver reads KV
-  utilisation and the queue from `/prometheus/metrics`. One node only. A pinned revision is served from its prefetched
+  utilization and the queue from `/prometheus/metrics`. One node only. A pinned revision is served from its prefetched
   snapshot and refused without one, because `trtllm-serve` takes no `--revision`. The worker's engine launches are one
-  table now (vLLM, SGLang, TensorRT-LLM). NVIDIA's container licence forbids a derived copy, so there is no
+  table now (vLLM, SGLang, TensorRT-LLM). NVIDIA's container license forbids a derived copy, so there is no
   `opod-worker-trtllm-*` image: `images.yaml` lists `nvcr-trtllm-nvidia` as an **upstream** row — NVIDIA's own image,
   with opod copied in at start by the manager.
 - **Prefix affinity matches a shared lead, not only an identical opening.** With `routing.prefixAffinity` the router
@@ -1243,7 +1240,7 @@ checking prompts is the gateway's job in front of it.
 
 - **A part that fails to start is stopped by the start itself.** Every gang backend (llama.cpp RPC, vLLM over Ray,
   SGLang, expert parallel) rolled back the parts that had finished when a create failed, but not the one it was
-  starting — a part that failed, never became ready, or whose wait was cancelled kept running and held its card until
+  starting — a part that failed, never became ready, or whose wait was canceled kept running and held its card until
   the next create swept it. The shared start call now stops the process whenever a start that may have reached the
   worker does not end ready; a start the worker refused started nothing and is left alone.
 - **A stop kills the engine's whole process group.** When a process's context ends (a failed health probe, a stop),
@@ -1260,7 +1257,7 @@ checking prompts is the gateway's job in front of it.
 
 ## 2026-10-16 — an SGLang part with a whole card sizes its own memory
 
-- **A whole-card SGLang part is no longer told to take 85 % of the card.** With no VRAM budget the worker and the
+- **A whole-card SGLang part is no longer told to take 85% of the card.** With no VRAM budget the worker and the
   gang backend now leave `--mem-fraction-static` out, and SGLang reserves room for its activations and CUDA graph
   buffers by card size, as it does when run alone. The fixed 0.85 left an 8 GB card 0.6 GB for that room, and both
   ranks of a two-machine gang died on their first workspace allocation; SGLang's own choice there is about 0.62. On a
@@ -1341,7 +1338,7 @@ checking prompts is the gateway's job in front of it.
 - **A stream that breaks after tokens reached the caller is metered at what was delivered.** Its usage row wrote
   `completion_tokens 0` (measured on the design-partner cell: ~100 tokens delivered), so usage export and anything
   rating it downstream saw nothing. A streamed answer that ends without the engine's own usage — broken, errored or
-  cancelled — now records the content chunks the caller received as `completion_tokens`: one token per chunk on
+  canceled — now records the content chunks the caller received as `completion_tokens`: one token per chunk on
   llama.cpp and vLLM's default stream, an estimate where an engine batches tokens. `prompt_tokens` stays 0 there;
   only the engine counts it.
 - **A successful request no longer takes the router's write lock.** Since the 5 s set-aside, every success cleared
@@ -1353,7 +1350,7 @@ checking prompts is the gateway's job in front of it.
 - **A worker that gave a request nothing is set aside for new requests too.** After a worker's engine died, the
   request at hand went to a sibling, but the next one picked the dead worker again — it answered in milliseconds and
   so looked the least loaded — because the per-worker penalty box was only written by the opt-in breaker
-  (`placement_allowed_fails` + `placement_cooldown_seconds`, off by default). A worker that could not be dialled,
+  (`placement_allowed_fails` + `placement_cooldown_seconds`, off by default). A worker that could not be dialed,
   whose engine was down, or whose stream broke before its first event now goes into the box for one heartbeat
   interval (5 s) regardless; a worker that answers again leaves it at once. The box is a preference: when every
   otherwise-live worker of a model is in it they are still asked — before, the configured breaker parking the last
@@ -1411,7 +1408,7 @@ checking prompts is the gateway's job in front of it.
   aside — the path an unreachable worker already took, within the same budget. When every one breaks, the answer is
   `503` + `Retry-After` (`gang_unreachable` / `worker_unreachable`), not a fault of the leader's own engine. A stream
   that breaks after an event is never replayed. Response headers now go out with the first token rather than when
-  the engine answers. A gang head is dialled directly, so its break is caught; a plain worker's own engine break
+  the engine answers. A gang head is dialed directly, so its break is caught; a plain worker's own engine break
   is caught by the entry above.
 
 ## 2026-10-12 — a failing heal backs off and says why on the event stream
@@ -1456,7 +1453,7 @@ checking prompts is the gateway's job in front of it.
   still waited out as a blip. The create rolls back what it started, releases the guard, and returns an error that
   wraps `ErrPartLost` and names the gang, the node, what happened to it and the last status and engine output the
   leader polled for the process it was waiting on (or says plainly that the worker reported none). Rollback and
-  worker stop calls now run detached from the create's cancellation, so a cancelled create still stops its parts.
+  worker stop calls now run detached from the create's cancellation, so a canceled create still stops its parts.
   Not covered: a coordinator whose worker stays up and that neither opens its port nor exits still waits for its
   ready timeout.
 
@@ -1499,18 +1496,18 @@ checking prompts is the gateway's job in front of it.
 - **Each class may hold at most its share of the slots** (policy `admission.classes[].maxShare`, default critical 1,
   standard 1, **sheddable 0.25**; the cap is `max(1, floor(share × slots))`). A class at its share waits even while
   slots are free, so a critical request finds one at once instead of waiting for a whole batch answer. A quarter,
-  not half: on a 4-slot llama.cpp worker, critical p95 time to first token beside a batch measured +114 % at 0.5 and
-  −4 % at 0.25.
+  not half: on a 4-slot llama.cpp worker, critical p95 time to first token beside a batch measured +114% at 0.5 and
+  −4% at 0.25.
 - **Time to first token includes the wait for a slot.** It is measured from the request's arrival at the leader,
   before the gate, in the usage row (`ttft_ms`, and `latency_ms` likewise), `opod_time_to_first_token_seconds` and
-  `/loadz` `ttft_p50_ms` / `ttft_p95_ms`. Measured from after the gate, all three hid the queueing the gate moved
+  `/loadz` `ttft_p50_ms` / `ttft_p95_ms`. Measured from after the gate, all three hid the queuing the gate moved
   out of the engine. The wait itself is `opod_admission_wait_seconds{class}`.
 - **One path.** With no classes in the policy every request is `standard`, share 1, on the same gate; the old
   "hold only when nothing can serve" path is gone.
-- **Behaviour changes on every endpoint, including ones with no policy.** `holdMs` 0 still answers `503` +
+- **Behavior changes on every endpoint, including ones with no policy.** `holdMs` 0 still answers `503` +
   `Retry-After` at once when no worker can serve; a request that finds every slot BUSY now waits in the leader with
   no deadline of its own — the queue the engine used to keep — and `maxHeld` (64 when unset) now bounds that queue
-  too: past slots + 64 waiting, a request is shed with `503` + `Retry-After` instead of queueing in the engine.
+  too: past slots + 64 waiting, a request is shed with `503` + `Retry-After` instead of queuing in the engine.
   Raise `maxHeld` for a deeper queue.
 - **The picker lands each request on a free slot:** a worker whose slots are all in flight ranks behind every worker
   with one free, and a sticky or prefix pin yields the same way.
@@ -1575,13 +1572,13 @@ checking prompts is the gateway's job in front of it.
   node drain, a deleted pod, or no `--status-url`) is an INTERRUPTION: the same stop and drain, lines cut short are
   written as `interrupted`, and when lines remain unsent the run exits **75** with `state: interrupted`, so a Job
   restarts it and the run on the same directory continues, sending no line twice. Found on a cell: a deleted batch
-  pod used to exit 0 as "cancelled" and its batch ended `completed` with 285 of 1000 lines never sent.
+  pod used to exit 0 as "canceled" and its batch ended `completed` with 285 of 1000 lines never sent.
 - `--model-map alias=id` rewrites a line's `model`; `--ca` trusts exactly one certificate for an https `--base-url`;
   `--ready-timeout` waits for `GET /v1/models` to accept the key before the first line. stdout carries
   `{"progress":{…}}` lines and a last `{"batch":{…}}` with the counts, the state and which result files were written.
 - **Inputs and results through URLs that carry their own authorization.** `--input-url` reads the input from a
   presigned (signed) GET without sending the key — a store refuses a request with two credentials — and
-  `--output-url` / `--error-url` PUT `output.jsonl` / `errors.jsonl` when the run ends, cancelled or not, with their
+  `--output-url` / `--error-url` PUT `output.jsonl` / `errors.jsonl` when the run ends, canceled or not, with their
   length stated (a presigned PUT takes no chunked body); an empty file is not written. Each defaults to
   `$OPOD_BATCH_INPUT_URL`, `$OPOD_BATCH_OUTPUT_URL`, `$OPOD_BATCH_ERROR_URL`, so a URL that is a credential need not
   be on the command line, and a URL's signature is cut from any error the runner prints. A resumed run writes again
@@ -1632,8 +1629,8 @@ checking prompts is the gateway's job in front of it.
 - **`opod fetch` stops cleanly on Ctrl-C and SIGTERM.** It used to die mid-write and leave its download lock
   behind, so the next attempt — the one that should resume — sat behind that lock for `LockWait`, six hours.
   SIGTERM is what Kubernetes sends a prefetch Job's pod it deletes, so this was the ordinary case, not a rare one.
-  Now the pull is cancelled, the lock is released and the partial file is kept.
-- **A lock whose holder died is recognised at once, however it died.** A holder now also takes `flock(2)` on the
+  Now the pull is canceled, the lock is released and the partial file is kept.
+- **A lock whose holder died is recognized at once, however it died.** A holder now also takes `flock(2)` on the
   lock file and marks the file `held-by-flock`; the kernel drops that flock when the process ends, including on
   SIGKILL, an OOM kill or a lost node. A waiter that can take the flock takes the lock over immediately, and
   `opod cache prune` does the same. A lock file without the marker was written by an older opod, which takes no
@@ -1676,7 +1673,7 @@ checking prompts is the gateway's job in front of it.
 ## 2026-10-06 — every OpenAI chat field reaches the engine, and logprobs come back
 
 - **A chat request's fields that opod does not model are no longer dropped.** The gateway decoded the body into
-  a struct and re-serialised only what it named, so `seed`, `logprobs`, `top_logprobs`, `top_k`, `min_p`,
+  a struct and re-serialized only what it named, so `seed`, `logprobs`, `top_logprobs`, `top_k`, `min_p`,
   `presence_penalty`, `frequency_penalty`, `logit_bias`, `max_completion_tokens`, `reasoning_effort` and `user`
   never reached vLLM, SGLang, llama.cpp or MLX. Every top-level key now rides through verbatim — across the
   leader→worker hop too — and is merged last into the engine body, so a field the next OpenAI revision adds
@@ -1696,7 +1693,7 @@ checking prompts is the gateway's job in front of it.
   nothing able to take it — every holder drained, lost or silent, no gang ready, the endpoint waking — used to be
   answered `503` + `Retry-After` at once, so under a burst every client retried at the same moment. With a budget
   in the policy snapshot it now waits up to `holdMs` for capacity, is served the moment there is some, and gets
-  exactly the old `503` when the budget runs out. **`holdMs` 0 or absent is the old behaviour, unchanged.**
+  exactly the old `503` when the budget runs out. **`holdMs` 0 or absent is the old behavior, unchanged.**
 - **Bounded.** At most `maxHeld` requests wait at once (64 when unset); past it a request is shed at once. The
   budget counts from the moment the request reached dispatch, so a sleeping engine's wake spends from it rather
   than adding to it. A client that disconnects releases its slot at once.
@@ -1725,7 +1722,7 @@ checking prompts is the gateway's job in front of it.
   because the caller's key may be fine; it is the endpoint that can no longer vouch for any key. The refusal is
   not counted as demand (`unavailable_1m` does not move), the admin surface and worker heartbeats are never
   refused, and a keyless endpoint is untouched. **Unset, 0, or a snapshot with no `issuedAt` is exactly the
-  behaviour before**: the leader serves from whatever snapshot it holds, for as long as it holds it.
+  behavior before**: the leader serves from whatever snapshot it holds, for as long as it holds it.
 
 ## 2026-10-06 — building opod from source now needs Go 1.26, and the leader derives a client IP itself
 
@@ -1737,10 +1734,10 @@ checking prompts is the gateway's job in front of it.
   cannot drift apart the way they just did: the dependency bump failed three jobs with
   `go.mod requires go >= 1.26.0 (running go 1.25.14)` while nothing was wrong with the bump.
 - **The leader no longer uses chi's `middleware.RealIP`**, which v5.3 deprecated under three advisories because
-  forwarding headers are attacker-controlled. The behaviour is unchanged — `X-Forwarded-For`, `X-Real-IP` and
+  forwarding headers are attacker-controlled. The behavior is unchanged — `X-Forwarded-For`, `X-Real-IP` and
   `True-Client-IP` still name the caller in the access log behind an Ingress — and the invariant that made it
   safe is now written down and tested: the rewritten address is a LABEL, and every trust decision (the loopback
-  gate on the bootstrap admin key, the audit actor) reads the TCP peer stashed one middleware earlier. Honouring
+  gate on the bootstrap admin key, the audit actor) reads the TCP peer stashed one middleware earlier. Honoring
   the header only from a trusted proxy CIDR is the stronger answer and would be an addition to the environment
   contract, so it is not made here.
 
@@ -1787,10 +1784,10 @@ checking prompts is the gateway's job in front of it.
   never emitted a call, and nothing in any log said why.
 - **Only the current chat schema is read.** The deprecated `functions` / `function_call` pair is not parsed,
   not served and not refused — it is ignored like any other unknown field.
-- **A request field set to `null` is not a request.** A client that serialises an unset field rather than
+- **A request field set to `null` is not a request.** A client that serializes an unset field rather than
   omitting it sends `"tools": null`; that is now read as "no tools" rather than as a declaration, everywhere the
   three new fields are tested.
-- **A field a worker does not name is dropped one hop short of the engine.** The leader re-serialises every
+- **A field a worker does not name is dropped one hop short of the engine.** The leader re-serializes every
   chat through the shared OpenAI body builder before it reaches a worker, and the worker's own request struct
   named eight fields — so anything new worked against a leader-local engine and silently did nothing on the
   normal path. The worker now carries `response_format`, `tools` and `tool_choice`, and the struct says why the
@@ -1798,13 +1795,6 @@ checking prompts is the gateway's job in front of it.
 
 ## 2026-09-29 — a door trusts its leader, a budget is what the card loses, gangs take turns
 
-- **One gang's stuck create no longer strands its sibling.** The guard against two creates of one model tearing each
-  other's parts down was keyed by the model alone; a gang whose coordinator never came up held its create for the
-  whole formation budget and the healthy sibling, whose parts had been re-created meanwhile, was refused its own
-  create for as long. A named create replaces only its own gang and places only on the nodes it names, so two named
-  creates of different gangs run at once; a whole-model create still excludes every other. (A first attempt at this
-  was reverted the same night: the creates collided through the shared head above, which is what the fix before
-  this one ends.)
 - **A gang create's head is the request's own, never the leader's shared state.** The `head` of a create was written
   into the orchestrator's `OPOD_COORDINATOR_NODE` field and never cleared, so a later or concurrent create read
   whichever head had last been written — a sibling gang's — and fell back to the default picker after a warning.
@@ -1815,7 +1805,7 @@ checking prompts is the gateway's job in front of it.
   create for as long. A named create replaces only its own gang and places only on the nodes it names, so two named
   creates of different gangs run at once; a whole-model create still excludes every other. (A first attempt at this
   was reverted the same night: the creates collided through the shared head above, which the entry above ends.)
-- **A request whose gang cannot be reached is retried on a sibling gang.** A coordinator that could not be dialled
+- **A request whose gang cannot be reached is retried on a sibling gang.** A coordinator that could not be dialed
   — its node died, a part went and llama-server with it — ended the request, although another gang of the same model
   was serving; the walk that already moves a request off an unreachable WORKER now sets the gang aside by its key and
   picks again. With every gang set aside the caller hears "unreachable" (503, retry shortly), never the leader's own
@@ -1825,9 +1815,9 @@ checking prompts is the gateway's job in front of it.
   digest for a file the node held was served. A pinned fetch now hashes a cached file once, records the verified
   digest in the file's cache marker, and answers later pinned fetches from the marker; a mismatch is refused by name
   and the file stays (the pin is wrong, not the file).
-- **A worker that registers again at a new address is dialled there.** The router's client for a node id was built
+- **A worker that registers again at a new address is dialed there.** The router's client for a node id was built
   from the first registration and cached by id, so a worker pod re-created under a pinned id — every
-  certificate-identified worker — was dialled at its previous pod's IP until the leader restarted: heartbeats 200,
+  certificate-identified worker — was dialed at its previous pod's IP until the leader restarted: heartbeats 200,
   every chat "worker could not be reached". A re-register that changes the address or the token drops the cached
   client; nothing else about the node is forgotten.
 - **A worker with a certificate joins with no token.** `opod join <leader-url>` without `?token=` is a certificate join
@@ -1911,7 +1901,7 @@ usage stream, which is what such a layer meters from.
 
 ## 2026-09-28 (evening) — per-route body caps, a stable worker identity, and KV pressure llama.cpp can actually report
 
-- **`internal/controlplane` is `internal/leader`.** The package is the leader process's HTTP surface — gateway, `/admin/v1`, adapters — and the old name read as if core knew of a control plane. Its comments now call whatever writes the plan, auth and policy files "a manager", the term `contract.go` already used. No behaviour change.
+- **`internal/controlplane` is `internal/leader`.** The package is the leader process's HTTP surface — gateway, `/admin/v1`, adapters — and the old name read as if core knew of a control plane. Its comments now call whatever writes the plan, auth and policy files "a manager", the term `contract.go` already used. No behavior change.
 
 - **`/v1` request bodies are capped per route**: 32 MiB for `/chat/completions` (`max_body_bytes` overrides that
   one, as before), 8 MiB for `/embeddings`, 1 MiB for anything else. A body over its cap answers
@@ -1922,7 +1912,7 @@ usage stream, which is what such a layer meters from.
 - **`/loadz` publishes `kv_busy_workers`** (SDK v0.2.6): the mean KV-cache use across reporting workers times
   the worker count — "how many workers' worth of cache is in use" — beside `kv_used_pct`, which is a maximum. A
   horizontal scaler computes replicas as ceil(metric ÷ target), so only a figure that grows with the replica
-  count can ask for more than one step; the control plane's external-scaler KV trigger reads this one.
+  count can ask for more than one step; a manager's scaler can read this one.
 - **llama.cpp KV pressure is slot occupancy**: the shipped llama-server emits no `kv_cache_usage_ratio`, so the
   field read 0 for ever and the autoscaler's KV trigger could never fire. It is now `requests_processing ÷
   total_slots` (from `/props`, read once) — exact once the context is pinned, because each slot owns a fixed
@@ -1972,7 +1962,7 @@ Every item here was measured before it was changed; none changes the wire, and t
 - The mode (`off` | `allow` | `require`), the CA and the revoked serials come from the **auth snapshot the
   leader already watches** (`nodeMtls`, `nodeCertCa`, `revokedCerts`), not from its environment, so a fleet
   moves one endpoint at a time and back again without restarting a leader that is serving. Anything
-  unrecognised is **off**, never `require` — a typo in a policy file must not lock a fleet out of its own
+  unrecognized is **off**, never `require` — a typo in a policy file must not lock a fleet out of its own
   leaders — and a mode asked for with no usable CA stays off and says so.
 - `require` reaches the **two join routes only**. One listener serves the gateway as well, so the handshake
   asks for a certificate and verifies it if given rather than demanding one from every client; a manager's
@@ -2077,7 +2067,7 @@ Every item here was measured before it was changed; none changes the wire, and t
   never spans gangs. `opod shard create <model> --gang g1` names one, `opod shard remove <model> --gang g1`
   and `DELETE /admin/v1/shards/{model_id}/{gang_id}` remove one, and the router picks the **least loaded gang
   whose coordinator is ready**. A bare create still replaces every gang of the model — what it has always
-  meant. Two rules make it safe, and both were wrong while a model could only have one gang: every judgement
+  meant. Two rules make it safe, and both were wrong while a model could only have one gang: every judgment
   is **per gang** (asked over the union, one lost part hid a healthy copy and one ready coordinator vouched
   for a broken sibling), and every id and port **carries its gang** (ports are allocated per node for the
   length of a create, because two gangs may share a worker).
@@ -2103,8 +2093,7 @@ Every item here was measured before it was changed; none changes the wire, and t
   46 GB card and an 8 GB card, the tie falling to whichever came first, and llama.cpp dying on startup
   allocating a 4 GiB KV buffer on the small one.
 - **A probe is not a customer** (feature `probe_header`): a request carrying `X-Opod-Probe` is served like any
-  other and counted in none of `in_flight`, `rpm_1m`, `unavailable_1m` or the idle clock — the control plane's
-  own proof probe was waking gangs the autoscaler had just parked.
+  other and counted in none of `in_flight`, `rpm_1m`, `unavailable_1m` or the idle clock — a manager's own proof probe was waking gangs the autoscaler had just parked.
 - **The probes can have their own port** (feature `probe_port`): `OPOD_PROBE_LISTEN` serves `/healthz`,
   `/readyz`, `/loadz` and `/metrics` on a second, **always-plain** listener, whatever TLS the main one speaks,
   so a scraper or an autoscaler reads a number without being handed a per-endpoint CA — which is how a
@@ -2122,7 +2111,7 @@ Every item here was measured before it was changed; none changes the wire, and t
 ### Auth: nothing on a worker uses a bearer
 
 - **The leader signs its request-path calls to a worker** (`engines.NodeSigned`, implemented by the shared
-  OpenAI-wire client). The router dialled a worker with the worker token in an `Authorization: Bearer` header and no
+  OpenAI-wire client). The router dialed a worker with the worker token in an `Authorization: Bearer` header and no
   signature, so a worker configured HMAC-only (`OPOD_REJECT_BEARER=1`) answered
   `401 unauthorized (HMAC required; bearer disabled)` to every completion — while every other leader→worker call
   already signed. The bearer header still travels for one transition release, as it does everywhere else.
@@ -2170,7 +2159,7 @@ Every item here was measured before it was changed; none changes the wire, and t
   marshals those exact structs, so a manager imports them instead of mirroring.
 - **Images.** `opod-worker-llamacpp-cpu` (CPU build; dev clusters, kind CI) and `opod-worker-llamacpp-intel`
   (SYCL). `images/build.sh` takes `ARCH=arm64` for a local kind on Apple silicon.
-- **Licence.** Apache-2.0 (was PolyForm Shield); DCO sign-off, no CLA (ADR-019).
+- **License.** Apache-2.0 (was PolyForm Shield); DCO sign-off, no CLA (ADR-019).
 
 ## Gateway
 
@@ -2181,18 +2170,16 @@ Every item here was measured before it was changed; none changes the wire, and t
   `sglang.launch_server` are launched by the worker for a placement; engine endpoints and keys per engine via
   env; `GET /admin/v1/capabilities` lists the linked drivers as data (feature `engines`)
 - Hardware auto-detection (mac + linux + NVIDIA) and a default model auto-pick
-- Per-key API keys with rpm / tpm / daily-token quotas, model allowlists, expiry; OpenAI-style
-  `X-RateLimit-*` headers; keys as hashes in a watched `auth.json` when a manager mounts one
+- API keys with an expiry; keys as hashes in a watched `auth.json` when a manager mounts one
 - Per-request fallback: an engine 5xx or timeout retries the catalog's fallback chain within the endpoint
 - Placement cooldown (circuit breaker) per worker; heartbeat-age liveness drives `/readyz`, node and
   shard listings and routing
-- Response cache (in-process, opt-in) and the pre/post guardrail **hook interface** (implementations live
-  in the manager; a webhook rule in the mounted `policy.json` is applied by the leader)
+- Response cache (in-process, opt-in)
 - Errors follow the OpenAI shape with a `type` that follows the status (`unavailable`, `server_error`, …)
 
 ## Catalog and models
 
-- 47 curated entries with `released:` dates and licence metadata enforced by CI; `opod model search|info|ls|ps`
+- 49 curated entries with `released:` dates and license metadata enforced by CI; `opod model search|info|ls|ps`
 - Non-catalog installs: `opod model add hf:owner/repo`, `ollama:tag`, `file:/path.gguf`, `--from my.yaml`;
   user entries persist in `~/.opod/catalog/`
 - Signed catalog files: a minisign `<file>.minisig` beside a directory catalog file is verified against
@@ -2323,14 +2310,13 @@ Every item here was measured before it was changed; none changes the wire, and t
 ## Manager surface
 
 - Frozen, additive-only `/admin/v1` contract (`contract.go`, `GET /admin/v1/version|capabilities`,
-  `TestLeaderContract`): the probes incl. `/metrics`, the two gateway routes, worker register/heartbeat,
+  `TestLeaderContract`): the probes incl. `/metrics`, the gateway routes, worker register/heartbeat,
   nodes (list, drain, undrain, sleep, resume, delete), models (list, load, move), adapters (load, drop),
   healthcheck, `events/stream` and `usage/stream` (cursor + replay + `boot`), shards (list, create, delete a
-  model's gangs, delete one gang) — and **45 feature keys** beside it, which is what a manager should probe
-  instead of sniffing behaviour. `GET /gatewayz`, `POST /admin/v1/usage/push` and `GET /admin/v1/spend` are
+  model's gangs, delete one gang) — and the feature keys beside it, which is what a manager should probe
+  instead of sniffing behavior. `GET /gatewayz`, `POST /admin/v1/usage/push` and `GET /admin/v1/spend` are
   shipped but deliberately **not** frozen yet
-- Every state-changing `/admin/v1` call is an `admin.call` lifecycle event (actor, status) — audit rides
-  the stream; guardrail verdicts too
+- Every state-changing `/admin/v1` call is an `admin.call` lifecycle event (actor, status) — audit rides the stream
 - Managed mode: `OPOD_MANAGED` (`TestSurfacesOff` walks the contract on a managed leader). The
   `OPOD_UI` · `OPOD_EGRESS` · `OPOD_CALLBACKS` switches are retired — the surfaces they switched left
   with ADR-022 — and are still accepted and ignored, in the environment and in `config.yaml`
@@ -2341,7 +2327,7 @@ Every item here was measured before it was changed; none changes the wire, and t
 - `opod up|down|join|status|doctor|version|update|completion`, `opod node ls|show|drain|undrain|remove`,
   `opod model add|load|unload|move|rm|ls|ps|search|info`, `opod shard create|ls|remove`,
   `opod catalog ls|export`, `opod fetch [--snapshot]`, `opod cache ls|prune`,
-  `opod image ls|show|recommend`, `opod token create|ls|edit|renew|expire|revoke`,
+  `opod image ls|show|recommend`, `opod token create|ls|renew|expire|revoke`,
   `opod connect|disconnect <client>` (copy-paste snippets for 15 OpenAI-shape tools), `opod config show`
   (secrets redacted) `|path|edit`
 - Interactive pickers, `--json` everywhere, `NO_COLOR`, a "did you mean" on a mistyped verb
@@ -2368,5 +2354,4 @@ vendor egress (12 hosted providers, key pools, Bedrock/Vertex signing, the `mode
 the Anthropic Messages and audio/rerank adapters, callback sinks (webhooks, Langfuse, S3), dollar budgets
 and `$` cost fields, the usage/audit query APIs (`opod usage|audit`), and the guardrail implementations.
 Each has one home now: the control plane (`opodcp`) — console, Routing, Integrations, Usage, Audit,
-Guardrails pages — driven from core's typed event and usage streams. Core keeps the mechanisms and the
-hook interfaces. Rollback of any core release is a re-pin of the previous leader image digest.
+Guardrails pages — driven from core's typed event and usage streams. Core keeps the mechanisms. Rollback of any core release is a re-pin of the previous leader image digest.

@@ -4,28 +4,52 @@ Importable JSON for the Prometheus metrics that `opod` exposes at `/metrics`.
 
 | File | What it shows |
 |---|---|
-| `cluster-overview.json` | Total RPS, p50/p95/p99 latency across all models, error rate, tokens/s (prompt vs completion), nodes up, loaded-model inventory |
-| `per-model.json` | Same questions filtered to one model (selectable from a Grafana template variable) — useful for capacity planning or debugging a hot model |
-| `per-node.json` | Per-node fleet view — which nodes are up, how many models each is hosting, full loaded-model table |
+| `cluster-overview.json` | Total RPS, p50/p95/p99 latency across all models, error rate, tokens/s (prompt vs completion). Its "Nodes up" and "Loaded models per node" panels stay empty (see below) |
+| `per-model.json` | Same questions filtered to one model (selectable from a Grafana template variable) — useful for capacity planning or debugging a hot model. Its "Nodes this model is loaded on" panel stays empty (see below) |
+| `per-node.json` | Meant as a per-node fleet view. **All four panels stay empty today**: they read only the two series that nothing sets (see below) |
 
-All three render against these five series, declared in `internal/metrics/metrics.go`:
+The dashboards read these three series, which carry data:
 
 - `opod_requests_total{model,protocol,outcome}` — counter
 - `opod_request_duration_seconds{model,protocol,outcome}` — histogram
 - `opod_request_tokens_total{model,direction}` — counter (`direction` is `prompt`|`completion`)
+
+**Two more are declared but never set**, so they do not appear on `/metrics` and their panels show "No data":
+
 - `opod_model_loaded{model,node}` — gauge (0/1)
 - `opod_node_up{node,hostname}` — gauge (0/1)
 
-Those five are a **deliberate subset**. `/metrics` exposes more, and they are worth a panel if you
+`opod_router_attempt_duration_seconds{model,outcome}` is in the same state; no bundled panel reads it. For
+the same questions, use what the leader does publish:
+
+| Question | Where to read it |
+|---|---|
+| Which nodes are up, and what does each hold? | `opod node ls`, or `GET /admin/v1/nodes` with an admin key |
+| How many workers can take a request now? | `workers` on `GET /loadz` |
+| Which nodes are serving, in Prometheus? | `opod_router_inflight{node}` (requests in flight per node) and `opod_worker_slots{node}` (requests its engine serves at once; absent for a worker that states none) |
+
+The three series that carry data are a **deliberate subset**. `/metrics` exposes more, and they are worth a panel if you
 build your own: `opod_time_to_first_token_seconds{model}` (streamed answers only — the number a user
 feels), the router series (`opod_router_picks_total{path,outcome}`, `opod_router_inflight{node}`,
-`opod_router_fallback_total{op,reason}`, `opod_router_attempt_duration_seconds{model,outcome}`,
+`opod_router_fallback_total{op,reason}`,
 `opod_router_cooldowns_active`, `opod_router_sticky_hits_total{outcome}`), the response cache
 (`opod_cache_hits_total{path}` / `opod_cache_misses_total{path}`), the admission gate
 (`opod_admission_slots{model}`, `opod_admission_in_flight{model,class}`, `opod_admission_held{class}`,
-`opod_admission_wait_seconds{class}`, `opod_admission_shed_total{class,reason}`), the usage queue
-(`opod_usage_queue_bytes`, `opod_usage_dropped_total{reason}`, `opod_usage_sent_total`) and the
-prefill/decode handoff (`opod_pd_handoff_total{outcome}`). `internal/metrics/metrics.go` is the list that decides.
+`opod_admission_wait_seconds{class}`, `opod_admission_slot_waits_total{class}`, `opod_admission_held_total{outcome}`,
+`opod_admission_shed_total{class,reason}`, `opod_admission_ungoverned_workers{model}`), the usage queue
+(`opod_usage_queue_bytes`, `opod_usage_queue_records`, `opod_usage_dropped_total{reason}`, `opod_usage_sent_total`,
+`opod_usage_export_errors_total`) and the prefill/decode handoff (`opod_pd_handoff_total{outcome}`,
+`opod_pd_handoff_seconds{prefill,decode}`, and per worker `opod_pd_transfer_bytes_total{node}`,
+`opod_pd_transfer_seconds_total{node}`, `opod_pd_transfers_total{node}`, `opod_pd_kv_fetch_requests{node,stage}`).
+There are also three gauges under vLLM's names (`vllm:num_requests_waiting`, `vllm:num_requests_running`,
+`vllm:kv_cache_usage_perc`), described in [docs/SCALING-SIGNALS.md](../docs/SCALING-SIGNALS.md). The code that
+decides is `internal/metrics/metrics.go`, plus `pdtransfer.go` and `vllmalias.go` in `internal/leader/`.
+
+Example: the p95 time to first token per model, over five minutes:
+
+```promql
+histogram_quantile(0.95, sum by (le, model) (rate(opod_time_to_first_token_seconds_bucket[5m])))
+```
 
 For anything the metrics cannot answer about *capacity* — queue depth, KV-cache use, TTFT
 percentiles, how many workers hold a card with a dead engine — read `GET /loadz` instead; it is the
@@ -68,4 +92,4 @@ Tested against Grafana 10.x and 11.x with `schemaVersion: 39`. Older Grafana (�
 
 ## Modifying
 
-These are intentionally minimal — five series, three dashboards. Fork them if you want richer cuts (the router and TTFT series above, per-protocol breakdowns, alert rules, multi-cluster mixins). Upstream PRs welcome if you find a panel that's broadly useful.
+These are intentionally minimal — three dashboards over a handful of series. Fork them if you want richer cuts (the router and TTFT series above, per-protocol breakdowns, alert rules, multi-cluster mixins). Upstream PRs welcome if you find a panel that's broadly useful.

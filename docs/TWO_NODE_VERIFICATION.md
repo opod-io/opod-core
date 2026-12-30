@@ -163,8 +163,6 @@ On the worker, re-run the `opod join` command. After one heartbeat:
 
 ## Reporting back
 
-Once you've completed steps 1–7 successfully on real hardware:
+When steps 1–7 pass on real hardware, open an issue (or a PR against this doc) that names the two machines you used: OS, arch and RAM.
 
-1. Open an issue (or PR against this doc) noting the run, listing the two machines you used (OS + arch + RAM) so we capture the actual verified matrix.
-
-If something *did* break, open an issue with the relevant transcript and the `opod doctor` output from both machines.
+If a step fails, open an issue with the relevant transcript and the `opod doctor` output from both machines.

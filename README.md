@@ -11,7 +11,7 @@
 
 [**opod.io**](https://opod.io) · [**Enterprise: Opod Control Plane**](#-enterprise-opod-control-plane) · [Engines](docs/ENGINES.md) · [Discussions](https://github.com/opod-io/opod-core/discussions) · [Contributing](CONTRIBUTING.md) · [Support](SUPPORT.md) · Apache-2.0
 
-**Maintainer:** [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — [hadi.work.ca@gmail.com](mailto:hadi.work.ca@gmail.com) · [hadi@opod.io](mailto:hadi@opod.io)
+**Maintainer:** [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — [support@opod.io](mailto:support@opod.io)
 
 > **Pool the GPUs you already own.** Two 24 GB cards in two PCs hold one model that fits neither. An NVIDIA card and an AMD or Intel card can serve the same model. A box with two NVIDIA cards serves one model across both. Every machine sits behind one OpenAI-compatible URL and one API key.
 >
@@ -26,7 +26,7 @@
 | Part | What it is | Where |
 |---|---|---|
 | **Opod core** (this repo) | The open runtime: `opod up` (leader) and `opod join` (worker). Apache-2.0, CLI only | here |
-| **Opod Control Plane** (`opodcp`) | **The enterprise product on top of core** — see [below](#-enterprise-opod-control-plane) | [opod.io](https://opod.io) · [hadi@opod.io](mailto:hadi@opod.io) |
+| **Opod Control Plane** (`opodcp`) | **The enterprise product on top of core** — see [below](#-enterprise-opod-control-plane) | [opod.io](https://opod.io) · [support@opod.io](mailto:support@opod.io) |
 
 ### 🏢 Enterprise: Opod Control Plane
 
@@ -42,7 +42,7 @@ Core is complete on its own: everything on this page is open source with no usag
 | Your identity system | SSO with any OIDC provider, roles, audit |
 | A screen for operators | A web console for endpoints, GPUs, rollouts, keys and usage |
 
-The Control Plane drives core through the same open contract a script would (the `/admin/v1` routes, the mounted plan and auth files), so the leaders keep serving when it is down. **Free for up to 4 GPUs.** Licences and support: **[opod.io](https://opod.io)** · **[hadi@opod.io](mailto:hadi@opod.io)**.
+The Control Plane drives core through the same open contract a script would (the `/admin/v1` routes, the mounted plan and auth files), so the leaders keep serving when it is down. **Free for up to 4 GPUs.** Licenses and support: **[opod.io](https://opod.io)** · **[support@opod.io](mailto:support@opod.io)**.
 
 ## 🗺️ Where Opod sits
 
@@ -220,7 +220,7 @@ opod shard create llama-3.3-70b-sharded      # no count: Opod picks the fewest p
 opod shard ls                                # parts + the coordinator that serves the gang
 ```
 
-How big a model fits: with no count, Opod asks for the weights plus 20 %, and keeps 20 % of each card free. Two 24 GB cards take weights of about 32 GB; the 4-bit 70B file (43 GB) needs three. A count you name is not checked against memory.
+How big a model fits: with no count, Opod asks for the weights plus 20%, and keeps 20% of each card free. Two 24 GB cards take weights of about 32 GB; the 4-bit 70B file (43 GB) needs three. A count you name is not checked against memory.
 
 The 70B entry reads a local GGUF on the leader; `opod model info llama-3.3-70b-sharded` names the file and its path. Requests for the model now go to the gang like any other model. Details, flags and several gangs of one model: [Sharded models](#sharded-models-split-one-brain-across-multiple-machines).
 
@@ -474,7 +474,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 - **One URL for many endpoints** (`opod up --role door --routes <file>`): a door reads each request's `model`, finds the endpoint that answers it in a watched routes file (`{revision, routes[{alias, upstream, model, ca}]}`) and forwards the request there unchanged, streaming included. A name route is a lookup, not a router — no worker choice, no retry, no fallback. An **auto route** maps one name to an ordered list of endpoints (`pick: first` or `least-loaded` from each one's `/loadz`) and tries the next one, up to `maxHops`, on a 429, a 5xx, a context-length refusal or no answer — never once a stream has started. Either way the door holds no credential: the endpoint's leader checks the caller's key, and every answer names the endpoint that served it in `X-Opod-Endpoint`. `GET /v1/models` lists the models whose endpoint accepts the caller's key; an unknown model is OpenAI's `404 model_not_found`
 - Cross-platform workers: Mac (MLX), Linux+NVIDIA (vLLM, SGLang, llama.cpp, TensorRT-LLM — one node only, from NVIDIA's own `nvcr.io` image, used as NVIDIA publishes it), Linux+AMD (llama.cpp ROCm and vLLM ROCm both proven on a Radeon host; SGLang ROCm is an Instinct-only upstream build, not run by us), Linux+Intel Arc (llama.cpp SYCL and SGLang XPU both proven on an Arc A770; vLLM XPU needs an Xe2 card and has not served yet), Tenstorrent (vLLM on tt-metal, proven), CPU (llama.cpp)
 - No HA leader in core: a leader that dies is restarted by whatever runs it (systemd, Kubernetes); workers re-register by themselves
-- **Uneven layer splits, per worker** — `flags.tensor_split` (llama.cpp) and `flags.pp_layer_partition` (vLLM, SGLang) are declared per engine and validated, so a worker can weight its own split towards a bigger card instead of being bounded by the smallest. **On a llama.cpp gang the split is in force too**: a gang's flags reach its coordinator, and on a 48 GB and an 8 GB card `tensor_split` `12,8` left 11.0 GB on the one and 6.4 GB on the other, serving (measured 2026-09-29). **A vLLM or SGLang gang is not there**: `pp_layer_partition` is delivered and each rank loads its share, but the one vLLM gang it was tried on never finished starting, so do not plan a cross-machine split on those engines
+- **Uneven layer splits, per worker** — `flags.tensor_split` (llama.cpp) and `flags.pp_layer_partition` (vLLM, SGLang) are declared per engine and validated, so a worker can weight its own split toward a bigger card instead of being bounded by the smallest. **On a llama.cpp gang the split is in force too**: a gang's flags reach its coordinator, and on a 48 GB and an 8 GB card `tensor_split` `12,8` left 11.0 GB on the one and 6.4 GB on the other, serving (measured 2026-09-29). **A vLLM or SGLang gang is not there**: `pp_layer_partition` is delivered and each rank loads its share, but the one vLLM gang it was tried on never finished starting, so do not plan a cross-machine split on those engines
 - **A worker says when its leader accepts it** (`worker_readyz`): `GET /readyz` on the worker's own port answers `200` only while the leader accepted its last register or heartbeat **and** its engine answers, else `503` saying which; `?join=only` asks the join alone (a gang part whose engine the leader starts later). Point a readiness probe there and keep `/healthz` for startup, so a worker its leader refuses leaves its Service, and a leader restart does not restart the workers
 - **A worker says goodbye on `SIGTERM`** — a process being stopped leaves the router's rotation at once, instead of costing a request per shutdown while its heartbeat ages out
 
@@ -494,7 +494,7 @@ opod token renew k_abc --ttl 30d                           # extend expiry
 
 - Prometheus metrics endpoint (`/metrics`) — per-model RPS, latency, tokens, errors — plus `vllm:num_requests_waiting`, `vllm:num_requests_running` and `vllm:kv_cache_usage_perc` beside the `opod_*` names, so a picker that reads vLLM's names can route to a leader unmodified
 - `GET /loadz` for an external autoscaler: in-flight, rpm, waking 503s, TTFT p50/p95, how many workers hold a card with a dead engine, plus the workers' own engine signals (KV-cache %, queue depth, tokens/s, prefix-cache hits) gathered from their heartbeats — a sharded endpoint's pressure comes from its gang coordinator. `OPOD_PROBE_LISTEN` puts the probes on a second, always-plain port so a scraper needs no certificate, and a request marked `X-Opod-Probe` is served like any other and counted in none of it. `GET /gatewayz` is the same idea for the front doors: how many there are and what the endpoint carries across them. See [docs/SCALING-SIGNALS.md](docs/SCALING-SIGNALS.md). How to lay out prompts so the prefix cache is reused: [docs/PROMPT-CACHE.md](docs/PROMPT-CACHE.md)
-- Per-call usage records (model, protocol, operation, tokens, cached prompt tokens, request class, latency, time to first token, worker, outcome — `ok`, `error` and `cancelled` alike: a caller who hangs up mid-stream still leaves a record), pushed as one OTLP log record per request to `OPOD_USAGE_OTLP_ENDPOINT` — your collector, or a control plane. The leader keeps no usage table: records wait in a queue bounded by `OPOD_USAGE_QUEUE_MB` (default 64 MiB, about 440 000 records) and leave it only on the receiver's 2xx, so an outage loses nothing until the queue is full; past that the oldest go first, counted on `opod_usage_dropped_total`. Each record carries `opod.leader.boot` + `opod.usage.seq`, a key a receiver deduplicates a resend by
+- Per-call usage records (model, protocol, operation, tokens, cached prompt tokens, request class, latency, time to first token, worker, outcome — `ok`, `error` and `cancelled` alike: a caller who hangs up mid-stream still leaves a record), pushed as one OTLP log record per request to `OPOD_USAGE_OTLP_ENDPOINT` — your collector, or a control plane. The leader keeps no usage table: records wait in a queue bounded by `OPOD_USAGE_QUEUE_MB` (default 64 MiB, about 440,000 records) and leave it only on the receiver's 2xx, so an outage loses nothing until the queue is full; past that the oldest go first, counted on `opod_usage_dropped_total`. Each record carries `opod.leader.boot` + `opod.usage.seq`, a key a receiver deduplicates a resend by
 - Admin actions and lifecycle events are recorded and streamed on `/admin/v1/events/stream`, by cursor with replay, to whatever manager or script follows it
 - OpenTelemetry / OTLP traces. Set `observability.otlp_endpoint` (or `OPOD_OTLP_ENDPOINT`) to your collector — e.g. `http://localhost:4318` — and Opod emits a full span hierarchy per request: `http.request` → `router.Chat` (covers the whole stream) → `router.Chat.attempt` (one per fallback retry) → `<engine>.Chat` (engine call with prompt/completion token counts). All six engine drivers (ollama, vllm, sglang, mlx, llamacpp, trtllm) export the same span shape. W3C `traceparent` propagation is always on so Opod participates correctly between two services that both export, and every engine call carries the trace on (through the worker, into vLLM, SGLang, llama.cpp, TensorRT-LLM or ollama), so an engine that exports its own spans joins the caller's trace; the leader's own load, unload, wake, tokenize and fallback calls carry it too. Attempt spans name the gang, its head worker and the request class; driver spans carry the engine's cached-token count when it reports one. `OPOD_TRACE_SAMPLE_RATIO` (0–1, default 1) samples the traces the leader starts; a sampled caller is always kept. Empty endpoint = no-op (zero overhead beyond the NoopTracerProvider).
 - OTLP logs. Set `OPOD_OTLP_LOGS_ENDPOINT` and the leader's own `slog` records also go to your collector (and through it to Loki, Splunk, Datadog, Elastic…), beside stderr, never instead of it. `log_level` applies to both; a slow or absent collector drops the oldest queued records and never delays a request. A collector that wants a token or sits behind a path: `OPOD_OTLP_HEADERS=Authorization=Bearer <token>` applies to traces and logs, and an endpoint's URL path is kept as a prefix (`https://gw.example.com/otel` → `…/otel/v1/logs`).
@@ -504,7 +504,7 @@ opod token renew k_abc --ttl 30d                           # extend expiry
 - One-line install (`curl | sh`)
 - One-line model add (`opod model add qwen3.6-27b`) with a real progress bar and `--dry-run` preview
 - One-line client config (`opod connect <tool>` prints the snippet)
-- Interactive picker for `opod model add|info|remove` and `opod connect` — no need to memorize IDs
+- Interactive picker for `opod model add|info|remove|load|unload` and `opod connect` — no need to memorize IDs
 - Shell completion for bash / zsh / fish (`opod completion <shell>`)
 - Sensible defaults, no required flags
 - `--json` on the read commands, for scripts
@@ -549,12 +549,12 @@ Opod ships a curated catalog of **49 open-weight models**, embedded in the binar
 |---|---|
 | **Edge (≤4 GB RAM)** | `llama-3.2-1b`, `llama-3.2-3b`, `nomic-embed-text` (embeddings), `moondream3` (vision) |
 | **Consumer big (16-32 GB)** | `gpt-oss-20b` ⭐, `qwen3.6-27b` ⭐, `gemma4-26b`, `gemma4-31b` (vision), `qwen3-30b`, `qwen3-coder-30b`, `qwen3-vl-32b` (vision), `qwen-coder-32b` |
-| **Single 80 GB GPU** | `llama-3.3-70b-sharded`, `gpt-oss-120b`, `llama-4-scout` (10M ctx, multimodal), `glm-4.5-air-sharded` (agentic MoE) |
+| **Single 80 GB GPU** (or a gang of smaller cards for the `-sharded` ids) | `llama-3.3-70b-sharded`, `gpt-oss-120b`, `llama-4-scout` (10M ctx, multimodal), `glm-4.5-air-sharded` (agentic MoE) |
 | **Sharded frontier (≥128 GB combined)** | `step-3.7-flash-sharded` ⭐ (Apache-2.0), `deepseek-v4-flash-sharded`, `nemotron-3-ultra-sharded` (Mamba-MoE, 1M ctx), `glm-4.6-sharded` (agentic coder), `glm-5.1-sharded`, `glm-5.2-sharded` (1M ctx), `kimi-k2.6-sharded` |
 
 ⭐ = current top picks (reviewed September 2026). The table is a selection of the 49 catalog entries; [MODELS.md](MODELS.md) has the full picker table with sizes, RAM floors, and licenses.
 
-Run `opod model search` to list everything live with sizes and capabilities, or `opod model info <id>` for one model's full spec. Add `--sort=released` for newest-first, `--since 2026-01-01` to filter by date, or `--json` for machine-readable output. `opod model ls`, `opod status`, `opod config show` and `opod cache ls|prune` also accept `--json`. Running any `opod model add|info|remove` or `opod connect` with no ID launches an interactive picker (type to filter; arrow keys to navigate). Output is colored when stdout is a TTY; set `NO_COLOR=1` (or `OPOD_NO_COLOR=1`) to disable.
+Run `opod model search` to list everything live with sizes and capabilities, or `opod model info <id>` for one model's full spec. Add `--sort=released` for newest-first, `--since 2026-01-01` to filter by date, or `--json` for machine-readable output. `opod model ls|ps`, `opod node ls|show`, `opod shard ls`, `opod token ls`, `opod status`, `opod config show` and `opod cache ls|prune` also accept `--json`. Running any `opod model add|info|remove|load|unload` or `opod connect` with no ID launches an interactive picker (type to filter; arrow keys to navigate). Output is colored when stdout is a TTY; set `NO_COLOR=1` (or `OPOD_NO_COLOR=1`) to disable.
 
 Engine reliability: when Opod auto-spawned the engine itself (`opod up` with `OPOD_ENGINE=llamacpp`), a health watchdog polls every 30 s and force-restarts the process after three consecutive failures — so a hung `llama-server` no longer requires manual intervention. For user-managed engines (Ollama, vLLM) Opod leaves the process alone but `/v1/chat/completions` now returns a typed `engine_unreachable` error with the engine name, endpoint, and the exact command to start it (`ollama serve`, `mlx_lm.server …`, etc.) when the engine isn't responding.
 
@@ -821,7 +821,7 @@ catalog_dir: ""                       # empty → the embedded catalog + overrid
 max_body_bytes: 0                     # request-body cap on /v1/chat/completions and /v1/messages
                                       # (+ /count_tokens) in bytes; 0 → built-in 32 MiB. Fixed caps elsewhere: 8 MiB for
                                       # /v1/embeddings and /v1/rerank, 1 MiB for any other /v1 route
-trust_proxy_headers: false            # honour X-Forwarded-Host/-Proto when deriving the public base URL
+trust_proxy_headers: false            # accepted, but nothing reads it today
 block_private_targets: false          # accepted, but has NO effect today: nothing in core reads it
 
 storage:
@@ -980,7 +980,7 @@ or a worker and have **no YAML equivalent** — this is the surface a control pl
 
 A few more are read outside that contract, by the CLI rather than by a serving process:
 `OPOD_MODELS_DIR` (the default `--dir` for `opod fetch` and `opod cache`), `OPOD_TOKEN` and `OPOD_BASE_URL`
-(which key and leader the CLI talks to — the admin verbs too: `shard *`, `model ps|load|move`, `model add --node`, `node drain|undrain|remove`, `config show`), `OPOD_API_KEY` and `OPOD_BATCH_INPUT_URL` / `OPOD_BATCH_OUTPUT_URL` /
+(which key and leader the CLI talks to — the admin verbs too: `shard *`, `model ps|load|unload|move`, `model add --node`, `node drain|undrain|sleep|resume|remove`, `status`, `cache responses`, `config show`), `OPOD_API_KEY` and `OPOD_BATCH_INPUT_URL` / `OPOD_BATCH_OUTPUT_URL` /
 `OPOD_BATCH_ERROR_URL` (for `opod batch run`), `OPOD_UNLOAD_ON_EXIT`, `OPOD_NO_COLOR` / `NO_COLOR`, and `EDITOR`
 (for `opod config edit`).
 
@@ -1179,7 +1179,7 @@ opod node ls
 
 `STATE` is what the leader acts on, computed at read time from the row: `ready`, `joining`, `draining`,
 `lost` (heartbeats stopped) or `engine-silent` (still heartbeating, but its engine has not answered it for
-the heartbeat bound). `LAST HB` is the last heartbeat's time (RFC 3339). `opod node ls --json` prints the same rows; `opod node show <id> --json` one full record.
+the heartbeat bound). `LAST HB` is the last heartbeat's time (RFC 3339). `opod node ls --json` prints the same rows.
 
 ### Inspect a node
 
@@ -1187,7 +1187,8 @@ the heartbeat bound). `LAST HB` is the last heartbeat's time (RFC 3339). `opod n
 opod node show n_abc123
 ```
 
-Prints the node record as JSON: hardware, engine, state, last heartbeat and the models its engine has loaded.
+Prints its state and last heartbeat, platform and memory, address, and the models its engine has loaded. Add `--json`
+for every field of the record.
 
 ---
 
@@ -1254,7 +1255,7 @@ How it works:
 - **Admission** checks the model's footprint (weights + ~20% overhead) against
   (total minus a 20% OS reserve, tunable via `placement.reserve_percent`).
 - **`--swap`** evicts only as many models as needed, least-recently-used first
-  (from the usage log), never pinned ones. Victims are **drained** — the router
+  (by each model's last request), never pinned ones. Victims are **drained** — the router
   stops sending them requests and in-flight ones finish (up to
   `placement.drain_timeout_seconds`, default 30) — then unloaded and
   audit-logged (`model_evicted`). Evicted models stay installed and reload on
@@ -1292,7 +1293,7 @@ Ollama-library entry → no image), narrows a model that must be split across wo
 (`rpc`, `ray`, `sglang`), and stars one pick per vendor — images proven on hardware first. Everything it passed over is listed
 with the reason. Whether the model fits a card is `min_vram_gb` in the answer and your call. Every sub-verb takes
 `--json`; image fields are `name`, `repository`, `role`, `engine`, `vendor`, `arch`, `dockerfile`, `base`, `weights`,
-`gang`, `proven`, `hardware`, `families`, `requires`, `summary`, `notes` (plus `tag` on a release binary — there is no floating `latest`, pin a digest).
+`gang`, `proven`, `hardware`, `families`, `requires`, `upstream`, `summary`, `notes` (plus `tag` on a release binary — there is no floating `latest`, pin a digest).
 
 ### Remove a model
 
@@ -1489,7 +1490,7 @@ All `/admin/v1` routes require an admin key (`opod token create --admin`), excep
 
 ## CLI reference
 
-The CLI is core's interface: a cluster is run with the commands here, and the leader's `/admin/v1` routes do the same from a script (runtime LoRA adapters are API-only today). `opod model add|info|remove` and `opod connect` open an interactive picker (type to filter, ↑↓/enter) when called without an ID.
+The CLI is core's interface: a cluster is run with the commands here, and the leader's `/admin/v1` routes do the same from a script (runtime LoRA adapters are API-only today). `opod model add|info|remove|load|unload` and `opod connect` open an interactive picker (type to filter, ↑↓/enter) when called without an ID.
 
 ```
 # --- lifecycle ---
@@ -1529,8 +1530,8 @@ opod version                     Print version
 opod version --features          Print the leader's feature keys (the leader image's io.opod.leader.features label)
 
 # --- nodes ---
-opod node ls                     List nodes
-opod node show <id>              Inspect a node
+opod node ls [--json]            List nodes
+opod node show <id> [--json]     Inspect a node (--json: every field)
 opod node drain <id>             Drain a node (no new requests or shard parts; in-flight finishes)
 opod node undrain <id>           Put a drained node back in rotation
 opod node sleep <id>             Free a vLLM worker's GPU memory, engine kept running
@@ -1588,6 +1589,8 @@ opod fetch --snapshot <hf-repo>[@rev] [--dir D]
                                   gated or private), hub-token-refused (the token is
                                   not accepted), hub-access-denied (the token is good
                                   and its account may not read this repo)
+                                  --log-format text|json picks the progress lines'
+                                  format (default text)
 opod cache ls [--dir D] [--json] What is cached, what is ours, when it was last used
 opod cache prune [--dir D] [--keep a.gguf,repo@rev] [--min-age 24h] [--target-free GB]
                  [--sweep 24h] [--apply] [--json]
@@ -1603,7 +1606,7 @@ opod cache kv-prune --dir D --max-gb N [--keep a,b] [--every 10s] [--apply] [--j
 opod batch run (--input <file|url> | --input-url <signed url>) --base-url <url>
                --dir D [--concurrency 8|auto] [--max-concurrency 256] [--file-order]
                [--model-map alias=id] [--ca PEM]
-               [--ready-timeout 5m] [--drain 20s] [--timeout 10m] [--progress-every 5s]
+               [--ready-timeout D] [--drain 20s] [--timeout 10m] [--progress-every 5s]
                [--output-url <signed PUT>] [--error-url <signed PUT>]
                [--status-url <…/v1/batches/<id>>]
                                   Send an OpenAI batch input (JSONL: custom_id,
@@ -1614,7 +1617,9 @@ opod batch run (--input <file|url> | --input-url <signed url>) --base-url <url>
                                   kill lands in errors.jsonl as "interrupted".
                                   D belongs to one input and one run at a time:
                                   another input is refused, and a second run
-                                  waits up to --ready-timeout, then is refused.
+                                  waits up to --ready-timeout, then is refused
+                                  (default 0: refused at once). The same wait
+                                  covers a server that is not answering yet.
                                   Lines sharing a leading prompt are sent
                                   together, so the engine's prefix cache reuses
                                   it; --file-order sends in file order instead.
@@ -1629,11 +1634,13 @@ opod batch run (--input <file|url> | --input-url <signed url>) --base-url <url>
                                   after its Retry-After, within --timeout.
                                   SIGINT cancels at the next line; SIGTERM cancels
                                   only when the --status-url batch is no longer
-                                  in_progress, else exits 75 to be resumed.
+                                  validating or in_progress, else exits 75 to be resumed.
                                   --output-url/--error-url PUT the (partial)
                                   results either way, with no key (the URL is
                                   the credential; $OPOD_BATCH_*_URL by default).
-                                  Key: $OPOD_API_KEY
+                                  Key: $OPOD_API_KEY, else $OPENAI_API_KEY.
+                                  Unset flags read $OPOD_BATCH_INPUT_URL,
+                                  $OPOD_BASE_URL and, for --ca, $OPOD_LEADER_CA
 
 # --- sharded models (one model split across N machines) ---
 opod shard create <model> [N] [--nodes a,b,c] [--tp N] [--pp N] [--gang ID] [--dry-run]
@@ -1643,14 +1650,14 @@ opod shard create <model> [N] [--nodes a,b,c] [--tp N] [--pp N] [--gang ID] [--d
                                   serves in parallel. Without --gang, a create
                                   replaces every gang of the model. --dry-run checks
                                   the shape and creates nothing)
-opod shard ls                    List every part + coordinator, per gang
+opod shard ls [--json]           List every part + coordinator, per gang
 opod shard remove <model> [--gang ID] [--yes]
                                   Tear down a sharded model, or just one gang
                                   (prompts unless --yes)
 
 # --- API keys / tokens ---
 opod token create [name]         Issue an API key (--admin, --node, --ttl 7d, --expires-at DATE)
-opod token ls                    List API keys
+opod token ls [--json]           List API keys
 opod token renew <id>            Extend expiry (--ttl DURATION | --expires-at DATE)
 opod token expire <id> [--in D]  Expire a key now (or in DURATION, e.g. --in 1h)
 opod token revoke <id>           Revoke a key
@@ -1809,5 +1816,5 @@ Opod stands on the shoulders of:
 
 - Website: https://opod.io
 - GitHub: https://github.com/opod-io/opod-core
-- Maintainer: [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — `hadi.work.ca@gmail.com`
+- Maintainer: [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — `support@opod.io`
 - Security disclosures: see [SECURITY.md](SECURITY.md)

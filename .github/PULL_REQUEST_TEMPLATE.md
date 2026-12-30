@@ -11,7 +11,7 @@ Closes #
 
 ## Type of change
 
-<!-- Tick all that apply. -->
+<!-- Check all that apply. -->
 
 - [ ] Bug fix (non-breaking, restores intended behavior)
 - [ ] New feature (non-breaking, adds a capability)

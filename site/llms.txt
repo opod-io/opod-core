@@ -34,4 +34,4 @@
 - Status: early access, chart and control plane 0.1.0. No signed release yet.
 - API shape: OpenAI-compatible only.
 - Not included: invoices/cost rating (usage facts only), hard multi-tenant isolation for shared packing, tool calling and structured output at the gateway (dropped before the engine today). A tensor-parallel group MAY cross a node (ADR-068) — the product says what that costs on the fabric it has rather than refusing; pipeline parallelism is still the cheap shape on ordinary networking.
-- Contact: hadi@opod.io
+- Contact: support@opod.io

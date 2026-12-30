@@ -31,7 +31,7 @@ Put the parts that are the same for many requests at the start, and the parts th
 - **A timestamp, request id or user name at the top** of the system prompt. Move it to the end of the last message.
 - **Tools in a different order** from one request to the next (a map iterated in random order, a list built from a
   set). Sort them by name once.
-- **JSON whose key order changes.** Serialise with a fixed key order (sorted keys) wherever a structure is part of
+- **JSON whose key order changes.** Serialize with a fixed key order (sorted keys) wherever a structure is part of
   the prompt.
 - **Whitespace or formatting that varies** — trailing spaces, different line endings, a template that sometimes adds a
   blank line. The cache compares tokens, not meaning.
@@ -51,7 +51,7 @@ setting.
 ## How to see whether it works
 
 The engines count prefix-cache hits and queries; opod's leader reports the hit rate on `/loadz` as
-`prefix_hit_pct` (on vLLM hit tokens ÷ looked-up tokens over all workers, so weighted by traffic), and the control plane shows it on the endpoint page (*Load*). A long average prompt with a low hit
+`prefix_hit_pct` (on vLLM hit tokens ÷ looked-up tokens over all workers, so weighted by traffic). A long average prompt with a low hit
 rate means the prompts share little prefix: check the order of their parts first. A hit rate that drops at the same
 time every day usually means a date in the chat template.
 

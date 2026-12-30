@@ -31,7 +31,7 @@ tag (read-only, `crane` or `docker buildx`, no daemon) and rewrites the three pl
 rebuild, commit the pins on their own. An override (`VLLM_AMD_BASE=…`, `--build-arg BASE=…`) should name a digest too.
 
 **Signed, with an SBOM (CI lane only).** Every image the release lane pushes is signed keyless through Sigstore and
-carries a **package-level SPDX SBOM** as an attestation — every package, version and licence in the image, most of
+carries a **package-level SPDX SBOM** as an attestation — every package, version and license in the image, most of
 which is someone else's base. Package-level on purpose: with a record per file the vLLM image's document is 36 MB and
 the public transparency log rejects the attestation (16 MB is accepted), so until 2026-09-19 only the leader and the
 llama.cpp CPU/CUDA workers ever carried one. Read it without pulling the image:
@@ -55,7 +55,7 @@ rather than compile it under emulation. Bootstrap one from an already published 
 `RPC_SOURCE=<image> images/build.sh rpc-bootstrap [vendor]`.
 
 **After a `LLAMA_RELEASE` bump, `proven: true` on a gang row has to be earned again.** A new release can break a
-pair without breaking a single-card serve: the SYCL reorder optimisation once attached backend data that the RPC
+pair without breaking a single-card serve: the SYCL reorder optimization once attached backend data that the RPC
 server refuses, and only an all-Intel gang showed it (fixed by `GGML_SYCL_ENABLE_OPT=0`, `e763153`). Before the
 bump ships, form a two-part gang on each vendor whose row says `gang: rpc` and `proven: true`
 and send it a request; set `proven: false` on any that does not answer.
@@ -78,12 +78,18 @@ manager that pins a leader by digest can read it from the registry before any po
 decide whether the pinned leader has a TLS listener. An image without the label (built before it existed, or some
 other way) says nothing, and a reader should assume the oldest leader. Read it the same way as the label above.
 
+**The `io.opod.gpu.families` label.** The GPU generations the image's compiled code was built for, comma-separated:
+`nvidia:turing,nvidia:ampere,…`, `amd:cdna`, `intel:xe2`. Engine and vendor alone do not say it: SGLang's ROCm build
+covers Instinct (`amd:cdna`) only, vLLM's also covers `amd:rdna3` and `amd:rdna4`. Both lanes stamp it from the image's
+`families` row in `images.yaml`; print the value with `images/build.sh families opod-worker-vllm-amd`. An image without
+the label says nothing: treat its families as unknown, not as none.
+
 **`images.yaml` is this table as data** — engine, vendor, platforms, weight format, gang scheme (`rpc` | `ray` | `sglang` | none),
 whether the image has served on the hardware it names, what the node must provide, and its limits. It is embedded in
 the binary and printed by `opod image ls | show <image> | recommend <model>` (`--json` for a script or an agent), so
 "which image serves this model on that accelerator" has one answer that needs no checkout. **A new image is a row in
 four places** — `build.sh`, `images.yml`, this table and `images.yaml`; `cmd/opod/images_drift_test.go` fails until
-the manifest names the same Dockerfile, base tag and platforms as `build.sh`, and until `gang: rpc` matches the label below.
+the manifest names the same Dockerfile, base tag and platforms as `build.sh`, and until `gang: rpc` matches the `io.opod.llamacpp.rpc` label above.
 
 | Image | Dockerfile | BASE |
 |---|---|---|
@@ -99,7 +105,7 @@ the manifest names the same Dockerfile, base tag and platforms as `build.sh`, an
 | `opod-worker-sglang-intel` | `worker-sglang/` | lmsysorg/sglang `…-xpu` — upstream's target is **Arc B-series / Arc Pro B-series (Xe2)**; an **Arc A770 (Xe-HPG) served too** (2026-10-31, default `triton` attention backend), and through opod on 2026-11-07: one card, and a tensor-parallel gang of 2 across two A770 hosts (SGLang's own launcher, rank 0 serves). No Xe2 card has served yet. Override with `SGLANG_INTEL_BASE=` |
 | `opod-worker-vllm-intel` | `worker-vllm/` | vllm/vllm-openai-xpu:v0.33.0 — vLLM's own XPU image (**Xe2/Xe3** — Arc B-series, Arc Pro B60 — and Max; **not Arc A-series**: on an A770 (2026-09-19, then on `intel/vllm` 0.21) the engine started with `--dtype=half` and fp64 emulation, loaded the model, and died on the first request with upstream's `Only XE2/XE3 cutlass kernel is supported currently` — use `opod-worker-llamacpp-intel` there; no Xe2 card has served through this image yet). Single-card serving until an Intel node proves more: we have run no Ray gang on the XPU backend. The base ships its oneAPI runtime as Python wheels and starts with plain `vllm serve`, so the worker's entrypoint needs no setup script. Override with `VLLM_INTEL_BASE=` |
 | `opod-worker-vllm-tt` | `worker-tt/` | Tenstorrent's `tt-inference-server` vLLM build — **the tag must match the tt-metal and vLLM commits of the model spec being served**, see `worker-tt/README.md`. Serving proven on a Blackhole p150b 2026-09-15; needs `/dev/hugepages-1G` and a mounted model spec, which the control plane's Tenstorrent render supplies. Override with `VLLM_TT_BASE=` |
-| `nvcr-trtllm-nvidia` | none — **run upstream, never built here** | `nvcr.io/nvidia/tensorrt-llm/release:1.2.1`, exactly as NVIDIA publishes it (T19.15). NVIDIA's container licence forbids distributing a modified copy, so opod pushes no derived image: the chart names nvcr.io by digest, the worker pod copies `opod` and `entrypoint.sh` in from the leader image through an init container, and pulling it is the owner's acceptance of NVIDIA's terms. `trtllm-serve` on the PyTorch backend (safetensors, no engine build); one node only (multi-node needs MPI) |
+| `nvcr-trtllm-nvidia` | none — **run upstream, never built here** | `nvcr.io/nvidia/tensorrt-llm/release:1.2.1`, exactly as NVIDIA publishes it (T19.15). NVIDIA's container license forbids distributing a modified copy, so opod pushes no derived image: the chart names nvcr.io by digest, the worker pod copies `opod` and `entrypoint.sh` in from the leader image through an init container, and pulling it is the owner's acceptance of NVIDIA's terms. `trtllm-serve` on the PyTorch backend (safetensors, no engine build); one node only (multi-node needs MPI) |
 
 **ghcr visibility.** Worker and leader packages must be **public** — nodes pull them anonymously and no
 cluster should need a registry token to run them. A package first

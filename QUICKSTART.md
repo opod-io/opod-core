@@ -368,7 +368,7 @@ opod token create --node
 #   sk-orc-NodeJoin-ABcD1234…
 ```
 
-Note the leader's reachable address. Joining is plain HTTP and Opod has no built-in mesh: the worker must reach `http://<leader>:8080`, and the leader must reach the worker back on `:8081`. On a LAN that is the leader's LAN IP (e.g. `192.0.2.42`). Over a VPN you run yourself, use the VPN address — and if the worker's default-route address is not the one the leader can dial, set `OPOD_ADVERTISE_ADDR=<ip>:8081` on the worker. Behind NAT or a port forward, where the address the leader dials is not one the worker owns, also set `OPOD_BIND_ADDR=<the worker's own ip>`: the worker listens there and its llama.cpp gang processes (`rpc-server`, the coordinator) bind there, while the leader keeps dialling the advertised address. Forward the gang ports too.
+Note the leader's reachable address. Joining is plain HTTP and Opod has no built-in mesh: the worker must reach `http://<leader>:8080`, and the leader must reach the worker back on `:8081`. On a LAN that is the leader's LAN IP (e.g. `192.0.2.42`). Over a VPN you run yourself, use the VPN address — and if the worker's default-route address is not the one the leader can dial, set `OPOD_ADVERTISE_ADDR=<ip>:8081` on the worker. Behind NAT or a port forward, where the address the leader dials is not one the worker owns, also set `OPOD_BIND_ADDR=<the worker's own ip>`: the worker listens there and its llama.cpp gang processes (`rpc-server`, the coordinator) bind there, while the leader keeps dialing the advertised address. Forward the gang ports too.
 
 ### Step 2 — on the new machine
 
@@ -475,7 +475,7 @@ opod model search           # list everything
 opod model search coder     # filter
 ```
 
-A summary of 41 of the 49 catalog entries — `opod model search` (or `opod catalog ls`) is the live list. ⭐ marks the current top picks. The eight not listed are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and seven variants and test fixtures rather than different models: `qwen3-8b-nvfp4` (NVIDIA Blackwell cards only), `llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf` and `mimo-7b-ray` (the one entry that uses the vLLM + Ray gang backend, labelled TEST).
+A summary of 41 of the 49 catalog entries — `opod model search` (or `opod catalog ls`) is the live list. ⭐ marks the current top picks. The eight not listed are the reranker `bge-reranker-v2-m3-gguf` (for `/v1/rerank`, not chat) and seven variants and test fixtures rather than different models: `qwen3-8b-nvfp4` (NVIDIA Blackwell cards only), `llama-3.1-8b`, `llama-3.2-3b-gguf`, `llama-3.2-3b-sharded`, `nomic-embed-text-v1.5-gguf`, `qwen2.5-0.5b-gguf` and `mimo-7b-ray` (the one entry that uses the vLLM + Ray gang backend, labeled TEST).
 
 | Catalog id | What it's for | RAM | Engine name |
 |---|---|---|---|
