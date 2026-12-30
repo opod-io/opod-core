@@ -1343,7 +1343,7 @@ All three bind to whichever Prometheus data source you pick at import time via t
 
 ### Reporting vulnerabilities
 
-`hadi.work.ca@gmail.com`, or (preferred) a private GitHub Security Advisory — see `SECURITY.md`. 90-day disclosure.
+`support@opod.io`, or (preferred) a private GitHub Security Advisory — see `SECURITY.md`. 90-day disclosure.
 
 ---
 
@@ -1604,7 +1604,7 @@ Start with these files in order. Each top-of-file comment explains what the pack
 
 - **GitHub Discussions** — design questions, RFCs, "is this a bug?"
 - **GitHub Issues** — confirmed bugs, concrete feature requests
-- **Maintainer** — [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) (`hadi.work.ca@gmail.com`)
+- **Maintainer** — [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) (`support@opod.io`)
 
 ---
 

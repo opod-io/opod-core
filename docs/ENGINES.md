@@ -314,4 +314,4 @@ To share one card between two workers, give each a memory budget: `opod join --g
 
 `opod doctor` checks the local machine and names the fix for what it finds. More: the [README](../README.md), [QUICKSTART](../QUICKSTART.md), and [`images/README.md`](../images/README.md) for every image's limits.
 
-Running this for a company — many teams, many GPUs, Kubernetes? See the **[Opod Control Plane](../README.md#-enterprise-opod-control-plane)** · [opod.io](https://opod.io) · [hadi@opod.io](mailto:hadi@opod.io).
+Running this for a company — many teams, many GPUs, Kubernetes? See the **[Opod Control Plane](../README.md#-enterprise-opod-control-plane)** · [opod.io](https://opod.io) · [support@opod.io](mailto:support@opod.io).

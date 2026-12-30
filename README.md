@@ -11,7 +11,7 @@
 
 [**opod.io**](https://opod.io) · [**Enterprise: Opod Control Plane**](#-enterprise-opod-control-plane) · [Engines](docs/ENGINES.md) · [Discussions](https://github.com/opod-io/opod-core/discussions) · [Contributing](CONTRIBUTING.md) · [Support](SUPPORT.md) · Apache-2.0
 
-**Maintainer:** [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — [hadi.work.ca@gmail.com](mailto:hadi.work.ca@gmail.com) · [hadi@opod.io](mailto:hadi@opod.io)
+**Maintainer:** [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — [support@opod.io](mailto:support@opod.io)
 
 > **Pool the GPUs you already own.** Two 24 GB cards in two PCs hold one model that fits neither. An NVIDIA card and an AMD or Intel card can serve the same model. A box with two NVIDIA cards serves one model across both. Every machine sits behind one OpenAI-compatible URL and one API key.
 >
@@ -26,7 +26,7 @@
 | Part | What it is | Where |
 |---|---|---|
 | **Opod core** (this repo) | The open runtime: `opod up` (leader) and `opod join` (worker). Apache-2.0, CLI only | here |
-| **Opod Control Plane** (`opodcp`) | **The enterprise product on top of core** — see [below](#-enterprise-opod-control-plane) | [opod.io](https://opod.io) · [hadi@opod.io](mailto:hadi@opod.io) |
+| **Opod Control Plane** (`opodcp`) | **The enterprise product on top of core** — see [below](#-enterprise-opod-control-plane) | [opod.io](https://opod.io) · [support@opod.io](mailto:support@opod.io) |
 
 ### 🏢 Enterprise: Opod Control Plane
 
@@ -42,7 +42,7 @@ Core is complete on its own: everything on this page is open source with no usag
 | Your identity system | SSO with any OIDC provider, roles, audit |
 | A screen for operators | A web console for endpoints, GPUs, rollouts, keys and usage |
 
-The Control Plane drives core through the same open contract a script would (the `/admin/v1` routes, the mounted plan and auth files), so the leaders keep serving when it is down. **Free for up to 4 GPUs.** Licenses and support: **[opod.io](https://opod.io)** · **[hadi@opod.io](mailto:hadi@opod.io)**.
+The Control Plane drives core through the same open contract a script would (the `/admin/v1` routes, the mounted plan and auth files), so the leaders keep serving when it is down. **Free for up to 4 GPUs.** Licenses and support: **[opod.io](https://opod.io)** · **[support@opod.io](mailto:support@opod.io)**.
 
 ## 🗺️ Where Opod sits
 
@@ -1816,5 +1816,5 @@ Opod stands on the shoulders of:
 
 - Website: https://opod.io
 - GitHub: https://github.com/opod-io/opod-core
-- Maintainer: [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — `hadi.work.ca@gmail.com`
+- Maintainer: [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — `support@opod.io`
 - Security disclosures: see [SECURITY.md](SECURITY.md)

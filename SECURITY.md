@@ -14,7 +14,7 @@ Opod releases from `main`: a `feat:` / `fix:` commit cuts a release automaticall
 
 **Do not file a public issue for security bugs.**
 
-Email `hadi.work.ca@gmail.com` *or* (preferred) open a private GitHub Security Advisory at https://github.com/opod-io/opod-core/security/advisories/new
+Email `support@opod.io` *or* (preferred) open a private GitHub Security Advisory at https://github.com/opod-io/opod-core/security/advisories/new
 
 Include:
 - A description of the issue and its impact

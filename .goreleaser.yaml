@@ -50,7 +50,7 @@ nfpms:
     file_name_template: 'opod_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
     vendor: Hadi Honarvar Nazari
     homepage: https://github.com/opod-io/opod-core
-    maintainer: Hadi Honarvar Nazari <hadi.work.ca@gmail.com>
+    maintainer: Hadi Honarvar Nazari <support@opod.io>
     description: |
       Self-hosted LLM gateway for teams — one URL + one key for your
       team's models. Single Go binary; drives Ollama, vLLM, SGLang,
@@ -146,7 +146,7 @@ release:
     ## Links
 
     - Website: [opod.io](https://opod.io)
-    - Maintainer: [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — `hadi.work.ca@gmail.com`
+    - Maintainer: [Hadi Honarvar Nazari](https://www.linkedin.com/in/hadi-honarvar-nazari/) — `support@opod.io`
   footer: |
     ---
 
