@@ -885,6 +885,9 @@ type ProcessSpec struct {
 	// then refuses them for 15 s. Omitted = the health address when HealthPath
 	// is set, else not watched.
 	ServeAddr string `json:"ServeAddr,omitempty"`
+	// GangHead is the host:port a gang's part reaches its head on. A stopping
+	// part waits for its head alone; omitted, it waits for any connected peer.
+	GangHead string `json:"GangHead,omitempty"`
 	// Restart re-launches the process on an abnormal exit, up to MaxRestarts
 	// (0 = the worker's default) with RestartBackoff doubling between tries.
 	Restart        bool          `json:"Restart"`

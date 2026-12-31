@@ -533,6 +533,9 @@ func (o *Orchestrator) formGang(ctx context.Context, entry models.Entry, gangID 
 				MaxRestarts:    5,
 				RestartBackoff: time.Second,
 			}
+			if !coordHost.local { // on the leader its address is unknown: any peer counts
+				spec.GangHead = net.JoinHostPort(hostOf(coordHost.node.Address), strconv.Itoa(coordPort))
+			}
 			o.Log.Info("starting rpc shard", "model", entry.ID, "node", w.ID, "port", port)
 			if _, err := o.callWorkerStart(ctx, w, spec); err != nil {
 				o.rollback(ctx, created)

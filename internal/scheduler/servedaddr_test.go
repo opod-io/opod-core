@@ -2,16 +2,32 @@ package scheduler
 
 import (
 	"context"
+	"net"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // PLAN T10.41: the one process of a gang that answers requests names its
 // address, so its worker ends it when it stops listening. Its other ranks and
-// the Ray daemons serve nothing and name none.
+// the Ray daemons serve nothing and name none; they name the address they reach
+// the head on instead, which their stop waits for (T31.13).
 func TestOnlyAGangsHeadNamesTheAddressItServes(t *testing.T) {
 	check := func(name, head string, w0, w1 *startedProcs) {
 		t.Helper()
+		headArgs := ""
+		for _, s := range w0.specs {
+			headArgs += strings.Join(s.Args, " ")
+		}
+		for _, s := range append(slices.Clone(w0.specs), w1.specs...) {
+			host, port, _ := net.SplitHostPort(s.GangHead)
+			switch {
+			case s.ServeAddr != "" && s.GangHead != "":
+				t.Errorf("%s: %s serves and still names a head %q", name, s.ID, s.GangHead)
+			case s.ServeAddr == "" && (host != "127.0.0.1" || port == "" || !strings.Contains(headArgs, port)):
+				t.Errorf("%s: %s names head %q, which the head does not listen on: %s", name, s.ID, s.GangHead, headArgs)
+			}
+		}
 		served := 0
 		for _, s := range w0.specs {
 			if s.ServeAddr == "" {

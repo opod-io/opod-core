@@ -99,6 +99,14 @@ type ProcessSpec struct {
 	// engine's blocks on its heartbeat. Only the gang's head is marked, so the
 	// leader indexes one node per gang. A worker older than the field ignores it.
 	KVEvents bool `json:",omitempty"`
+	// GangHead is the host:port a gang's part reaches its head on, set on every
+	// process of a gang but the engine that serves (ServeAddr). A stopping part
+	// waits for its head alone (drain.go). A worker older than the field ignores
+	// it and waits for any peer.
+	GangHead string `json:",omitempty"`
+	// gang marks a process the leader started (/v1/process/start), as against
+	// this worker's own engine.
+	gang bool
 	// Explain, when set, reads the process's own output after an abnormal
 	// exit and returns one sentence for the operator — what to change — or ""
 	// when it has nothing to say. It leads the ExitErr, before the output
@@ -579,6 +587,19 @@ func (s *Supervisor) List() []*ProcessInfo {
 	out := make([]*ProcessInfo, 0, len(s.procs))
 	for _, p := range s.procs {
 		out = append(out, s.snapshot(p))
+	}
+	return out
+}
+
+// gangSpecs returns the specs of the gang processes this worker still manages.
+func (s *Supervisor) gangSpecs() []ProcessSpec {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []ProcessSpec
+	for _, p := range s.procs {
+		if p.spec.gang { // fixed at register: no p.mu needed
+			out = append(out, p.spec)
+		}
 	}
 	return out
 }
