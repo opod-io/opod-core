@@ -145,22 +145,27 @@ func NewMessagesStream(w io.Writer, model string, thinking bool) *MessagesStream
 // Write takes the next bytes of the chat stream. It returns the first error
 // writing to w met.
 func (s *MessagesStream) Write(p []byte) (int, error) {
-	s.buf.Write(bytes.ReplaceAll(p, []byte("\r"), nil))
+	eachData(&s.buf, p, s.chunk)
+	return len(p), s.err
+}
+
+// eachData adds p to buf and gives fn the data of each event that is whole.
+func eachData(buf *bytes.Buffer, p []byte, fn func(string)) {
+	buf.Write(bytes.ReplaceAll(p, []byte("\r"), nil))
 	for {
-		raw := s.buf.Bytes()
+		raw := buf.Bytes()
 		end := bytes.Index(raw, []byte("\n\n"))
 		if end < 0 {
-			break
+			return
 		}
 		event := string(raw[:end])
-		s.buf.Next(end + 2)
+		buf.Next(end + 2)
 		for _, line := range strings.Split(event, "\n") {
 			if data, ok := strings.CutPrefix(line, "data:"); ok {
-				s.chunk(strings.TrimPrefix(data, " "))
+				fn(strings.TrimPrefix(data, " "))
 			}
 		}
 	}
-	return len(p), s.err
 }
 
 // Close ends the stream: it writes the message_delta and message_stop a

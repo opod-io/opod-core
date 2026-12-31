@@ -7,6 +7,9 @@ the last section.
 
 ## Unreleased
 
+- **`pkg/protocol` translates OpenAI's Responses API onto chat.** `ResponsesToChat` and, on its result, `Answer` and
+  `NewStream`: a program in front of a chat-only server can serve Codex, which speaks only that API. The leader itself does
+  not serve `/v1/responses`.
 - **A vLLM or SGLang gang stops as soon as it is idle (T31.13).** A stopping gang member waited while any peer held a
   connection to it. The parts of these gangs dial the head and each other as well, so members that stopped together waited
   for one another, and an idle gang kept its cards for the whole `OPOD_DRAIN_SECONDS` (120 s under a control plane) on every

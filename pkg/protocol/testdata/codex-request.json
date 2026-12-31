@@ -1,0 +1,538 @@
+{
+ "model": "local-coder",
+ "stream": true,
+ "input": [
+  {
+   "type": "message",
+   "id": "item_0",
+   "role": "developer",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "You are a coding agent running in the Codex CLI."
+    }
+   ]
+  },
+  {
+   "type": "message",
+   "id": "item_1",
+   "role": "developer",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "<skills_instructions>…</skills_instructions>"
+    }
+   ]
+  },
+  {
+   "type": "message",
+   "id": "item_2",
+   "role": "user",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "<environment_context>\n  <cwd>/work</cwd>\n  <shell>zsh</shell>\n</environment_context>"
+    }
+   ]
+  },
+  {
+   "type": "message",
+   "id": "item_3",
+   "role": "user",
+   "content": [
+    {
+     "type": "input_text",
+     "text": "say hi"
+    }
+   ]
+  },
+  {
+   "type": "function_call",
+   "status": "completed",
+   "id": "item_4",
+   "name": "exec_command",
+   "arguments": "{\"cmd\": \"echo hi-from-tool\"}",
+   "call_id": "call_1"
+  },
+  {
+   "type": "function_call_output",
+   "id": "item_5",
+   "call_id": "call_1",
+   "output": "Process exited with code 0\nOutput:\nhi-from-tool\n"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "name": "exec_command",
+   "description": "Runs a command in a PTY, returning outpu",
+   "strict": false,
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "cmd": {
+      "type": "string",
+      "description": "Shell command to execute."
+     },
+     "justification": {
+      "type": "string",
+      "description": "User-facing approval question for `requi"
+     },
+     "login": {
+      "type": "boolean",
+      "description": "Request login-shell startup. Omit to inh"
+     },
+     "max_output_tokens": {
+      "type": "number",
+      "description": "Output token budget. Defaults to 10000 t"
+     },
+     "prefix_rule": {
+      "type": "array",
+      "description": "Reusable approval prefix for `cmd`, only",
+      "items": {
+       "type": "string"
+      }
+     },
+     "sandbox_permissions": {
+      "type": "string",
+      "description": "Per-command sandbox override. Defaults t",
+      "enum": [
+       "use_default",
+       "require_escalated"
+      ]
+     },
+     "shell": {
+      "type": "string",
+      "description": "Shell binary to launch. Defaults to the "
+     },
+     "tty": {
+      "type": "boolean",
+      "description": "True allocates a PTY for the command; fa"
+     },
+     "workdir": {
+      "type": "string",
+      "description": "Working directory for the command. Defau"
+     },
+     "yield_time_ms": {
+      "type": "number",
+      "description": "Wait before yielding output. Defaults to"
+     }
+    },
+    "required": [
+     "cmd"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "type": "function",
+   "name": "write_stdin",
+   "description": "Writes characters to an existing unified",
+   "strict": false,
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "chars": {
+      "type": "string",
+      "description": "Bytes to write to stdin. Defaults to emp"
+     },
+     "max_output_tokens": {
+      "type": "number",
+      "description": "Output token budget. Defaults to 10000 t"
+     },
+     "session_id": {
+      "type": "number",
+      "description": "Identifier of the running unified exec s"
+     },
+     "yield_time_ms": {
+      "type": "number",
+      "description": "Wait before yielding output. Non-empty w"
+     }
+    },
+    "required": [
+     "session_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "type": "namespace",
+   "name": "message_user",
+   "description": "Ask the user questions.",
+   "tools": [
+    {
+     "type": "function",
+     "name": "request_user_input",
+     "description": "Request user input for one to three shor",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "questions": {
+        "type": "array",
+        "description": "Questions to show the user. Prefer 1 and",
+        "items": {
+         "type": "object",
+         "properties": {
+          "header": {
+           "type": "string",
+           "description": "Short header label shown in the UI (12 o"
+          },
+          "id": {
+           "type": "string",
+           "description": "Stable identifier for mapping answers (s"
+          },
+          "options": {
+           "type": "array",
+           "description": "Provide 2-3 mutually exclusive choices. ",
+           "items": {
+            "type": "object",
+            "properties": {
+             "description": {
+              "type": "string",
+              "description": "One short sentence explaining impact/tra"
+             },
+             "label": {
+              "type": "string",
+              "description": "User-facing label (1-5 words)."
+             }
+            },
+            "required": [
+             "label",
+             "description"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "question": {
+           "type": "string",
+           "description": "Single-sentence prompt shown to the user"
+          }
+         },
+         "required": [
+          "id",
+          "header",
+          "question",
+          "options"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "questions"
+      ],
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  {
+   "type": "function",
+   "name": "view_image",
+   "description": "View a local image file from the filesys",
+   "strict": false,
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Local filesystem path to an image file."
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "type": "function",
+   "name": "list_agent_models",
+   "description": "List currently available spawn_agent mod",
+   "strict": false,
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "type": "namespace",
+   "name": "multi_agent_v1",
+   "description": "Tools for spawning and managing sub-agen",
+   "tools": [
+    {
+     "type": "function",
+     "name": "close_agent",
+     "description": "Close an agent and any open descendants ",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "target": {
+        "type": "string",
+        "description": "Agent id to close (from spawn_agent)."
+       }
+      },
+      "required": [
+       "target"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "resume_agent",
+     "description": "Resume a previously closed agent by id s",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Agent id to resume."
+       }
+      },
+      "required": [
+       "id"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "send_input",
+     "description": "Send a message to an existing agent. Use",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "interrupt": {
+        "type": "boolean",
+        "description": "True interrupts the current task and han"
+       },
+       "items": {
+        "type": "array",
+        "description": "Structured input items. Use this to pass",
+        "items": {
+         "type": "object",
+         "properties": {
+          "audio_url": {
+           "type": "string",
+           "description": "Audio data URL when type is audio."
+          },
+          "image_url": {
+           "type": "string",
+           "description": "Image URL when type is image."
+          },
+          "name": {
+           "type": "string",
+           "description": "Display name when type is skill or menti"
+          },
+          "path": {
+           "type": "string",
+           "description": "Path when type is local_image/local_audi"
+          },
+          "text": {
+           "type": "string",
+           "description": "Text content when type is text."
+          },
+          "type": {
+           "type": "string",
+           "description": "Input item type: text, image, local_imag"
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "message": {
+        "type": "string",
+        "description": "Legacy plain-text message to send to the"
+       },
+       "target": {
+        "type": "string",
+        "description": "Agent id to message (from spawn_agent)."
+       }
+      },
+      "required": [
+       "target"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "spawn_agent",
+     "description": "\n        \n        Spawn a sub-agent for ",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "fork_context": {
+        "type": "boolean",
+        "description": "True forks the current thread history in"
+       },
+       "items": {
+        "type": "array",
+        "description": "Structured input items. Use this to pass",
+        "items": {
+         "type": "object",
+         "properties": {
+          "audio_url": {
+           "type": "string",
+           "description": "Audio data URL when type is audio."
+          },
+          "image_url": {
+           "type": "string",
+           "description": "Image URL when type is image."
+          },
+          "name": {
+           "type": "string",
+           "description": "Display name when type is skill or menti"
+          },
+          "path": {
+           "type": "string",
+           "description": "Path when type is local_image/local_audi"
+          },
+          "text": {
+           "type": "string",
+           "description": "Text content when type is text."
+          },
+          "type": {
+           "type": "string",
+           "description": "Input item type: text, image, local_imag"
+          }
+         },
+         "additionalProperties": false
+        }
+       },
+       "message": {
+        "type": "string",
+        "description": "Initial plain-text task for the new agen"
+       },
+       "model": {
+        "type": "string",
+        "description": "Model override for the new agent. Omit u"
+       },
+       "reasoning_effort": {
+        "type": "string",
+        "description": "Reasoning effort override for the new ag"
+       }
+      },
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "wait_agent",
+     "description": "Wait for agents to reach a final status.",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "targets": {
+        "type": "array",
+        "description": "Agent ids to wait on. Pass multiple ids ",
+        "items": {
+         "type": "string"
+        }
+       },
+       "timeout_ms": {
+        "type": "number",
+        "description": "Timeout in milliseconds. Defaults to 300"
+       }
+      },
+      "required": [
+       "targets"
+      ],
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  {
+   "type": "namespace",
+   "name": "goals",
+   "description": "Tools in the goals namespace.",
+   "tools": [
+    {
+     "type": "function",
+     "name": "create_goal",
+     "description": "Create a goal only when explicitly reque",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "objective": {
+        "type": "string",
+        "description": "Required. The concrete objective to star"
+       },
+       "token_budget": {
+        "type": "integer",
+        "description": "Positive token budget for the new goal. "
+       }
+      },
+      "required": [
+       "objective"
+      ],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "get_goal",
+     "description": "Get the current goal for this thread, in",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+     }
+    },
+    {
+     "type": "function",
+     "name": "update_goal",
+     "description": "Update the existing goal.\nSet status to ",
+     "strict": false,
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "status": {
+        "type": "string",
+        "description": "Required. `paused` requires an explicit ",
+        "enum": [
+         "complete",
+         "blocked",
+         "paused"
+        ]
+       }
+      },
+      "required": [
+       "status"
+      ],
+      "additionalProperties": false
+     }
+    }
+   ]
+  },
+  {
+   "type": "web_search",
+   "external_web_access": false
+  }
+ ],
+ "tool_choice": "auto",
+ "parallel_tool_calls": true,
+ "reasoning": {
+  "summary": "auto"
+ },
+ "store": false,
+ "include": [
+  "reasoning.encrypted_content"
+ ],
+ "prompt_cache_key": "cache-key",
+ "client_metadata": {
+  "originator": "codex_exec"
+ }
+}

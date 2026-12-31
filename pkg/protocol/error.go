@@ -29,6 +29,18 @@
 // `container`, server tools (a tool whose `type` is not `custom`: web search,
 // code execution, computer, bash, text editor, …), images by URL or file id,
 // and content blocks the chat wire has no form for (`document`, …).
+//
+// It also translates OpenAI's Responses API, which Codex speaks, onto chat:
+// ResponsesToChat, and on its result Answer and NewStream for the way back.
+// `instructions` and the developer messages before the first turn are one
+// system message; function calls, freeform (`custom`) tools and tools in a
+// namespace go to the model as functions and come back as the items the client
+// declared; the engine's reasoning is a `reasoning` item; `max_output_tokens`,
+// `reasoning.effort` and `text.format` have their chat fields. Nothing is
+// stored, so `previous_response_id`, `conversation`, `prompt`, `background`
+// and item references are refused by name, and so are the tools OpenAI runs.
+// One of those is left out instead: `web_search`, which coding agents declare
+// in every request. A request that requires it (`tool_choice`) is refused.
 package protocol
 
 import (
